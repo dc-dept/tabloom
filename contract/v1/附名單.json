@@ -1,0 +1,90 @@
+{
+  "about": "每一筆、每一欄附上誰看得到。一格要兩份名單上都有他才能給他看；名單與版本的編號只用來比對，實際是一串英文數字",
+  "key": "lists",
+  "request": {
+    "method": "POST",
+    "path": "/tables/報價/query",
+    "body": {
+      "lists": true,
+      "limit": 500,
+      "fields": [
+        "單號",
+        "成本"
+      ]
+    }
+  },
+  "status": 200,
+  "body": {
+    "total": 2,
+    "access": {
+      "version": "版本",
+      "whole": "名單 1",
+      "fields": {
+        "單號": "名單 2",
+        "成本": "名單 3"
+      },
+      "lists": {
+        "名單 1": {
+          "people": [
+            {
+              "issuer": "https://sso.example.com",
+              "sub": "1002"
+            },
+            {
+              "issuer": "https://sso.example.com",
+              "sub": "1003"
+            }
+          ]
+        },
+        "名單 2": {
+          "people": [
+            {
+              "issuer": "https://sso.example.com",
+              "sub": "1001"
+            },
+            {
+              "issuer": "https://sso.example.com",
+              "sub": "1002"
+            },
+            {
+              "issuer": "https://sso.example.com",
+              "sub": "1003"
+            }
+          ]
+        },
+        "名單 3": {
+          "people": [
+            {
+              "issuer": "https://sso.example.com",
+              "sub": "1001"
+            },
+            {
+              "issuer": "https://sso.example.com",
+              "sub": "1003"
+            }
+          ]
+        }
+      }
+    },
+    "rows": [
+      {
+        "id": "1",
+        "link": "https://tabloom.example.com/#3/%E5%A0%B1%E5%83%B9?row=1",
+        "values": {
+          "單號": "Q-1",
+          "成本": 60
+        },
+        "list": "名單 2"
+      },
+      {
+        "id": "2",
+        "link": "https://tabloom.example.com/#3/%E5%A0%B1%E5%83%B9?row=2",
+        "values": {
+          "單號": "Q-2",
+          "成本": 90
+        },
+        "list": "名單 1"
+      }
+    ]
+  }
+}

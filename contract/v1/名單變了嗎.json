@@ -1,0 +1,66 @@
+{
+  "about": "只問名單，不含資料",
+  "key": "lists",
+  "request": {
+    "method": "GET",
+    "path": "/access"
+  },
+  "status": 200,
+  "body": {
+    "version": "版本",
+    "tables": [
+      {
+        "name": "報價",
+        "whole": "名單 1",
+        "fields": {
+          "id": "名單 2",
+          "單號": "名單 2",
+          "部門": "名單 2",
+          "成本": "名單 3"
+        }
+      }
+    ],
+    "lists": {
+      "名單 1": {
+        "people": [
+          {
+            "issuer": "https://sso.example.com",
+            "sub": "1002"
+          },
+          {
+            "issuer": "https://sso.example.com",
+            "sub": "1003"
+          }
+        ]
+      },
+      "名單 2": {
+        "people": [
+          {
+            "issuer": "https://sso.example.com",
+            "sub": "1001"
+          },
+          {
+            "issuer": "https://sso.example.com",
+            "sub": "1002"
+          },
+          {
+            "issuer": "https://sso.example.com",
+            "sub": "1003"
+          }
+        ]
+      },
+      "名單 3": {
+        "people": [
+          {
+            "issuer": "https://sso.example.com",
+            "sub": "1001"
+          },
+          {
+            "issuer": "https://sso.example.com",
+            "sub": "1003"
+          }
+        ]
+      }
+    }
+  }
+}
