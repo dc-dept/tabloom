@@ -2046,7 +2046,7 @@ for (const as of ['view', 'edit', undefined] as const) {
             expect(await guide.locator('li').first().isVisible()).toBe(true)
             if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-point-${as ?? 'owner'}${phone ? '-phone' : ''}-${i}.png` })
           } else {
-            const opened = page.locator('dialog[open], .paste, .relations, .ask:not([hidden]), .find:not(.home), .todo, .platform')
+            const opened = page.locator('dialog[open], .paste, .relations, .ask:not([hidden]), .find:not(.home), .todo, .platform, .skills')
             await opened.first().waitFor()
             // 找所有表格是一整頁，沒有要關的東西；畫面上的字換了就是打開了。
             if (await page.locator('.find:not(.home), .todo').count()) { await page.goBack(); await opened.first().waitFor({ state: 'detached' }); continue }
