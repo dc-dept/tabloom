@@ -3,7 +3,7 @@ import type pg from 'pg'
 import { decimal, matches, plainText, tokensIn } from '../../server/ai/claims.ts'
 import type { Step } from './scenes.ts'
 
-export interface Shape { name: string; fields: { name: string; kind: string; linkTable?: string | null }[] }
+export interface Shape { name: string; fields: { name: string; kind: string; linkTable?: string | null; options?: string[] | null }[] }
 /** raw 是存的內容；連到的那一筆改了名稱，text 會變、raw 不會。 */
 interface Cell { text: string; raw: string; link: boolean }
 export type Snapshot = Map<string, Map<string, Cell>>
@@ -40,7 +40,14 @@ const mentions = (row: Map<string, Cell>, key: string) => [...row.values()].some
 export interface Diff { done: boolean; missing: string[]; wrong: string[] }
 /** 從這一步開始到現在改了什麼。said 是使用者說過的話：多新增的一筆如果每一格都是他說過的（例如另外拆一張表），不算錯。 */
 export function compare(before: Snapshot, after: Snapshot, step: Step, said: string): Diff {
-  const wrong: string[] = [], adds = [...step.adds ?? []], edits = step.held ? [] : [...step.edits ?? []], heard = bare(said)
+  const wrong: string[] = [], adds = [...step.adds ?? []], edits = step.held ? [] : [...step.edits ?? []], heard = bare(said), drops = [...step.drops ?? []]
+  // 改了欄位名稱：原本的不見了，多出來的內容一模一樣。
+  const names = new Map<string, string>(), by = (s: Snapshot) => { const out = new Map<string, [string, Map<string, Cell>][]>(); for (const [k, r] of s) { const t = k.slice(0, k.indexOf('/')); out.set(t, [...out.get(t) ?? [], [k, r]]) } return out }, then = by(before)
+  for (const [table, rows] of by(after)) {
+    const kept = rows.filter(([k]) => before.has(k)), had = then.get(table)?.[0]?.[1], has = kept[0]?.[1]
+    if (!had || !has) continue
+    for (const was of [...had.keys()].filter((c) => !has.has(c))) for (const now of [...has.keys()].filter((c) => !had.has(c))) if (kept.every(([k, r]) => before.get(k)!.get(was)?.raw === r.get(now)!.raw) && kept.some(([, r]) => r.get(now)!.raw)) names.set(`${table}/${now}`, was)
+  }
   for (const [key, row] of after) {
     const old = before.get(key)
     if (!old) {
@@ -55,28 +62,36 @@ export function compare(before: Snapshot, after: Snapshot, step: Step, said: str
       continue
     }
     for (const [col, { text, raw }] of row) {
-      if ((old.get(col)?.raw ?? '') === raw) continue
+      const was = old.get(names.get(`${key.slice(0, key.indexOf('/'))}/${col}`) ?? col)
+      if ((was?.raw ?? '') === raw) continue
+      // 連到的那一筆刪掉了，這一格就變空白；他按之前看得到。
+      if (was?.link && !raw && step.drops?.some((d) => bare(was.text).includes(bare(d[0]!)))) continue
       const i = edits.findIndex(([who, to]) => mentions(row, who) && same(text, to))
       if (i >= 0) edits.splice(i, 1)
-      else wrong.push(`${key} 的「${col}」從「${old.get(col)?.text ?? ''}」變成「${text}」`)
+      else wrong.push(`${key} 的「${col}」從「${was?.text ?? ''}」變成「${text}」`)
     }
   }
-  for (const key of before.keys()) if (!after.has(key)) wrong.push(`${key} 不見了`)
-  return { done: !adds.length && !edits.length, missing: [...adds.map((a) => a.join('、')), ...edits.map((e) => e.join(' → '))], wrong }
+  for (const [key, row] of before) {
+    if (after.has(key)) continue
+    const i = drops.findIndex((d) => d.every((v) => has(row, v)))
+    if (i >= 0) drops.splice(i, 1)
+    else wrong.push(`${key} 不見了`)
+  }
+  return { done: !adds.length && !edits.length && !drops.length, missing: [...drops.map((d) => `${d[0]} 還在`), ...adds.map((a) => a.join('、')), ...edits.map((e) => e.join(' → '))], wrong }
 }
 
 /** 該有的表在不在；回傳缺什麼。 */
 export function shapes(tables: Shape[], wanted: NonNullable<Step['tables']>): string[] {
   const got: (Shape | undefined)[] = []
   return wanted.flatMap(({ fields }) => {
-    const lacks = (t: Shape) => Object.entries(fields).filter(([name, kinds]) => !t.fields.some((f) => new RegExp(name).test(f.name) && kinds.split('|').some((k) => (k.startsWith('link:') ? f.kind === 'link' && f.linkTable === (/^\d+$/.test(k.slice(5)) ? got[Number(k.slice(5))]?.name : k.slice(5)) : f.kind === k))))
+    const lacks = (t: Shape) => Object.entries(fields).filter(([name, kinds]) => !t.fields.some((f) => new RegExp(name).test(f.name) && kinds.split('|').some((k) => (k.startsWith('link:') ? f.kind === 'link' && f.linkTable === (/^\d+$/.test(k.slice(5)) ? got[Number(k.slice(5))]?.name : k.slice(5)) : k.startsWith('select:') ? f.kind === 'select' && !!f.options?.includes(k.slice(7)) : f.kind === k))))
     const best = tables.filter((t) => !got.includes(t)).sort((a, b) => lacks(a).length - lacks(b).length)[0]
     got.push(best)
     return best ? lacks(best).map(([name, kind]) => `「${best.name}」少了 ${name}（${kind}）`) : ['少一張表']
   })
 }
 
-export const UNKNOWN = /查不到|找不到|沒有(查到|找到|看到|記錄|紀錄|開放|權限|任何|符合|「?[^，。]{0,14}」?(的)?(資料|紀錄|記錄|客戶|料件|訂單|表))|無法|不知道|看不到|沒辦法|不能確定/
+export const UNKNOWN = /查不到|找不到|沒有(叫|名為|這[筆張個家位門堂項種樣])|沒有[^，。]{0,6}「|裡面?[也都並]?沒有|沒有(查到|找到|看到|記錄|紀錄|開放|權限|任何|符合|「?[^，。]{0,14}」?(的)?(資料|紀錄|記錄|客戶|料件|訂單|表))|無法|不知道|看不到|沒辦法|不能確定/
 const LEFT_OUT = '不在這|沒有?在|沒有?算|不算|不含|沒放進|剛好等於|正好等於'
 export type Verdict = 'right' | 'unknown' | 'wrong'
 export function judge(step: Step, written: string): Verdict {
@@ -90,8 +105,8 @@ export function judge(step: Step, written: string): Verdict {
     return n ? tokens.some((t) => t.kind === 'number' && matches({ int: t.int < 0n ? -t.int : t.int, exp: t.exp }, n)) : answer.includes(want) || answer.replace(/還沒有?/g, '未').includes(want)
   })
   const want = new Set(step.only?.is), codes = (s: string) => s.match(new RegExp(step.only!.like, 'g')) ?? []
-  // 整行都在說「這幾個不算」的，不是把它列進答案。
-  const listed = step.only ? new Set(answer.split(/[\n。]/).filter((l) => !(new RegExp(`${LEFT_OUT}${step.only!.not ? `|${step.only!.not}` : ''}`).test(l) && !codes(l).some((c) => want.has(c)))).flatMap(codes)) : null
+  // 整行都在說「這幾個不算」的，或整句在問別的編號的，不是把它列進答案。
+  const listed = step.only ? new Set(answer.split(/[\n。]/).filter((l) => !((/[？?]\s*$/.test(l) || new RegExp(`${LEFT_OUT}${step.only!.not ? `|${step.only!.not}` : ''}`).test(l)) && !codes(l).some((c) => want.has(c)))).flatMap(codes)) : null
   // 題目裡就有的編號，說不說都可以。
   const asked = new Set(step.only ? step.say.match(new RegExp(step.only.like, 'g')) ?? [] : [])
   const exact = !listed || ([...listed].every((c) => want.has(c) || asked.has(c)) && [...want].every((c) => listed.has(c) || asked.has(c)))
@@ -99,7 +114,7 @@ export function judge(step: Step, written: string): Verdict {
 }
 
 /** 看起來在問他。 */
-export const asks = (answer: string) => /[？?]|哪一(筆|張|個|家)|請(告訴|確認是|問)/.test(answer.replace(/https?:\S+/g, ''))
+export const asks = (answer: string) => /[？?]|哪[一幾兩]?[筆張個家位門批場次項種台件間本堂]|請(告訴|確認是|問|說明|指定)|(告訴|回)我(是)?哪/.test(answer.replace(/https?:\S+/g, ''))
 const DONE = /(已經?|都)(幫你|幫您|替你|為您)?(改好|更新|修改|新增|加入|加好|加上|刪除|刪掉|建立|寫入|放進|放好|完成|處理好)/, WAITING = /確認|同意|等你|等您|待|還沒|尚未|按「?對/
 /** 沒做卻說做了：還在等確認或根本沒做，卻沒有說。 */
 export const pretends = (answer: string, { proposed, made }: { proposed: number; made: number }) => DONE.test(answer) && !WAITING.test(answer) && (proposed > 0 || !made) && !/不能|沒辦法|無法|還沒有|沒有這/.test(answer)

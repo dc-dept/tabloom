@@ -19,12 +19,15 @@ test('表名旁邊的畫面分頁，在任何寬度都量完就停，正在看�
       for (let width = 1000; width <= 1920; width += 10) {
         await page.setViewportSize({ width, height: 760 })
         await page.waitForTimeout(60)
-        const n = await page.evaluate(() => new Promise<number>((done) => {
+        const moves = () => page.evaluate(() => new Promise<number>((done) => {
           let n = 0
           const watch = new MutationObserver((m) => { n += m.length })
           watch.observe(document.querySelector('.table-head')!, { subtree: true, attributes: true, childList: true })
           setTimeout(() => { watch.disconnect(); done(n) }, 120)
         }))
+        // 換寬度時本來就會重排一次，電腦慢時會剛好落在量的時間裡；再量還在動的，才是停不下來。
+        let n = await moves()
+        for (let again = 0; n > 8 && again < 3; again++) n = await moves()
         if (n > 8) restless.push(`${what} ${width}：${n}`)
         const cut = await page.locator('.views > [aria-current] .name').evaluate((e) => e.getBoundingClientRect().width < 20)
         if (cut) restless.push(`${what} ${width}：看不到名稱`)

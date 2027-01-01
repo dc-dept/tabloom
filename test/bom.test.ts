@@ -98,6 +98,30 @@ test('每一種存檔方式都擋下繞一圈的，並說是哪一圈；沒有�
   expect(totals(await tree(1), true)).toMatchObject({ 軸承: '2' })
 })
 
+test('刪掉的料救回來時，跟著刪掉或變空白的用量也接回來，會繞一圈的就不救', async () => {
+  const P = at('tables', '料件'), T = at('tables', '用料表'), q = (sql: string) => pool.query(sql.replaceAll('@', `${SCHEMA}.`))
+  const names = (await q(`select conname, a.attname from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1] where c.contype = 'f' and c.conrelid = '@"用料表"'::regclass`)).rows
+  const use = async (rule: string) => { for (const { conname, attname } of names) await q(`alter table @"用料表" drop constraint "${conname}", add constraint "${conname}" foreign key ("${attname}") references @"料件"(id) on delete ${rule}`) }
+  const lines = async () => (await q(`select "上層" || '-' || "用料" as l from @"用料表" where "上層" > 100 or "用料" > 100 order by 1`)).rows.map((r) => r.l).filter(Boolean)
+  try {
+    for (const rule of ['cascade', 'set null']) {
+      await use(rule)
+      await q(`insert into @"料件" (id, "品名") overriding system value values (101, '甲'), (102, '乙'), (103, '丙'); insert into @"用料表" ("上層", "用料", "用量") values (101, 102, 1), (103, 101, 1)`)
+      const gone = await send('POST', `${P}/changes`, { remove: ['101'] })
+      expect(gone.status, rule).toBe(200)
+      const added = await send('POST', `${T}/rows`, { values: line(102, 103, 1) })
+      expect(added.status, rule).toBe(200)
+      const back = await send('POST', `${P}/changes`, gone.body.undo)
+      expect([rule, back.status, back.body.error]).toEqual([rule, 409, expect.stringContaining('繞一圈')])
+      expect(await lines(), rule).toEqual(['102-103'])
+      await send('POST', `${T}/changes`, { remove: [added.body.id] })
+      expect((await send('POST', `${P}/changes`, gone.body.undo)).status, rule).toBe(200)
+      expect(await lines(), rule).toEqual(['101-102', '103-101'])
+      await q(`delete from @"用料表" where "上層" > 100 or "用料" > 100; delete from @"料件" where id > 100`)
+    }
+  } finally { await use('set null') }
+})
+
 test('兩個人同時各加一半，只有一個存得進去', async () => {
   const T = at('tables', '用料表'), both = await Promise.all([send('POST', `${T}/rows`, { values: line(9, 11, 1) }), send('POST', `${T}/rows`, { values: line(11, 9, 1) })])
   expect(both.map((r) => r.status).toSorted()).toEqual([200, 409])

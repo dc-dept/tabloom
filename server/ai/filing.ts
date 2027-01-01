@@ -45,7 +45,7 @@ export const filing = ({ originals, pictures, files }: { originals: Originals; p
   return {
     /** 沒有寫要找什麼時，列出本人最近傳的，並給上傳的連結。 */
     find: async (read: Caller['read'], seat: Seat, upload: string, { search }: FindInput) => read(async ({ db, cat, link }) => {
-      const to = { upload, uploadNote: '要傳新的檔案或圖片，請本人打開 upload 放進去，再用 find_files 看有沒有出現。' }
+      const to = { upload, uploadNote: '對話裡傳的檔案這裡收不到，不要叫本人傳到對話裡。要傳新的檔案或圖片，把 upload 這個連結給本人，他打開放進去以後，再用 find_files 看有沒有出現。' }
       if (!search?.trim()) {
         const all = (await originals.list(db, cat, seat)).files.filter((f) => !f.cleared)
         return { files: all.slice(0, 30).map(about), total: all.length, ...(!all.length && { message: '本人還沒有傳過檔案。' }), ...to }
