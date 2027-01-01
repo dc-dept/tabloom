@@ -32,7 +32,7 @@ test('從首頁點甘特圖就能試；換成自己的之後名稱拿掉「範�
     expect(await rows()).toBe(0)
     await page.locator('.toast').getByRole('button', { name: '復原' }).click()
     await page.getByRole('group', { name: '試試看' }).waitFor()
-    expect(await rows()).toBe(12)
+    expect(await rows()).toBe(13)
   } finally {
     await page.context().close()
     await world.close()
