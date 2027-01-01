@@ -222,6 +222,12 @@ export class MemberKeys {
     return rest as Ask
   }
 
+  /** 反問時請對方帶回來的狀態：只有同一個人解得開，改過就不算。 */
+  sealState = (user: string, state: object) => this.#secrets.encrypt(JSON.stringify(state), `${user}/form`).toString('base64url')
+  openState(user: string, sealed: string): unknown {
+    try { return JSON.parse(this.#secrets.decrypt(Buffer.from(sealed, 'base64url'), `${user}/form`)) } catch { return null }
+  }
+
   #seal(payload: Payload, { database, user }: Owner) {
     return this.#secrets.encrypt(JSON.stringify(payload), `${database}/${user}`)
   }
@@ -335,7 +341,14 @@ export async function tableNames(db: Db, cat: Catalog): Promise<Map<string, stri
   return new Map(rows.map((r) => [r.oid, r.name]))
 }
 
-export interface RowInput { id?: string; /** 這一筆是看哪幾份原檔寫的，find_files 給的編號。 */ files?: string[]; doubt?: string; source?: string; values: { field: string; value: string | number | boolean | null }[] }
+export interface RowInput { id?: string; /** 這一筆是看哪幾份原檔寫的，find_files 給的編號。 */ files?: string[]; doubt?: string; source?: string; /** 本人剛在表單上選了是這一筆（eliciting.ts），不必再問；AI 自己不能寫。 */ sure?: true; values: { field: string; value: string | number | boolean | null }[] }
+
+/** 分不出是哪一筆；能跳表單的用 fits 讓本人選，其他的由 AI 在對話裡問。 */
+export class WhichError extends UserError {
+  readonly row: number
+  readonly fits: { id: string; text: string }[]
+  constructor(message: string, row: number, fits: { id: string; text: string }[]) { super(message); this.row = row; this.fits = fits }
+}
 
 /** 把 AI 寫的文字轉成欄位的內容；cat 只有這把金鑰看得到的。有一格不對就整批退回，並說出是哪一格。 */
 export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, action: 'insert' | 'update', rows: RowInput[], /** 每一筆用到哪幾份原檔。 */ files: string[][] = [], /** 這一次要先新增的。 */ first: { table: Table; items: Item[] }[] = [], /** 信件等整份原文。 */ original?: string): Promise<Item[]> {
@@ -398,9 +411,9 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
   // 因為人常常不看就按「對」；整封信一次處理時沒辦法逐句問，才照疑問送給本人決定。
   const letter = bare(original ?? '')
   for (const [n, i] of items.entries()) {
-    if (items.length > 20 || !i.source || (i.doubt && letter.length > bare(i.source).length * 2) || items.some((x) => x !== i && x.source === i.source)) continue
-    const more = await alsoFits(tx, cat, table, found.get(i.id!)!, i.source, i.values, today)
-    if (more.length) throw new UserError(`第 ${n + 1} 筆還沒有送出：照「${i.source.slice(0, 80)}」這句話，${more.map((m) => `「${m}」`).join('、')}也符合，分不出是哪一筆。先問本人是哪一筆，不要自己選；他前面已經說過是哪一筆的，把那一句也抄進 source。`)
+    if (items.length > 20 || !i.source || rows[n]!.sure || (i.doubt && letter.length > bare(i.source).length * 2) || items.some((x) => x !== i && x.source === i.source)) continue
+    const [own, ...more] = await alsoFits(tx, cat, table, found.get(i.id!)!, i.source, i.values, today)
+    if (own && more.length) throw new WhichError(`第 ${n + 1} 筆還沒有送出：照「${i.source.slice(0, 80)}」這句話，${more.map((m) => `「${m.text}」`).join('、')}也符合，分不出是哪一筆。先問本人是哪一筆，不要自己選；他前面已經說過是哪一筆的，把那一句也抄進 source。`, n, [own, ...more])
   }
   return items.flatMap((i) => {
     const now = found.get(i.id!)!.values

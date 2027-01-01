@@ -1,5 +1,6 @@
 import { CARD_STEPS } from '../../shared/learn/cards.ts'
 import { KINDS } from '../../shared/table/kinds.ts'
+import { isPart } from '../../shared/access/seen.ts'
 import { MAX_ASKS } from '../../shared/ai/ask.ts'
 import { FILL_ROWS, type Filled, type ToFill } from '../../shared/table/project.ts'
 import { canChart, comparable, canLookUp, formulaText, isBorrowed, markFilters, OPS, opNeedsValue, splitMulti, totalsFor, type CellValue, type DayPoint, type Every, type Field, type FieldKind, type Filter, type FilterOp, type Row, type Sort, type Table, type Total } from '../../shared/types.ts'
@@ -74,6 +75,8 @@ export interface Caller {
   list?: () => Promise<object>
   /** 程式用的金鑰。 */
   program?: true
+  /** 這把金鑰用到什麼時候；沒有期限時沒有。 */
+  keyExpires?: string
   /** 表改名之後，用原本的名稱也找得到。 */
   names?: (table: string) => string
   put?: (table: string, rows: Record<string, Sent>[]) => Promise<object>
@@ -160,11 +163,14 @@ function rulesOf(t: Table) {
   return rules.length ? { rules } : {}
 }
 
+/** 看得到的不是每一筆。只說有這回事，不說少了幾筆、是哪些。 */
+const onlyPart = (t: Table) => (t.limit ? { partial: '只看得到這張表的一部分，所以筆數與合計都不是全部。' } : {})
+
 export async function listTables({ cat, link, write, toFill, self }: Reader) {
   const kinds = new Set<FieldKind>()
   // 封存的不列出來，但知道名稱的仍然查得到。
   const tables = cat.tables.filter((t) => !t.archived).map((t) => ({
-    toFill: undefined as ToFill[] | undefined, name: t.name, ...describe([t.draft && (self && t.draft.by === self ? '本人自己的表：還是草稿，只有他、他分享的人與資料庫的管理者看得到' : '這張表還是草稿，內容可能還會改，其他同事也還看不到'), t.note, spreadNote(cat, t), bomNote(t, cat.tables)]), ...noticesOf(cat, t), link: link(t.name),
+    toFill: undefined as ToFill[] | undefined, name: t.name, ...describe([t.draft && (self && t.draft.by === self ? '本人自己的表：還是草稿，只有他、他分享的人與資料庫的管理者看得到' : '這張表還是草稿，內容可能還會改，其他同事也還看不到'), t.note, spreadNote(cat, t), bomNote(t, cat.tables)]), ...noticesOf(cat, t), ...onlyPart(t), link: link(t.name),
     ...(write && { canAdd: t.can.insert, canChange: t.can.update }),
     fields: t.fields.map((f) => {
       kinds.add(f.kind)
@@ -176,6 +182,7 @@ export async function listTables({ cat, link, write, toFill, self }: Reader) {
         // 同事的 email 不列出來；資料裡有的才看得到。
         ...(f.options && f.kind !== 'person' && { options: f.options }),
         ...(f.linkTable && !isBorrowed(f) && { linksTo: f.linkTable }),
+        ...(isPart(t, f, cat.tables) && { partial: '只用看得到的資料算，所以不是全部。' }),
         ...(write && (f.readonly ? { readOnly: true } : f.required && { required: true })),
       }
     }).concat((t.masked ?? []).map((m) => ({ name: m.name, type: 'masked', ...describe([m.note, '內容已經遮住一部分，只能照樣顯示，不能拿來查詢、排序或統計']) }))),
@@ -513,7 +520,7 @@ export async function queryTable(reader: Reader, name: string, asked: DataQuery,
     if (!groups.length && offset) throw new UserError('後面沒有更多組了。')
     const say = (g: typeof groups[number]) => `「${table.name}」${scopeText(table, condition)}，「${by.name}」${g.key === null ? '空白' : `是${periodName(by, g.key, q.groupBy!.every)}`}的有 ${g.count} 筆${totals.length ? `，${totals.map((t, i) => totalText(field(table, t.field), t.op, g.cells[i] ?? null)).join('，')}` : ''}。`
     return {
-      summary: summarize(table, condition, `共 ${total} 筆，依「${by.name}」分成 ${count} 組${canSpread(by) ? '（一筆可以同時在好幾組）' : ''}`, '組', offset, groups.length, count), ...notices,
+      summary: summarize(table, condition, `共 ${total} 筆，依「${by.name}」分成 ${count} 組${canSpread(by) ? '（一筆可以同時在好幾組）' : ''}`, '組', offset, groups.length, count), ...notices, ...onlyPart(whole),
       table: name, link: to, total, ...await hintFor(total), ...(!total && { nothing: nothing(whole, sources[0]!, gaps?.none) }), sources, ...(groups.length > 0 && groups.length <= QUOTED && { quotes: groups.map(say) }), groupCount: count, ...(offset + groups.length < count && { nextOffset: offset + groups.length }),
       groups: groups.map((g) => ({ group: groupName(by, g.key), count: g.count, ...(totals.length && { totals: totalsOf(table, totals, g.cells) }) })),
     }
@@ -523,7 +530,7 @@ export async function queryTable(reader: Reader, name: string, asked: DataQuery,
   const seen = q.lists ? await reader.audience!({ table: whole, fields }) : null, lists = seen && await seen.rows(page.rows.map((r) => r.id!))
   const sums = totals.length ? await groupTotals(db, cat, table, { ...condition, sorts: [], by: null, totals, limit: 1, offset: 0 }) : null
   return {
-    summary: summarize(table, condition, `共 ${page.total} 筆`, '筆', offset, page.rows.length, page.total), ...notices,
+    summary: summarize(table, condition, `共 ${page.total} 筆`, '筆', offset, page.rows.length, page.total), ...notices, ...onlyPart(whole),
     table: name, link: to, total: page.total, ...await hintFor(page.total), ...(!page.total && { nothing: nothing(whole, sources[0]!, gaps?.none) }), sources,
     ...(sums && { totals: totalsOf(table, totals, sums.groups[0]!.cells), quotes: totals.map((t, i) => `「${table.name}」${scopeText(table, condition)}共 ${page.total} 筆，${totalText(field(table, t.field), t.op, sums.groups[0]!.cells[i] ?? null)}。`) }),
     // 還有下一頁時明說，免得把一部分當成全部。
@@ -705,7 +712,7 @@ export const measureTell = (lenient = false) => ({ type: 'object', additionalPro
 export async function tablesFor(c: Caller): Promise<object> {
   if (c.closed) return { tables: [], message: c.closed }
   const found = c.list ? await c.list() : await c.read((r) => listTables(r)), skills = await c.skills?.list() ?? []
-  return { ...(skills.length && { skills }), ...found }
+  return { ...(skills.length && { skills }), ...found, ...(c.keyExpires && { keyExpires: c.keyExpires }) }
 }
 
 /** 只給 AI，其他系統的回應不變。每個人都看到同一句：說得比較仔細，就會知道有沒有看不到的。 */
@@ -807,7 +814,7 @@ export function openApi(url: string, can: Caller['can'] = { write: false, create
     security: [{ key: [] }],
     components: { securitySchemes: { key: header ? { type: 'apiKey', in: 'header', name: header, description: '平台放的使用者的票' } : { type: 'http', scheme: 'bearer', description: '在 tabloom 建立的金鑰' } } },
     paths: {
-      '/tables': { get: { ...about(tables), responses: responses({ tables: { type: 'array', items: { type: 'object' } }, filterOps: { type: 'object' } }) },
+      '/tables': { get: { ...about(tables), responses: responses({ tables: { type: 'array', items: { type: 'object' } }, filterOps: { type: 'object' }, keyExpires: { type: 'string', description: '這把金鑰用到什麼時候；沒有期限時沒有' } }) },
         ...(can.create && { post: { ...about(create), requestBody: { required: true, content: json(tableInput) }, responses: responses({ table: { type: 'string' }, link: { type: 'string' }, message: { type: 'string' }, similar: { type: 'array', description: '已經有的類似的表；有列出時還沒有建立', items: { type: 'object' } } }) } }) },
       '/tables/{table}/query': { post: { ...about(query), parameters: [...which, at('table', table)], requestBody: { required: true, content: json(withLists(queryInput(500))) },
         responses: responses({ summary: { type: 'string', description: '查的是什麼、共幾筆、這次列出幾筆' }, notices, mustSay: { type: 'array', items: { type: 'string' }, description: '用 structure 時，合計哪裡不完整' }, lowest: { type: 'array', items: { type: 'object' }, description: '用 structure 往下時，最底層每一種的合計' }, topmost: { type: 'array', items: { type: 'object' }, description: '用 structure 往上時，最上層每一個用幾個' }, tree: { type: 'array', items: { type: 'object' }, description: '用 structure 時，一層一層' }, table: { type: 'string' }, link: { type: 'string' }, total: { type: 'integer', description: '符合條件的總筆數' }, hint: { type: 'string', description: '哪個條件的名稱對不到' }, nothing, sources, totals: { type: 'object' }, quotes: { type: 'array', items: { type: 'string' }, description: '可以直接引用的句子' }, nextOffset: { type: 'integer' }, groupCount: { type: 'integer' }, groups: { type: 'array', items: { type: 'object' } }, rows: { type: 'array', items: { type: 'object', properties: rowProperties } } }) } },

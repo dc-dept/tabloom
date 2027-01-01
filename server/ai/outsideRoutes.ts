@@ -5,7 +5,7 @@ import { emptyConfig, type Proposal, type EditableKind, type Me, type Table, typ
 import { similarTables } from '../../shared/table/similar.ts'
 import { readAdvice, todoList, type AdviceInput } from './advice.ts'
 import { addMatch, findKeys, grantOf, isProgramToken, MAX_ROWS, ProblemsError, putRows, readBatch, type Sent, type UsedProgram } from './programs.ts'
-import { tableNames, isMemberToken, repeated, unusedLines, suspicious, readItems, taken, type Item, type RowInput, type UsedKey } from './assistant.ts'
+import { preview, previewDone, tableNames, isMemberToken, repeated, unusedLines, suspicious, readItems, taken, type Item, type RowInput, type UsedKey } from './assistant.ts'
 import { PLAIN } from '../../shared/account/theme.ts'
 import { isEmail } from '../../shared/account/people.ts'
 import { writer } from './writing.ts'
@@ -29,6 +29,7 @@ import * as rows from '../row/rows.ts'
 import { explainViolation } from '../table/rules.ts'
 import * as schemaOps from '../table/schema.ts'
 import { filing, type FindInput, type OpenInput } from './filing.ts'
+import { changeView } from './inChat.ts'
 import { skillDesk } from './skills.ts'
 import type { SkillText } from '../../shared/ai/skills.ts'
 import { deskFor, type MeasureInput, type MeasureTell } from '../measure/desk.ts'
@@ -144,13 +145,13 @@ export const outsideRoutes = (ctx: Context) => {
     registrar.opened(mine?.database ?? shared!.database, mine?.me.id ?? null, '/api/v1')
     if (mine) return personal(mine)
     // 這種金鑰不屬於任何人，所以沒有個人的設定，也只能查。
-    const { pool: target, schema, database, key } = shared!
+    const { pool: target, schema, database, key, until } = shared!
     const read: Caller['read'] = async (run) => {
         const cat = counted(forMe(await Catalog.load(target, schema, metaOf(pool, database, '0', key)), '0'), database, null)
         // 金鑰不是某個人，所以不給同事的 email。
         return handing(database, 'read', key)({ db: target, cat, link: rowLink(database), care: async (t) => ({ ...await careOf(pool, target, cat, t, { database, user: '0' }), who: null }), report: (input) => spots.report(database, key, cat, input), audience: async (asked) => { await spots.listed(database, key); return audienceOf(target, cat, await databases.readers(database), async (user) => (await databases.connect(database, user)).pool, asked) } }, run)
       }
-    return { can: { write: false, create: false, history: false, tell: false }, personal: false, measures: deskAt(database, null, read), read, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, reshape: refused, remove: refused, rescue: refused, share: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) } }
+    return { can: { write: false, create: false, history: false, tell: false }, personal: false, ...(until && { keyExpires: new Date(until).toISOString() }), measures: deskAt(database, null, read), read, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, reshape: refused, remove: refused, rescue: refused, share: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) } }
   }
 
   const deskAt = (database: string, user: string | null, read: Caller['read']) => deskFor(measures, { database, user, read, link: (id) => `${home}#${encodeURIComponent(database)}?measure=${id}`,
@@ -484,6 +485,16 @@ export const outsideRoutes = (ctx: Context) => {
     const missed = original ? unusedLines(original, [...(await memberKeys.around({ database, user: me.id }, { id: key.platform ? null : key.id })).sources, ...sources]) : []
     const rest = missed.length ? `原文裡這幾句還沒有對應到任何一筆：${missed.slice(0, 20).map((m) => `「${m}」`).join('、')}。漏掉的請補送，本來就不用改或沒辦法改的，請告訴本人。` : ''
     const id = await memberKeys.reserve(key, oid, action, items, { letter: original, sources, ...(first.length && { first: first.map((f) => ({ table: f.oid, items: f.items })) }) })
+    /** 給畫得出來的對話軟體看的改前改後；照本人的權限重新讀。 */
+    const look = (state: 'waiting' | 'done') => async () => {
+      const own = { database, user: me.id }, link = linkTo(database, name, { ai: id })
+      return transaction(target, async (tx) => {
+        await tx.query('set transaction read only')
+        const cat = await Catalog.load(tx, schema, meta, key.tables), table = cat.table(name), { payload, ...change } = await memberKeys.one(own, id, await tableNames(tx, cat))
+        const now = state === 'done' && payload && 'undo' in payload ? await previewDone(tx, cat, table, payload.undo, change) : await preview(tx, cat, table, items, change, first)
+        return changeView(table, cat.tables, now, action, state, link)
+      })
+    }
     // 先前送的已經寫入時，讓 AI 知道這次是重複的。
     const again = twins ? `其中 ${twins} 筆和表裡原本就有的一樣，可能是重複送出，請告訴本人。` : ''
     const open = [...ahead, ...items].filter((i) => i.doubt || odd.has(i)).length
@@ -495,13 +506,13 @@ export const outsideRoutes = (ctx: Context) => {
       try {
         const done = await perform(database, me, id, name, items, key.name, sources, first), skipped = items.length - done.rows.length
         if (done.proposed) return { state: 'waiting', message: `已經送出，要等負責人同意才會生效，請告訴本人。不需要再送一次。`, link: linkTo(database, name) }
-        return { state: 'done', message: `已經寫入「${name}」${done.rows.length} 筆${along}${skipped > 0 ? `，另外 ${skipped} 筆剛才有人改過，所以沒有動` : ''}。請告訴本人改了哪些，並把 link 給他：打開看得到改前改後，不對就按「改回去」。`, link: linkTo(database, name, { ai: id }), rows: [] }
+        return { state: 'done', message: `已經寫入「${name}」${done.rows.length} 筆${along}${skipped > 0 ? `，另外 ${skipped} 筆剛才有人改過，所以沒有動` : ''}。請告訴本人改了哪些，並把 link 給他：打開看得到改前改後，不對就按「改回去」。`, link: linkTo(database, name, { ai: id }), rows: [], look: look('done') }
       } catch (e) {
         await memberKeys.forget(id)
         throw e
       }
     }
-    return { state: 'waiting', message: `還沒有寫入。這次要${action === 'insert' ? '新增' : '修改'} ${items.length} 筆「${name}」${along}${why}，要請本人在 tabloom 打開 link 看過並確認。${gated ? '這張表的內容很多人在用，他確認之後還要等負責的人同意才會改，請一起告訴他。' : ''}不需要再送一次。${wary ? '這次用了同事寫的或試用中的步驟，所以一定先給本人看過。' : ''}${again}${rest}`, link: linkTo(database, name, { ai: id }) }
+    return { state: 'waiting', message: `還沒有寫入。這次要${action === 'insert' ? '新增' : '修改'} ${items.length} 筆「${name}」${along}${why}，要請本人在 tabloom 打開 link 看過並確認。${gated ? '這張表的內容很多人在用，他確認之後還要等負責的人同意才會改，請一起告訴他。' : ''}不需要再送一次。${wary ? '這次用了同事寫的或試用中的步驟，所以一定先給本人看過。' : ''}${again}${rest}`, link: linkTo(database, name, { ai: id }), look: look('waiting') }
   }
 
   const createFor = async (key: UsedKey, { name, fields, evenIfSimilar }: TableInput) => {
@@ -631,11 +642,12 @@ export const outsideRoutes = (ctx: Context) => {
     const who = platform ? await caller(req, reply).catch((e: unknown) => { if (e instanceof UserError) return stranger(e); throw e }) : await caller(req, reply)
     // 平台先不帶使用者來看有哪些功能，所以有人打開時就列出來；用的時候才看是不是他。
     const sorts = who.user !== undefined ? await sorting.allowed(who.user) : who.sort !== undefined && await sorting.on()
-    const { status, body } = await mcp(req.body, req.headers, sorts ? { ...who, can: { ...who.can, sort: true }, sort: who.sort ?? ((input) => sorting.run(input)) } : who, (schema, input) => {
+    const { status, body, headers } = await mcp(req.body, req.headers, sorts ? { ...who, can: { ...who.can, sort: true }, sort: who.sort ?? ((input) => sorting.run(input)) } : who, (schema, input) => {
       const validate = req.compileValidationSchema(schema)
       return validate(input) ? null : (validate.errors ?? []).map((e) => (e.keyword === 'additionalProperties' ? `${e.instancePath || '內容'} 不能寫「${String(e.params.additionalProperty).slice(0, 100)}」，請拿掉再試一次` : e.keyword === 'required' ? `${e.instancePath || '內容'} 缺「${String(e.params.missingProperty)}」` : e.keyword === 'enum' ? `${e.instancePath || '內容'} 只能寫 ${(e.params.allowedValues as unknown[]).join('、')} 其中一個` : `${e.instancePath || '內容'} ${e.message}`) + writable(schema, e)).join('；')
     }, (e) => explainError(e) ?? (console.error(e), null),
-    platform ? (status, message, code) => platform.failure(req.headers, status, message, code) : undefined)
-    return reply.code(status).send(body)
+    platform ? (status, message, code) => platform.failure(req.headers, status, message, code) : undefined,
+    (user) => ({ close: (state) => memberKeys.sealState(user, state), open: (sealed) => memberKeys.openState(user, sealed) }))
+    return reply.code(status).headers(headers ?? {}).send(body)
   })
 }

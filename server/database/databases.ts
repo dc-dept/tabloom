@@ -1,3 +1,4 @@
+import type { EveryoneShared } from '../../shared/database/registry.ts'
 import type { Readership } from '../access/audience.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type { Credentials, Target } from '../../shared/database/api.ts'
@@ -791,9 +792,11 @@ export class Databases {
 
   /** 用金鑰連線；認不得時是 null。 */
   async useKey(token: string) {
-    const { rows: [k] } = await this.#db.query<Target & Credentials & { key: string; id: string; name: string; state: DbState; password_encrypted: Buffer; stale: boolean; paused: boolean; expired: boolean; user: string | null; here: boolean; limits: Record<string, RowLimit> }>(
+    const { rows: [k] } = await this.#db.query<Target & Credentials & { key: string; id: string; name: string; state: DbState; password_encrypted: Buffer; stale: boolean; paused: boolean; expired: boolean; until: string | null; user: string | null; here: boolean; limits: Record<string, RowLimit> }>(
       `select k.id::text as key, k.user_id::text as user, k.limits,
-              k.user_id is null or exists (select from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = k.database_id and m.user_id = k.user_id and u.active) as here, k.paused_at is not null as paused, coalesce(k.expires_at <= now(), false) as expired, d.id::text, d.name, d.state, d.host, d.port, d.database, d.schema_name as schema, d.ssl, k.username, k.password_encrypted,
+              k.user_id is null or exists (select from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = k.database_id and m.user_id = k.user_id and u.active) as here, k.paused_at is not null as paused, coalesce(k.expires_at <= now(), false) as expired,
+              -- 換過金鑰時，舊的只用到 old_until。
+              to_json(least(k.expires_at, case when k.token_hash <> $1 then k.old_until end)) #>> '{}' as until, d.id::text, d.name, d.state, d.host, d.port, d.database, d.schema_name as schema, d.ssl, k.username, k.password_encrypted,
               coalesce(k.used_at < now() - interval '1 minute', true) as stale
          from tabloom.keys k join tabloom.databases d on d.id = k.database_id where k.token_hash = $1 or (k.old_hash = $1 and k.old_until > now())`, [hashToken(token)])
     if (!k) return null
@@ -806,7 +809,7 @@ export class Databases {
     if (k.user) await this.#fitKey(k.id, k.key, k.user, k.limits)
     if (k.stale) await this.#db.query('update tabloom.keys set used_at = now() where id = $1', [k.key])
     const pool = this.#connect(`${k.id}/${k.username}`, k, () => ({ username: k.username, password: this.#decrypt(k.password_encrypted, k.id, k.username) }))
-    return { key: k.key, database: k.id, pool, schema: k.schema }
+    return { key: k.key, database: k.id, pool, schema: k.schema, until: k.until }
   }
 
   /** 查過不必調整的，內容沒變就不用再算。 */
@@ -1365,6 +1368,23 @@ export class Databases {
       `select s.id::text, g.name, g.claim, s.username, s.access from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1 and s.id::text = $2`, [id, shareId])
     if (!s) throw new UserError('找不到這個群組，可能已經停止分享。', 404)
     return s
+  }
+
+  /**
+   * 預設公開：新的資料庫建立時就分享給「全公司」（只能看）。只在還沒有任何表的時候做：
+   * 新建的表有草稿這一關，原本就有的表沒有，不能讓它們一接上就被全公司看到。
+   * none 是還沒有「全公司」這個群組；tables 是裡面已經有表，先不分享；failed 是帳號建不出來。
+   */
+  async shareEveryone(id: string, ownerId: string): Promise<EveryoneShared> {
+    const { rows: [group] } = await this.#db.query<{ id: string }>(`select id::text from tabloom.groups where claim = '*'`)
+    if (!group) return 'none'
+    const { pool, schema } = await this.#admin(id, ownerId)
+    const { rows: [t] } = await pool.query<{ n: number }>(`select count(*)::int as n from information_schema.tables where table_schema = $1 and table_type = 'BASE TABLE'`, [schema])
+    if (t!.n) return 'tables'
+    try { await this.addShare(id, ownerId, group.id, 'view', []); return 'shared' } catch (e) {
+      if (!(e instanceof UserError)) throw e
+      return 'failed'
+    }
   }
 
   /** 存好之後群組裡的人才進得來，所以 hidden 的表格從頭到尾都沒有人看到。 */

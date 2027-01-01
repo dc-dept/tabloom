@@ -14,7 +14,7 @@
 
 - 實際的回應還有別的內容，這裡沒有列，程式要能略過。
 - `error`、`how`、`when`、`cannot`、`partial`、`mustSay`、`problems`、`confidentialNote` 是給人看的說明，文字會改，不要比對。
-- `nextOffset`、`notices`、`sets`、`rules`、`options`、`alsoCalled`、`cannot`、`partial`、`groups`、`mustSay` 沒有時整個不出現，不是 `null`。
+- `nextOffset`、`notices`、`sets`、`rules`、`options`、`alsoCalled`、`cannot`、`partial`、`groups`、`mustSay`、`keyExpires` 沒有時整個不出現，不是 `null`。
 - 名單與版本的編號在這裡寫成「名單 1」「版本」，實際是一串英文數字，權限或人變了就不同；只用來比對。回報的 `day` 換成當天才收。
 - 網址裡的 `tabloom.example.com` 與資料庫編號 `3` 是假的。
 - 用固定的 commit，並記下是哪一個。

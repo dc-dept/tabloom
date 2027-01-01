@@ -44,3 +44,42 @@ test('建立「全公司」再分享：寫清楚是誰、只能看，不能選�
     } finally { await world.close() }
   }
 })
+
+test('加入資料庫時預設給全公司看；裡面已經有表就先不分享，說清楚原因', { timeout: 90_000 }, async () => {
+  for (const phone of [false, true]) {
+    const world = await newWorld({ oidc: { issuer: 'https://sso.tabloom.example', clientId: 'x', clientSecret: 'x' } })
+    try {
+      await office!(world.call, world.pool)
+      await world.pool.query(`insert into tabloom.groups (name, claim) values ('全公司', '*')`)
+      const page = await world.open(browser, { phone }); page.setDefaultTimeout(6000)
+      const shot = async (name: string) => { if (process.env.UX_SHOT) await page.screenshot({ path: `${process.env.UX_SHOT}-${name}${phone ? '-phone' : ''}.png` }) }
+      if (phone && !await page.locator('.sidebar').isVisible()) await page.getByRole('button', { name: '所有表格', exact: true }).click()
+      await shot('side')
+      await page.getByRole('button', { name: '資料庫選項' }).click()
+      await page.getByText('加入另一個資料庫', { exact: true }).click()
+      const dialog = page.getByRole('dialog')
+      const box = dialog.getByRole('checkbox', { name: '給全公司看（只能看）' })
+      expect(await box.isChecked()).toBe(true)
+      await dialog.getByText(/裡面已經有表的話，這次不會分享/).waitFor()
+      // 連到示範資料庫同一個地方：裡面已經有表。
+      const { rows: [d] } = await world.pool.query<{ host: string; port: number; database: string; schema: string }>('select host, port, database, schema_name as schema from tabloom.databases limit 1')
+      const u = new URL(process.env.UX_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_ux')
+      await dialog.getByLabel('名稱').fill('第二個')
+      await dialog.getByLabel('主機').fill(d!.host)
+      await dialog.getByLabel('資料庫', { exact: true }).fill(d!.database)
+      await dialog.getByLabel('帳號').fill(u.username)
+      await dialog.getByLabel('密碼').fill(u.password)
+      await dialog.getByText('進階設定').click().catch(() => {})
+      await dialog.getByLabel(/^Port|連接埠/).fill(String(d!.port)).catch(() => {})
+      await dialog.getByLabel(/schema/i).fill(d!.schema).catch(() => {})
+      await dialog.getByLabel('加密連線').selectOption('disable').catch(() => {})
+      await shot('add')
+      await dialog.getByRole('button', { name: '連線並加入' }).click()
+      await page.getByRole('heading', { name: '「第二個」加好了' }).waitFor()
+      await page.getByText('裡面已經有表，所以先不分享給全公司。').waitFor()
+      await shot('kept')
+      await page.getByRole('button', { name: '知道了' }).click()
+      expect((await world.pool.query('select from tabloom.shares')).rowCount).toBe(0)
+    } finally { await world.close() }
+  }
+})
