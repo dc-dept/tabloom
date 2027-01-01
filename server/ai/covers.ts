@@ -10,6 +10,9 @@ export interface Span { from?: string; until?: string }
 export interface Gaps { cautions: string[]; /** 問的那段時間整張表一筆都沒有，所以是沒有紀錄，不是 0。 */ none: boolean }
 const NO_GAPS: Gaps = { cautions: [], none: false }
 
+/** 公司這裡的今天；伺服器可能用世界標準時間。 */
+export const todayHere = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' })
+
 const next = (month: string) => { const [y, m] = month.split('-').map(Number) as [number, number]; return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}` }
 const monthsIn = (from: string, to: string) => { const all: string[] = []; for (let m = from; m <= to && all.length < 1200; m = next(m)) all.push(m); return all }
 /** 連在一起的寫成一段。 */
@@ -28,7 +31,7 @@ export async function gapsIn({ db, cat }: Reader, table: Table, field: string, {
   if (dated.length < REGULAR.months || rows / dated.length < REGULAR.each) return NO_GAPS
   const has = new Set(dated.map((g) => g.key!.slice(0, 7))), [first, last] = [dated[0]!.key!.slice(0, 7), dated.at(-1)!.key!.slice(0, 7)]
   if (has.size / monthsIn(first, last).length < REGULAR.filled) return NO_GAPS
-  const now = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }).slice(0, 7)
+  const now = todayHere().slice(0, 7)
   const start = from?.slice(0, 7) ?? first, asked = until ? shift(until, -1).slice(0, 7) : now > last ? now : last
   const end = asked > now && asked > last ? (now > last ? now : last) : asked
   const months = monthsIn(start, end), none = months.length > 0 && !months.some((m) => has.has(m))
@@ -66,5 +69,5 @@ export const gapsFor = async (reader: Reader, table: Table, q: DataQuery): Promi
 const THIS_YEAR = /今年|全年|整年|一整年|年度/
 export async function gapsThisYear(reader: Reader, table: Table, question: string): Promise<Gaps> {
   const date = THIS_YEAR.test(question) && table.fields.find((f) => f.kind === 'date' && !f.lookup && !f.formula)
-  return date ? gapsIn(reader, table, date.name, { from: `${new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }).slice(0, 4)}-01-01` }) : NO_GAPS
+  return date ? gapsIn(reader, table, date.name, { from: `${todayHere().slice(0, 4)}-01-01` }) : NO_GAPS
 }
