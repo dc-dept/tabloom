@@ -509,8 +509,6 @@ export const databaseApi = (db: string) => {
     mentions: () => request('GET /databases/:db/mentions', { db }),
     seenMentions: (ids: string[]) => changed(request('POST /databases/:db/mentions/seen', { db }, { ids })),
     gate: (table: string) => request('GET /databases/:db/tables/:table/gate', { db, table }),
-    deputies: (table: string) => request('GET /databases/:db/tables/:table/deputies', { db, table }),
-    saveDeputies: (table: string, people: string[]) => changed(request('PUT /databases/:db/tables/:table/deputies', { db, table }, { people })),
     saveGate: (table: string, gate: GateConfig) => changed(request('PUT /databases/:db/tables/:table/gate', { db, table }, gate)),
     proposals: () => request('GET /databases/:db/proposals', { db }),
     withdrawProposal: (id: string) => changed(request('DELETE /databases/:db/proposals/:id', { db, id })),

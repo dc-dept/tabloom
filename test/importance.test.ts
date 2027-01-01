@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import pg from 'pg'
-import type { Awaiting, Change, ChangeResult, Database, DatabaseContents, Deputy, Row, WatchNews } from '../shared/types.ts'
+import type { Awaiting, Change, ChangeResult, Database, DatabaseContents, GateSetup, Row, WatchNews } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { approversOf, importantTables } from '../server/access/gates.ts'
@@ -133,13 +133,18 @@ test('指標二：負責人、他指定的代理人、管理者都能同意，�
   expect((await meta('dep')).gate).toMatchObject({ holds: true, approve: false })
   const id = await make({ 名稱: '要同意的' })
   const ask = async () => { await change('amy', { update: [{ id, values: { 版本: String(Math.random()) } }] }); return (await waiting('own'))[0]! }
-  // 代理人由負責人自己指定，不用找管理者；代理人不能再指定別人，也不能改要同意什麼。
-  expect((await send('dep', 'GET', url('tables', T, 'deputies'))).status).toBe(403)
-  expect(await ok<Deputy[]>('keep', 'GET', url('tables', T, 'deputies'))).toEqual([mail('amy'), mail('dep'), mail('old')].map((email) => expect.objectContaining({ email, on: false })))
-  await ok('keep', 'PUT', url('tables', T, 'deputies'), { people: [ids['dep']] })
-  expect((await send('dep', 'PUT', url('tables', T, 'deputies'), { people: [ids['amy']] })).status).toBe(403)
-  expect((await send('keep', 'PUT', url('tables', T, 'deputies'), { people: [ids['own']] })).status).toBe(409)
-  expect((await send('keep', 'PUT', url('tables', T, 'gate'), { fields: [], add: false, del: false, only: null, people: [] })).status).not.toBe(200)
+  // 負責人自己指定代理人、決定有多重要，不用等管理者；代理人和其他人不行。
+  const all = { fields: 'all', add: true, del: true, only: null, people: [] as string[] }, save = (who: Who, more: object) => send(who, 'PUT', url('tables', T, 'gate'), { ...all, ...more })
+  for (const who of ['dep', 'amy'] as const) { expect((await send(who, 'GET', url('tables', T, 'gate'))).status).toBe(403); expect((await save(who, { people: [ids[who]] })).status).toBe(403) }
+  const setup = await ok<GateSetup>('keep', 'GET', url('tables', T, 'gate'))
+  expect(setup.whole).toBe(false)
+  expect(setup.members.map((m) => [m.email, m.always])).toEqual([[mail('keep'), true], [mail('own'), true], [mail('amy'), false], [mail('dep'), false], [mail('old'), false]])
+  expect((await save('keep', { only: [ids['amy']] })).status).toBe(403)
+  expect((await save('keep', { people: ['999999'] })).status).toBe(409)
+  expect((await save('keep', { fields: [], add: false, del: false })).status).toBe(200)
+  expect((await meta('amy')).gate).toBeUndefined()
+  expect((await save('keep', { people: [ids['dep']] })).status).toBe(200)
+  expect((await save('dep', { people: [ids['amy']] })).status).toBe(403)
   // 別的功能（對接、算法）問的是同一份。
   const able = async (table: string) => (await approversOf(pool, db, table)).map((a) => [a.email, a.keeper])
   expect(await able(T)).toEqual([[mail('own'), true], [mail('dep'), false], [mail('keep'), true]])
@@ -163,6 +168,15 @@ test('指標二：負責人、他指定的代理人、管理者都能同意，�
   expect((await change('old', { update: [{ id, values: { 備註: '接手了' } }] })).body.proposed).toBeUndefined()
   expect((await check('old', 'keep')).status).toBe(200)
   await clear()
+  // 負責人離開之後，代理人自己接手，別人不行。
+  expect((await check('dep', 'dep')).status).toBe(403)
+  await ok('own', 'DELETE', url('members', ids['keep']!))
+  expect((await check('amy', 'amy')).status).toBe(403)
+  expect((await check('dep', 'amy')).status).toBe(403)
+  expect((await check('dep', 'dep')).status).toBe(200)
+  expect((await meta('dep')).gate).toMatchObject({ lead: true })
+  await ok('own', 'POST', url('members'), { email: mail('keep'), access: 'edit' })
+  expect((await check('own', 'keep')).status).toBe(200)
 })
 
 test('指標三：別人改了，負責人每一次都收得到；其他人、自己改的、關掉之後都不會收到', async () => {

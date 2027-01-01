@@ -389,7 +389,7 @@ test('等同意的修改：寄信給可以同意的人，合成一封，不寫�
   await signUp('cat@example.com')
   await ok('POST', at('members'), { email: 'cat@example.com', access: 'edit' })
   const { rows: [cat] } = await pool.query(`select id::text from tabloom.users where email = 'cat@example.com'`)
-  await ok('PUT', at('tables', '設備', 'deputies'), { people: [cat.id] })
+  await ok('PUT', at('tables', '設備', 'gate'), { fields: 'all', add: true, del: true, only: null, people: [cat.id] })
   await remind(minutes(74 + 3 * 24 * 60))
   expect(letters().slice(2).map((l) => l.to)).toEqual(['cat@example.com'])
   await ok('DELETE', at('members', cat.id))

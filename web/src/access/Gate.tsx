@@ -1,6 +1,6 @@
 import { PRACTICE_PREFIX } from '../../../shared/learn/practice.ts'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { canGate, type Awaiting, type CellValue, type Deputy, type Gate, type GateConfig, type GateSetup, type Row, type Table } from '../../../shared/types.ts'
+import { canGate, type Awaiting, type CellValue, type Gate, type GateConfig, type GateSetup, type Row, type Table } from '../../../shared/types.ts'
 import { CHANGED, useApi } from '../api.ts'
 import { useAiCells } from '../ai/AiCells.tsx'
 import { useAction } from '../ui/dialogs.tsx'
@@ -297,11 +297,11 @@ export function GateDialog({ table, field, onClose, onDone }: { table: Table; /*
             {some && !fields.length ? <label className="toggle"><input type="checkbox" checked={del} onChange={(e) => set({ del: e.target.checked })} />刪除一筆也要</label>
               : <Hint>刪除一筆也要同意，不然刪掉再重新新增就能繞過。</Hint>}
           </fieldset>
-          <fieldset className="rule-kinds" disabled={!setup}><legend>誰改的要先同意</legend>
+          {setup?.whole && <fieldset className="rule-kinds"><legend>誰改的要先同意</legend>
             <label className="toggle"><input type="radio" name="gate-who" checked={only === null} onChange={() => set({ only: null })} />每個人，除了下面可以同意的人</label>
             <label className="toggle"><input type="radio" name="gate-who" checked={only !== null} onChange={() => set({ only: only ?? [] })} />只有這幾位</label>
             {only !== null && <div className="picks">{members.filter((m) => !m.always).map((m) => <label className="toggle" key={m.id}><input type="checkbox" checked={only.includes(m.id)} disabled={people.includes(m.id)} onChange={(e) => set({ only: toggle(only, m.id, e.target.checked) })} />{m.email}</label>)}</div>}
-          </fieldset>
+          </fieldset>}
           <fieldset className="rule-kinds"><legend>誰可以同意</legend>
             <Hint>負責人一定可以；勾起來的是代理人，任何一位同意就生效。他們自己改的會直接生效。</Hint>
             <div className="picks">
@@ -315,33 +315,6 @@ export function GateDialog({ table, field, onClose, onDone }: { table: Table; /*
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
           <button className="primary" disabled={save.busy || !setup || (!off && (nothing || only?.length === 0))}>{save.busy ? '儲存中…' : '儲存'}</button>
-        </div>
-      </form>
-    </Dialog>
-  )
-}
-
-/** 負責人自己指定誰能代他同意；哪些修改要同意還是管理者決定。 */
-export function DeputyDialog({ table, onClose, onDone }: { table: Table; onClose: () => void; onDone: (text: string) => Promise<void> }) {
-  const api = useApi()
-  const [list, setList] = useState<Deputy[] | null>(null)
-  const [error, setError] = useState('')
-  useEffect(() => { api.deputies(table.name).then(setList, (e: Error) => setError(e.message)) }, [api, table.name])
-  const save = useAction(async () => {
-    const on = list!.filter((d) => d.on)
-    await api.saveDeputies(table.name, on.map((d) => d.id))
-    await onDone(on.length ? `${on.map((d) => short(d.email)).join('、')} 也能同意「${table.name}」的修改了` : '沒有代理人了，由你和管理者同意')
-  }, onClose)
-  return (
-    <Dialog title={`誰能代我同意「${table.name}」的修改`} onClose={onClose}>
-      <form className="gate-form" onSubmit={(e) => { e.preventDefault(); save.run() }}>
-        <Hint>你和代理人任何一位同意就生效。代理人自己改的會直接生效。</Hint>
-        {list?.length === 0 && <p>現在沒有別人能改這張表，也看得到全部的內容。</p>}
-        {!!list?.length && <div className="picks">{list.map((d) => <label className="toggle" key={d.id}><input type="checkbox" checked={d.on} onChange={(e) => setList(list.map((x) => x.id === d.id ? { ...x, on: e.target.checked } : x))} />{d.email}</label>)}</div>}
-        {(error || save.error) && <p className="error" role="alert">{error || save.error}</p>}
-        <div className="actions">
-          <button type="button" onClick={onClose}>取消</button>
-          <button className="primary" disabled={save.busy || !list?.length}>{save.busy ? '儲存中…' : '儲存'}</button>
         </div>
       </form>
     </Dialog>

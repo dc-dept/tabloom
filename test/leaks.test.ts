@@ -562,8 +562,6 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/tables/:table/stage': () => each(TABLES, (t) => [[[t]]]),
   // 活動由 lcreate 負責，他本來就能改成草稿，測試在 drafts.test.ts。
   'PUT /api/databases/:db/tables/:table/stage': () => each(TABLES.filter((t) => t !== '活動'), (t) => [[[t], { draft: false }], [[t], { draft: true, agreed: true }], [[t], { draft: false, also: ['草案'] }], [[t], { draft: true, guests: people(), agreed: true }]]),
-  'GET /api/databases/:db/tables/:table/deputies': () => each(TABLES, (t) => [[[t]]]),
-  'PUT /api/databases/:db/tables/:table/deputies': () => each(TABLES, (t) => [[[t], { people: [] }], [[t], { people: people() }]]),
   'GET /api/databases/:db/tables/:table/gate': () => each(TABLES, (t) => [[[t]]]),
   'PUT /api/databases/:db/tables/:table/gate': () => each(TABLES, (t) => [[[t], { fields: [], add: false, del: false, only: null, people: [] }], [[t], { fields: 'all', add: true, del: true, only: null, people: people() }]]),
   'GET /api/databases/:db/proposals': () => [[[]]],

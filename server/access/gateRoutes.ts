@@ -1,6 +1,6 @@
 // 要負責人同意的修改。
 import type pg from 'pg'
-import { type Access, type CellValue, type Change, AGREED, canGate, type Automated, type Decided, type Deputy, type GateConfig, type GateMember, type GateSetup } from '../../shared/types.ts'
+import { type Access, type CellValue, type Change, AGREED, canGate, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup } from '../../shared/types.ts'
 import { applyChange } from '../row/changes.ts'
 import { Catalog } from '../table/catalog.ts'
 import { isPgError, UserError } from '../errors.ts'
@@ -9,19 +9,23 @@ import { assignNumbers } from '../table/serial.ts'
 import * as rows from '../row/rows.ts'
 import { explainViolation } from '../table/rules.ts'
 import { checkAsked, type Asked } from './proposals.ts'
-import { isKeeper, readGates, syncGates, TEAM } from './gates.ts'
+import { approversOf, isKeeper, readGates, syncGates, TEAM } from './gates.ts'
+import { restructure, transaction } from '../db.ts'
 import { object, list, name, id, type DatabaseParams, accountParams, values, type DbRequest } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 export const gateRoutes = ({
-  pool, app, databases, proposals, sprouts, CONFLICTS, explainError, automations, trash, history, load, change, owner, writeLogged, checkRemoval, guard,
+  pool, app, databases, proposals, sprouts, CONFLICTS, explainError, automations, trash, history, load, metaOf, owner, writeLogged, checkRemoval, guard,
   follow, automate,
 }: Context) => {
-  /** 哪些修改要同意，只有管理者能決定。 */
+  /** 哪些修改要同意，由這張表的負責人或資料庫的管理者決定，不必等管理者。回傳他是不是管理者。 */
+  const requireLead = async (db: string, table: string, me: string) => {
+    if (!(await approversOf(pool, db, table)).some((a) => a.keeper && a.user === me)) throw new UserError('只有這張表的負責人和資料庫的管理者能決定它有多重要。透過群組使用的人，請管理者個別邀請你。', 403)
+    return await databases.owner(db) === me
+  }
   app.get('/api/databases/:db/tables/:table/gate', async (req): Promise<GateSetup> => {
-    await databases.requireOwner(req.params.db, req.me!.id)
     const { cat } = await load(req)
-    const { name } = cat.table(req.params.table)
+    const { name } = cat.table(req.params.table), whole = await requireLead(req.params.db, name, req.me!.id)
     const config = (await readGates(pool, req.params.db)).find((g) => g.table === name)?.config ?? null
     // 透過群組進來的人共用一個帳號，所以列的是整個群組。
     const { rows: members } = await pool.query<GateMember>(
@@ -36,15 +40,24 @@ export const gateRoutes = ({
       config.only = [...new Set(config.only.map((w) => moved.find((m) => m.user === w)?.team ?? w))]
     }
     const { rows: [n] } = await pool.query<{ n: number }>(`select count(*)::int as n from tabloom.accounts where database_id = $1 and access = 'edit'`, [req.params.db])
-    return { config, members, accounts: n!.n }
+    // 不是管理者的，只列出能代他同意的人；群組和只能看的同事由管理者決定。
+    return { config, members: whole ? members : members.filter((m) => !m.why), accounts: n!.n, whole }
   })
   const gateBody = object({ fields: { anyOf: [{ type: 'string', const: 'all' }, list(name, 2000)] }, add: { type: 'boolean' }, del: { type: 'boolean' }, only: { anyOf: [{ type: 'null' }, list({ type: 'string', pattern: '^(team:)?[0-9]{1,18}$' }, 1000)] }, people: list(id, 1000) }, ['fields', 'add', 'del', 'only', 'people'])
   app.put('/api/databases/:db/tables/:table/gate', { schema: { body: gateBody } }, async (req) => {
-    await databases.requireOwner(req.params.db, req.me!.id)
-    return change(req, async (tx, cat) => {
-      const table = cat.table(req.params.table), { fields, add, del, only, people } = req.body
-      const [cell] = cat.cellsIn(table.name)
-      if (cell) throw new UserError(`「${table.name}」存的是「${cell.table.name}」的每一格，請到「${cell.table.name}」設定，這裡會跟著一樣。`, 409)
+    const { db } = req.params, { cat: mine } = await load(req), { fields, add, del, only, people } = req.body
+    const [cell] = mine.cellsIn(mine.table(req.params.table).name)
+    if (cell) throw new UserError(`「${req.params.table}」存的是「${cell.table.name}」的每一格，請到「${cell.table.name}」設定，這裡會跟著一樣。`, 409)
+    const whole = await requireLead(db, req.params.table, req.me!.id)
+    // 負責人在資料庫裡不能改結構，確認過之後用管理者的帳號放上觸發程序。
+    const manager = await databases.manager(db)
+    return transaction(pool, (settings) => restructure(manager.pool, async (tx) => {
+      const cat = await Catalog.load(tx, manager.schema, metaOf(settings, db, manager.user)), table = cat.table(req.params.table)
+      if (cat.cellsIn(table.name).length) throw new UserError('這張表存的是另一張表的每一格，請管理者處理。', 409)
+      const was = (await readGates(settings, db)).find((g) => g.table === table.name)?.config
+      if (!whole && only && JSON.stringify([...only].sort()) !== JSON.stringify([...was?.only ?? []].sort())) throw new UserError('只有資料庫的管理者能改成只有某幾位要先同意。', 403)
+      const able = whole ? [] : (await cat.meta.checkers(table.name)).map((p) => p.id)
+      if (!whole && people.some((p) => !able.includes(p) && !was?.people.includes(p))) throw new UserError('有人現在不能改這張表，或看不到全部的內容，不能代為同意。請重新打開再選。', 409)
       if (!table.primaryKey) throw new UserError(`「${table.name}」沒有單一欄位的主鍵，只能檢視，所以不用設定。`, 409)
       if (fields !== 'all') for (const f of fields) if (!canGate(cat.field(table, f))) throw new UserError(`「${f}」是算出來或帶出來的，請選它用到的那一欄。`)
       const off = fields !== 'all' && !fields.length && !add && !del
@@ -59,36 +72,7 @@ export const gateRoutes = ({
       }
       await syncGates(tx, cat.meta.db, req.params.db, cat.schema)
       return {}
-    })
-  })
-
-  /**
-   * 負責人自己指定誰能代他同意，不必找管理者；哪些修改要同意還是管理者決定。
-   * 代理人不能再指定別人。列出來的是能改、也看得到整張表的人，和「負責人與定期確認」看到的一樣。
-   */
-  const deputies = async (db: string, table: string, me: string) => {
-    const gate = (await readGates(pool, db)).find((g) => g.table === table)
-    if (!gate) throw new UserError(`「${table}」現在是一般的表，修改不用先經過同意。`, 409)
-    if (!gate.approvers.some((a) => a.user === me && a.keeper)) throw new UserError('只有這張表的負責人和資料庫的管理者能指定代理人。', 403)
-    const { rows } = await pool.query<Deputy>(
-      `select u.id::text, u.email, $3::jsonb ? u.id::text as on from tabloom.members m join tabloom.users u on u.id = m.user_id join tabloom.databases d on d.id = m.database_id
-        where d.id = $1 and u.active and m.share_id is null and u.id <> d.owner_id and not ${isKeeper('$2')} and m.access is distinct from 'view'
-          and not exists (select from tabloom.limits l where l.database_id = d.id and l.user_id = u.id and l.table_name = $2) order by u.email`, [db, table, JSON.stringify(gate.config.people)])
-    return rows
-  }
-  app.get('/api/databases/:db/tables/:table/deputies', async (req): Promise<Deputy[]> => {
-    const { cat } = await load(req)
-    return deputies(req.params.db, cat.table(req.params.table).name, req.me!.id)
-  })
-  app.put('/api/databases/:db/tables/:table/deputies', { schema: { body: object({ people: list(id, 1000) }, ['people']) } }, async (req) => {
-    const { cat } = await load(req), { name } = cat.table(req.params.table), { db } = req.params
-    const able = await deputies(db, name, req.me!.id), people = [...new Set(req.body.people)]
-    if (people.some((p) => !able.some((a) => a.id === p))) throw new UserError('有人現在不能改這張表，或看不到全部的內容，不能代為同意。請重新打開再選。', 409)
-    // 只換名單，哪些修改要同意不動。改成代理人的，就不再是要先問的人。
-    await pool.query(`update tabloom.gates set config = config || jsonb_build_object('people', $3::jsonb) || case when jsonb_typeof(config -> 'only') = 'array'
-        then jsonb_build_object('only', (select coalesce(jsonb_agg(w), '[]') from jsonb_array_elements(config -> 'only') w where not $3::jsonb @> w)) else '{}' end where database_id = $1 and table_name = $2`, [db, name, JSON.stringify(people)])
-    await databases.managersChanged(db)
-    return {}
+    }))
   })
 
   app.get('/api/databases/:db/proposals', async (req) => {
