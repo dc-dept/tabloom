@@ -91,7 +91,10 @@ export class Trash {
     const hands = how === 'system' ? await this.#hands(target, owner) : null
     return transaction(hands?.pool ?? target, async (tx) => {
       await hands?.begin(tx)
-      const look = () => collect(tx, hands?.cat ?? cat, table.name, table.primaryKey!, ids, true)
+      // 要刪的那幾筆本身就看不到時，什麼都不說。
+      const pk = quote(table.primaryKey!)
+      const { rows: mine } = await tx.query<{ id: string }>(`select r.${pk}::text as id from ${cat.ref(table)} r where r.${pk}::text = any($1)`, [ids])
+      const look = () => collect(tx, hands?.cat ?? cat, table.name, table.primaryKey!, mine.map((r) => r.id), true)
       const found = hands ? await hands.lend(tx, look) : await look()
       return { many: !found, unseen: how === 'system' && (!found || !await seesAllOf(tx, found.places)) }
     })
@@ -165,8 +168,9 @@ export class Trash {
     try {
       await between()
       const how = cat.deep.get(table.name), { hands } = more
-      if (how) {
-        const all = () => collect(tx, hands?.cat ?? cat, table.name, table.primaryKey!, ids)
+      // 他看不到的那一筆不在 kept 裡，後面會說已經不存在；不能先用管理者的身分去找。
+      if (how && kept.length === ids.length) {
+        const all = () => collect(tx, hands?.cat ?? cat, table.name, table.primaryKey!, kept.map((k) => k.id))
         const found = hands ? await hands.lend(tx, all) : await all()
         if (!found) {
           if (how === 'system') throw new UserError(`${TOO_MANY}請管理者處理。`, 409)
@@ -177,7 +181,7 @@ export class Trash {
         }
         const extra = kept.flatMap(({ id }, i) => { const deep = found.of.get(id); return deep && (deep.rows.length || deep.links.length) ? [{ id: trash[i]!, payload: seal({ ...bare[i]!, deep, ...(how === 'system' && { system: true }) }) }] : [] })
         if (extra.length) await this.#db.query('update tabloom.trash t set payload = x.payload from unnest($1::bigint[], $2::bytea[]) as x(id, payload) where t.id = x.id', [extra.map((e) => e.id), extra.map((e) => e.payload)])
-        await more.fell?.(found.fell, trash)
+        if (found.fell.size) await more.fell?.(found.fell, trash)
       }
       await remove()
     } catch (e) {

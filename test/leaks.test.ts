@@ -728,6 +728,23 @@ async function sweep(who: string, secret: RegExp | null, only = (_route: string)
   return { allowed, found: [...found] }
 }
 
+/**
+ * 看得到的客戶與活動可以刪，就算看不到的資料連著它（系統會備份，接得回來，見「刪除會動到」那個測試）。
+ * 所以只有連到真的刪掉的那幾筆的連結可以不見，其他內容一個字都不能變。
+ */
+async function unlinked(before: Awaited<ReturnType<typeof guarded>>) {
+  const ids = async (table: string) => new Set((await pool.query(`select id::text from ${SCHEMA}."${table}"`)).rows.map((r) => r.id))
+  const [客戶, 活動] = [await ids('客戶'), await ids('活動')]
+  const lost = (have: Set<string>, id: unknown) => id !== null && id !== undefined && !have.has(String(id))
+  return {
+    ...before,
+    訂單: before.訂單.map((r) => (lost(客戶, r.客戶) ? { ...r, 客戶: null } : r)),
+    薪資: before.薪資.map((r) => (lost(活動, r.活動) ? { ...r, 活動: null } : r)),
+    參與: before.參與.filter((r) => !lost(客戶, r.客戶)),
+    場次: before.場次.filter((r) => !lost(活動, r.活動)),
+  }
+}
+
 /** 不該被動到的內容：資料、結構、權限與共用的設定。 */
 async function guarded(who: string) {
   const limited = who in LIMITED
@@ -803,7 +820,7 @@ test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內
   const changes = await sweep(who, /密|草案|草欄|薪|9876|7777|8888/, (r) => !isRead(r))
   expect.soft(changes.found).toEqual([])
   if (who !== 'lview') expect(changes.allowed.length).toBeGreaterThan(5)
-  expect(await guarded(who)).toEqual(before)
+  expect(await guarded(who)).toEqual(await unlinked(before))
 }, LONG)
 
 /** 有幾欄看不到的人：那幾欄不能變，表格與權限也不能變。 */

@@ -67,7 +67,7 @@ beforeEach(async () => {
     insert into ${SCHEMA}.客戶 values (1, '大同'), (2, '永昌'); insert into ${SCHEMA}.訂單 values (11, '業務', 'A-11', 1), (12, '研發', 'A-12', 1), (21, '業務', 'A-21', 2); update ${SCHEMA}.客戶 set 最新訂單 = id * 10 + 1;
     insert into ${SCHEMA}.品項 values ('北', 1, '螺絲'); insert into ${SCHEMA}.明細 values (1, 11, 1, '北', 1), (2, 12, 1, '北', 1), (3, 21, 2, '北', 1);
     insert into ${SCHEMA}.參展 values (1, '春展'), (2, '春展'); insert into ${SCHEMA}.備忘 values (1, '要回電', 1), (2, '機密備忘', 1), (3, '送禮', 2)`)
-  for (const t of ['訂單', '備忘', '明細']) await limit(t, { match: 'all', filters: [] })
+  for (const t of ['客戶', '訂單', '備忘', '明細']) await limit(t, { match: 'all', filters: [] })
 })
 const state = async () => ({
   客戶: await sql('select id, 名稱, 最新訂單 from @客戶 order by 1'), 訂單: await sql('select id, 部門, 客戶, 合計 from @訂單 order by 1'), 明細: await sql('select id, 訂單, 客戶, 廠別, 品項 from @明細 order by 1'),
@@ -123,6 +123,12 @@ test('看不到的資料由系統備份與接回，不告訴刪的人是什麼�
   // 沒有看不到的連著時不說。
   await pool.query(`delete from ${SCHEMA}.備忘 where 客戶 = 2`)
   expect((await look('客戶', ['2'], 'part')).unseen).toBeUndefined()
+  // 自己看不到的那一筆，問不出有沒有東西連著，也刪不掉。
+  await limit('客戶', { match: 'all', filters: [{ field: '名稱', op: 'is', value: '永昌' }] })
+  expect((await look('客戶', ['1'], 'part')).unseen).toBeUndefined()
+  expect((await send('POST', url('tables', '客戶', 'changes'), { remove: ['1'] }, 'part')).status).toBe(404)
+  expect(await state()).toMatchObject({ 客戶: [before.客戶[0], before.客戶[1]] })
+  await limit('客戶', { match: 'all', filters: [] })
   // 管理者看得到連帶的刪除與救回，是誰做的。
   const log = await ok<HistoryEntry[]>('GET', url('tables', '訂單', 'rows', '12', 'history'))
   expect(log.map((e) => [e.action, e.by])).toEqual([['restore', 'part@example.com'], ['delete', 'part@example.com']])
