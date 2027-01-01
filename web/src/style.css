@@ -3351,8 +3351,8 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .banner.samples { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding-block: 6px; font-size: 13px; } .banner.samples > span { flex: none; } .banner.samples .whole { margin-left: 8px; white-space: nowrap; }
 .tries { flex: 1 1 0; display: flex; gap: 2px; min-width: 200px; overflow-x: auto; scrollbar-width: none; } .tries > button { flex: none; padding: 3px 9px; border: 0; background: none; font-size: 13px; }
 .tries > button:hover { background: color-mix(in srgb, var(--text) 7%, transparent); } .tries > button[aria-pressed=true] { background: var(--bg); font-weight: 600; } .samples-do { display: flex; gap: 14px; margin-left: auto; } .tries-how { flex: 0 0 100%; margin: 0; color: var(--body); }
-@media (min-width: 761px) { .banner.samples:has(> .tries) .whole { display: none; } }
-@media (max-width: 760px) { .banner.samples > span:first-child { flex: 1 1 100%; overflow-x: auto; white-space: nowrap; scrollbar-width: none; } .tries { flex: 1 1 100%; } .tries > button { min-height: 40px; } .tries-how { display: none; } .samples-do { margin: 0; } .samples-do > .link { min-height: 40px; } }
+.banner.samples:has(> .tries) .whole { display: none; }
+@media (max-width: 760px) { .banner.samples > span:first-child { flex: 1 1 auto; overflow-x: auto; white-space: nowrap; scrollbar-width: none; } .banner.samples:has(> .tries) { column-gap: 10px; } .banner.samples:has(> .tries) .tries { order: 1; } .banner.samples:has(> .tries) > span:first-child > .free { display: none; } .tries { flex: 1 1 100%; } .tries > button { min-height: 40px; } .tries-how { display: none; } .samples-do { margin: 0; } .samples-do > .link { min-height: 40px; } }
 /* 甘特圖名稱後面的「1/2」不折行；最下面一排放不下時縮短關聯，筆數與「看關係圖」一直看得到。 */
 .time-label .hint { flex: none; white-space: nowrap; }
 .status > span:first-child:not(.selected-rows) { flex: none; white-space: nowrap; }
@@ -3377,6 +3377,7 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .time-grid .time-bar[data-grab] > .time-name { left: calc(100% + max(0px, (30px - 100%) / 2) + 34px); }
 .bar-picked { position: fixed; z-index: 20; inset: auto 8px calc(var(--bar) + 8px); display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); }
 .bar-picked > span { display: grid; flex: 1; min-width: 0; } .bar-picked > button { flex: none; min-height: 44px; } .bar-picked > .icon { min-width: 44px; }
+.bar-said { color: var(--danger); font-size: 13px; }
 .timeline:has(.bar-picked) { padding-bottom: 80px; }
 
 /* 系統對接：一列一個系統，平常只看狀況，按「管理」才打開其他動作。 */

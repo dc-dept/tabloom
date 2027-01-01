@@ -576,7 +576,7 @@ export function Timeline(props: LayoutProps) {
   /** 手機上先點選一條才拖得動，沒點選時手指滑過去只是捲動，不會不小心改到日期。 */
   const grabs = phone && canMove && !props.paper
   const pickBar = (b: Bar) => {
-    setTouched(b.row.id!)
+    setTouched(b.row.id!); setSaid('')
     const el = box.current!, left = x(b.start) - el.scrollLeft
     if (left > el.clientWidth - label - 40 || x(b.end) + width < el.scrollLeft + 8) showDay(b.start)
   }
@@ -1071,9 +1071,9 @@ export function Timeline(props: LayoutProps) {
         {canMove && !phone && !props.paper && !trying && bars.length > 0 && <Hint className="hint time-how">{canMove && !phone && titling ? '點一下打名稱，拖曳改日期。' : (canStretch ? '拖曳改日期，點一下改內容。拉兩端可以改長短。' + (canJoin ? '滑到橫條上，兩端會出現圓點，從圓點拉到另一條的頭或尾就接起來。滑到線上按「刪線」就刪掉，點線可以改接。' : '') : '拖曳就能改日期。')}</Hint>}
         {grabs && picked && !card && !line && !saying && <div className="bar-picked" role="group" aria-label={`點選的「${rowTitle(table, picked.row)}」`}>
           {tying ? <><span><strong>點後面那一件</strong><span className="hint">要等「{rowTitle(table, tying.row)}」做完才開始的</span></span><button onClick={() => setTying(null)}>取消</button></> : <>
-          <span><strong className="ellipsis">{rowTitle(table, picked.row)}</strong><span className="hint">{picked.mark || picked.kids.length || !canStretch && !canEnd ? '左右拖，改日期' : '拖中間搬走，拖兩端改長短'}</span></span>
+          <span><strong className="ellipsis">{rowTitle(table, picked.row)}</strong>{/* 圖的上方可能捲走了，沒做成的原因在手指旁邊也說。 */}{said ? <span className="bar-said">{said}</span> : <span className="hint">{picked.mark || picked.kids.length || !canStretch && !canEnd ? '左右拖，改日期' : '拖中間搬走，拖兩端改長短'}</span>}</span>
           <button onClick={(e) => showCard(picked.row, { x: e.clientX, y: e.clientY })}>改內容</button>
-          {canLine && <button onClick={() => setTying(picked)}>連線</button>}
+          {canLine && <button onClick={() => { setSaid(''); setTying(picked) }}>連線</button>}
           <button className="icon" aria-label="不選了" onClick={() => setTouched('')}>✕</button></>}
         </div>}
         <div className="chart-tools">

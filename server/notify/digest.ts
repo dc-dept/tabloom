@@ -27,7 +27,7 @@ export interface DigestOptions {
 }
 
 const NAMES = 5, TOP = 3
-const nameOf = (table: Table, r: RowPage['rows'][number]) => withoutRefs(String((table.labelField && (r.labels[table.labelField] ?? r.values[table.labelField])) || '未命名'))
+const nameOf = (table: Table, r: RowPage['rows'][number]) => withoutRefs(String((table.labelField && (r.labels[table.labelField] ?? r.values[table.labelField])) || (table.partial && !table.labelField ? '名稱沒有公開' : '未命名')))
 const day = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`
 
 /** 看不到這份報告，或裡面的每一塊都看不到時是 null。 */
@@ -37,9 +37,12 @@ export async function reportDigest({ db, cat, email }: Target, id: string, optio
   if (!table || !view || view.kind !== 'overview') return null
   const viewer: Viewer = { email, clock }, tiles = view.config.tiles ?? []
   const lines: Line[] = []
+  let lost = !!view.less
   for (const tile of tiles) {
     const t = cat.tables.find((x) => x.name === tile.table), v = tile.view === undefined ? undefined : t?.views.find((x) => x.id === tile.view)
     if (!t || (tile.view !== undefined && !v)) continue
+    // 少了條件的數字會誤導，和畫面上一樣不列。
+    if (v?.loose) { lost = true; continue }
     lines.push(...await tileLines(db, cat, t, v, tile, tiles, viewer, options).catch((e): Line[] => {
       if (!(e instanceof UserError)) throw e
       return [{ text: tile.title ?? usualTitle(t, v, tile.total), note: '這次讀不到' }]
@@ -53,7 +56,7 @@ export async function reportDigest({ db, cat, email }: Target, id: string, optio
     .filter((s) => !seen.has(s.table) && seen.add(s.table)).map((s): Line => ({ text: `注意：「${s.table}」${s.sign.text}` }))
   // 每個人收到的照他自己看得到的算，轉寄出去就看不出來，所以寫在信裡。
   const narrow = tiles.some((tile) => { const t = cat.tables.find((x) => x.name === tile.table); return t && (t.limit || (tile.total && t.fields.some((f) => f.name === tile.total!.field && isPart(t, f, cat.tables)))) })
-  const partial: Line[] = [...(narrow ? [{ text: '注意：有些數字只算收件的人看得到的資料，不是全部' }] : []), ...(view.less ? [{ text: '注意：有些數字用到收件的人看不到的欄位，沒有列出來' }] : [])]
+  const partial: Line[] = [...(narrow ? [{ text: '注意：有些數字只算收件的人看得到的資料，不是全部' }] : []), ...(lost ? [{ text: '注意：有些數字用到收件的人看不到的欄位，沒有列出來' }] : [])]
   return {
     title: view.name, lines: [...signs, ...partial, ...(note ? [{ note: note.length > 300 ? `${note.slice(0, 300)}⋯⋯` : note }] : []), ...lines],
     link: { text: '打開整份報告', url: `${home}/${encodeURIComponent(table.name)}/${id}` },

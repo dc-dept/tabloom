@@ -89,6 +89,11 @@ test('手機：點一條按「連線」，再點後面那一件', { timeout: 90_
     await bar(page, '搬貨與盤點').locator('> button').tap()
     await expect.poll(() => ties(w)).toContain('選攤位 要等哪幾件 搬貨與盤點')
     await undo(page); await expect.poll(() => ties(w)).not.toContain('選攤位 要等哪幾件 搬貨與盤點')
+    // 接不成的，原因說在按的地方旁邊，不用捲回最上面才看得到。
+    await bar(page, '訂貨架').locator('> button').tap(); await page.locator('.bar-picked').getByRole('button', { name: '連線' }).tap()
+    await bar(page, '量新倉庫尺寸').locator('> button').tap()
+    await expect.poll(() => page.locator('.bar-said').innerText()).toContain('不能反過來再等一次')
+    await page.locator('.bar-picked').getByRole('button', { name: '連線' }).tap(); expect(await page.locator('.bar-said').count()).toBe(0)
   } finally { await w.close() }
 })
 
