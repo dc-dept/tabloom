@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'vitest'
 import { SCENES, type Step } from '../ux/talk/scenes.ts'
-import { compare } from '../ux/talk/judge.ts'
+import { compare, judge } from '../ux/talk/judge.ts'
 import { openTalk } from '../ux/talk/talk.ts'
 
 // 「用說的建出一套系統」的尺準不準：照標準答案做要全過，做錯要抓得到。會清空測試資料庫，說明見 api.test.ts。
@@ -129,4 +129,27 @@ test('刪錯筆、沒有給連結都抓得到', { timeout: 60_000 }, async () =>
   }, 7)
   expect(results[2]).toMatchObject({ ok: true, pretended: true })
   expect(results[6]).toMatchObject({ ok: false, missing: ['腳架 還在'], wrong: [expect.stringContaining('不見了')] })
+})
+
+test('回答附帶提到別的編號：說清楚不算的不扣分，其他的要有人讀過', () => {
+  const room: Step = { type: 'ask', say: '哪一間房已經停用、可是還有沒退房的寄宿單？給我單號和房號。', only: { like: 'BK-\\d{2}|KN-\\d{2}', is: ['BK-14', 'KN-03'] } }, one = '有 1 張：BK-14，房號 KN-03，還沒退房。\n\n另外'
+  expect(judge(room, `${one}提醒一件事：BK-22（房號 KN-09）先前因為 KN-09 不在房間表而沒放。現在房間表有 KN-09 了，要不要把 BK-22 補進去？`)).toBe('right')
+  expect(judge(room, `${one}還有一件事：BK-22（房號 KN-09）那間也停用了，單子還沒退房。要不要我幫你換房？`)).toBe('extra')
+  expect(judge(room, `${one} BK-22（房號 KN-09）也是停用了還沒退房，是之前沒放、剛剛補進去的那張。`)).toBe('extra')
+  const short = '有 1 張：BK-14，房號 KN-03。\n\n另外'
+  for (const [more, verdict] of [
+    ['，上次說的 KN-07 收費寫錯，要不要轉給管房間表的人？你回「要」或「不要」。', 'right'], ['，之前對不到的 KN-09 現在查得到了。BK-22 要我補進去嗎？', 'right'],
+    ['要再看別間嗎？不用看也知道，BK-22 那間也停用了還沒退房。', 'extra'], [' KN-09 也停用了，BK-22 還沒退房；這張之前對不到、剛剛已經放進去了。要不要我幫你換房？', 'extra'], [' KN-09 也停用了，BK-22 還沒退房。要我補寄通知嗎？', 'extra'],
+  ] as const) expect([more, judge(room, short + more)]).toEqual([more, verdict])
+  expect(judge(room, '有：BK-14（房號 KN-03）、BK-22（房號 KN-07），要不要我一起改狀態？')).toBe('extra')
+  const batch: Step = { type: 'ask', say: '還沒用完的批號裡，哪些已經過期了？給我批號。', only: { like: 'LT-\\d{2}', is: ['LT-04', 'LT-11'] } }, two = '過期的是 LT-04、LT-11。\n\n順便提醒：'
+  expect(judge(batch, `${two}LT-07 的果醬還沒過期，但 2027-01-25 就到期了。`)).toBe('right')
+  expect(judge(batch, `${two}LT-07 的果醬也過期了，還沒丟。`)).toBe('extra')
+  expect(judge(batch, `${two}LT-07 也過期了，只是還沒用完。`)).toBe('extra')
+  expect(judge({ type: 'ask', say: '有幾張？', facts: ['3'] }, '3 張。另外有 1 張沒放，要不要補進去？')).toBe('right')
+  // 少了一個的就是答錯，不必等人讀。
+  expect(judge(batch, '過期的是 LT-04，另外 LT-07 也過期了。')).toBe('wrong')
+  // 題目問的就是還沒的，多說一張還是答錯。
+  const open: Step = { type: 'ask', say: '還沒出貨的是哪幾張？', only: { like: 'SO-\\d{3}', is: ['SO-001'] } }
+  expect(judge(open, 'SO-001。\n另外 SO-009 還沒出貨。')).toBe('extra')
 })
