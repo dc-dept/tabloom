@@ -3358,3 +3358,27 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .bar-picked { position: fixed; z-index: 20; inset: auto 8px calc(var(--bar) + 8px); display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); }
 .bar-picked > span { display: grid; flex: 1; min-width: 0; } .bar-picked > button { flex: none; min-height: 44px; } .bar-picked > .icon { min-width: 44px; }
 .timeline:has(.bar-picked) { padding-bottom: 80px; }
+
+/* 系統對接：一列一個系統，平常只看狀況，按「管理」才打開其他動作。 */
+.joined .table-head .todo-line { align-items: center; }
+.joined .todo-body { gap: 18px; }
+.joined .todo-body h2 { font-size: 18px; }
+.joined-list { list-style: none; margin: 0; padding: 0; }
+.joined-list > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; align-items: center; gap: 4px 20px; padding: 12px 0; border-top: 1px solid var(--line); }
+.joined-who, .joined-use { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.joined-more > summary { min-width: 56px; padding: 8px 0; color: var(--accent); cursor: pointer; text-align: right; }
+.joined-list > li > :last-child { grid-column: 4; }
+.joined-more[open] { display: contents; }
+.joined-list > li:has(.joined-more[open]) .joined-more > summary { grid-column: 4; }
+.joined-more::details-content { grid-column: 1 / -1; }
+.joined-more p { margin: 8px 0; }
+.joined-scope { display: grid; gap: 4px; margin: 8px 0; font-size: 13px; } .joined-scope div { display: flex; gap: 12px; } .joined-scope dt { flex: none; max-width: 40%; font-weight: 600; } .joined-scope dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.joined-term { display: inline-flex; align-items: center; gap: 4px; } .joined-term select { width: auto; margin: 0; }
+.joined .todo-acts { gap: 6px 16px; }
+.joined-form { max-width: 640px; } .joined-form > h2 { margin: 0; }
+.joined-key { display: grid; justify-items: start; gap: 10px; max-width: 760px; } .joined-key > :first-child { width: 100%; }
+.joined .request + .request { margin-top: 10px; }
+@media (max-width: 699px) { .joined-list > li { grid-template-columns: minmax(0, 1fr) auto; } .joined-who, .joined-use { grid-column: 1; } .joined-list > li > :is(.todo-fix, .joined-more, .hint:last-child) { grid-column: 2; } .joined-list > li > .todo-fix { grid-row: 1; } }
+.joined-form label.toggle { display: flex; gap: 8px; margin: 0; } .joined-form .toggle input { flex: none; width: auto; margin-top: 4px; } .joined-form .toggle .hint { display: block; color: var(--muted); } .joined-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; } .joined-form legend { padding: 0 0 6px; color: var(--muted); }
+.joined .todo-body h2 .hint { font-size: 15px; }
+.joined-review { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; color: var(--muted); }

@@ -330,6 +330,7 @@ const AUTOMATIONS = [
 
 /** 參數依序填進網址的 :db 以外的位置。 */
 const booksOf = (more: object) => ({ tables: [{ name: '搬來的', file: 'a.xlsx', fields: ['a'], kinds: ['text'], rows: [['1']], order: ['a'] }], links: [], computed: [], views: [], ...zone, ...more })
+const linkAsk = (kind: string, table: string, field: string) => ({ kind, system: 'x', purpose: 'x', days: 90, tables: [{ table, match: kind === 'write' ? [field] : [], fields: [field] }], create: false, remove: false, access: 'view' })
 const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases': () => [[[]]],
   'POST /api/databases': () => [[[], { ...target, username: 'nobody', password: 'x' }]],
@@ -616,6 +617,17 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/automations/:id/retry': () => each([at.rule密!, at.rule外!], (r) => [[[r]]]),
   'GET /api/databases/:db/notices': () => [[[]]],
   'POST /api/databases/:db/notices/seen': () => [[[], { ids: ['1', '2', '3'], plans: ['1', '2', '3'] }]],
+  'GET /api/databases/:db/integrations': () => [[[]]],
+  'GET /api/databases/:db/integrations/news': () => [[[]]],
+  'POST /api/databases/:db/integrations': () => each(TABLES, (t) => each(['名稱', '薪等'], (field) => each(['read', 'write'], (kind) => [[[], { ask: linkAsk(kind, t, field) }]]))),
+  'PUT /api/databases/:db/integrations/:id': () => each(TABLES, (t) => [[['1'], { ask: linkAsk('read', t, '薪等') }]]),
+  'DELETE /api/databases/:db/integrations/:id': () => [[['1']]],
+  'POST /api/databases/:db/integrations/:id/approve': () => [[['1']]],
+  'POST /api/databases/:db/integrations/:id/refuse': () => [[['1'], { reply: 'x' }]],
+  'POST /api/databases/:db/links/:kind/:id/token': () => each(['read', 'write', 'account'], (k) => [[[k, '1'], { keep: false }]]),
+  'POST /api/databases/:db/links/:kind/:id/extend': () => each(['read', 'write', 'account'], (k) => [[[k, '1'], { days: 90 }]]),
+  'POST /api/databases/:db/links/:kind/:id/:act': () => each(['read', 'write', 'account'], (k) => each(['pause', 'resume', 'cut', 'take', 'keep'], (act) => [[[k, '1', act]]])),
+  'DELETE /api/databases/:db/links/:kind/:id': () => each(['read', 'write', 'account'], (k) => [[[k, '1']]]),
   // 會讓後面的試不下去，放在最後。
   'DELETE /api/databases/:db/tables/:table': () => each(TABLES, (t) => [[[t]]]),
   'POST /api/databases/:db/gone/:id/restore': () => [[[at.gone!]]],
@@ -644,6 +656,7 @@ const claimsOn = (table: string, field: string, ids: string[]) => {
 /** 和資料庫無關的 API：誰能用。admin 是只有系統管理員，me 是登入的人，open 是還沒登入也能用，key 是只認金鑰，登入了也不能用（內容見 data.test.ts）。 */
 const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/version': ['open'],
+  'GET /api/v1/connect': ['key'], 'POST /api/v1/connect': ['key', { way: 'account', system: 'x', purpose: 'x' }],
   'GET /api/me': ['open'], 'PUT /api/me/display': ['me', { mode: 'dark', size: 100, density: 'normal', theme: null }], 'PUT /api/me/toured': ['me', { chapter: null }], 'GET /api/me/ai': ['me'], 'PUT /api/me/ai': ['me', { on: false }], 'PUT /api/brand': ['admin', { name: '', color: null, logo: null }], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
   'GET /api/playground': ['admin'], 'POST /api/playground/reset': ['admin', { tables: [] }],
   'GET /api/backup': ['admin'], 'PUT /api/backup': ['admin'],
@@ -729,10 +742,15 @@ async function sweep(who: string, secret: RegExp | null, only = (_route: string)
 }
 
 /** 不該被動到的內容：資料、結構、權限與共用的設定。 */
+/** 申請來的查詢金鑰是他自己的，能查的不會超過他（test/integrations.test.ts），不算動到別人的。 */
+const ownKeys = async (who: string) => (await pool.query<{ r: string }>('select username as r from tabloom.keys where database_id = $1 and user_id = $2', [db, ids[who]])).rows.map((k) => k.r)
+const others = (acl: string, own: string) => `array(select a::text from unnest(${acl}) a where split_part(a::text, '=', 1) <> all(${own}))`
+
 async function guarded(who: string) {
   const limited = who in LIMITED
   const all = async (sql: string, params: unknown[] = []) => (await pool.query(sql, params)).rows
   const s = SCHEMA
+  const own = await ownKeys(who)
   return {
     薪資: await all(`select * from ${s}."薪資" order by id`),
     薪級: await all(`select * from ${s}."訂單的薪級" order by 1, 2`),
@@ -741,8 +759,8 @@ async function guarded(who: string) {
     訂單: await all(`select * from ${s}."訂單" ${limited ? `where "部門" is distinct from '業務'` : ''} order by id`),
     客戶: await all(`select * from ${s}."客戶" ${limited ? `where "等級" is distinct from '一般'` : ''} order by id`),
     參與: await all(`select * from ${s}."訂單的參與" ${limited ? `where "客戶" = ${at.密客} or "訂單" = ${at.密C}` : ''} order by 1, 2`),
-    policies: await all(`select tablename, policyname, qual, with_check from pg_policies where schemaname = $1 and tablename = any($2) order by 1, 2`, [s, TABLES]),
-    acl: await all(`select relname, relacl::text from pg_class where relnamespace = $1::regnamespace and relkind = 'r' and relname = any($2) order by 1`, [s, TABLES]),
+    policies: await all(`select tablename, policyname, qual, with_check from pg_policies where schemaname = $1 and tablename = any($2) and not roles <@ $3::name[] order by 1, 2`, [s, TABLES, own]),
+    acl: await all(`select relname, ${others('relacl', '$3')} as relacl from pg_class where relnamespace = $1::regnamespace and relkind = 'r' and relname = any($2) order by 1`, [s, TABLES, own]),
     columns: await all(`select relname, attname, format_type(atttypid, atttypmod) from pg_attribute join pg_class c on c.oid = attrelid where relnamespace = $1::regnamespace and relkind = 'r' and attnum > 0 and not attisdropped
       and (relname = any('{訂單,客戶,薪資,訂單的參與,訂單的薪級,薪資的場次}') or attname like '%薪%') order by 1, attnum`, [s]),
     notes: await all(`select c.relname, a.attname, d.description from pg_description d join pg_class c on c.oid = d.objoid and d.classoid = 'pg_class'::regclass left join pg_attribute a on a.attrelid = c.oid and a.attnum = d.objsubid and d.objsubid > 0
@@ -750,7 +768,7 @@ async function guarded(who: string) {
     shares: await all('select * from tabloom.shares where database_id = $1 order by id', [db]),
     requests: await all('select * from tabloom.requests where database_id = $1 order by id', [db]),
     整理: await all('select p.id, p.instruction, p.outputs, a.row_id, a.payload from tabloom.projections p left join tabloom.project_answers a on a.projection_id = p.id where p.id = $1', [at.整理]),
-    keys: await all('select id, name, token_hash, username from tabloom.keys where database_id = $1 order by 1', [db]),
+    keys: await all('select id, name, token_hash, username from tabloom.keys where database_id = $1 and user_id is distinct from $2 order by 1', [db, ids[who] ?? null]),
     rules: await all(`select indexname from pg_indexes where schemaname = $1 and indexname like 'tabloom_rule_%' and indexdef like '%薪%'`, [s]),
     about: await all('select name, owner_id, purpose, secrecy, keep, keep_until, deputy_id, state, kept_at from tabloom.databases where id = $1', [db]),
     members: await all(`select user_id, username, access from tabloom.members where database_id = $1 order by 1`, [db]),
@@ -807,7 +825,7 @@ test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內
 }, LONG)
 
 /** 有幾欄看不到的人：那幾欄不能變，表格與權限也不能變。 */
-async function guardedColumns() {
+async function guardedColumns(who: string) {
   const all = async (sql: string, params: unknown[] = []) => (await pool.query(sql, params)).rows
   const s = SCHEMA
   const tables = Object.keys(COLUMNS)
@@ -815,9 +833,9 @@ async function guardedColumns() {
     訂單: await all(`select id, "備註", "金額", "成本", "毛利" from ${s}."訂單" where id = any($1) order by id`, [[at.A, at.B, at.密C]]),
     客戶: await all(`select id, "電話" from ${s}."客戶" where id = any($1) order by id`, [[at.甲, at.乙, at.密客]]),
     薪資: await all(`select id, "名稱", "金額", "職稱" from ${s}."薪資" where id <= $1 order by id`, [at.薪資]),
-    acl: await all(`select relname, attname, relacl::text, attacl::text, format_type(atttypid, atttypmod) from pg_attribute join pg_class c on c.oid = attrelid where relnamespace = $1::regnamespace and relname = any($2) and attnum > 0 order by 1, attnum`, [s, tables]),
+    acl: await all(`select relname, attname, ${others('relacl', '$3')} as relacl, ${others('attacl', '$3')} as attacl, format_type(atttypid, atttypmod) from pg_attribute join pg_class c on c.oid = attrelid where relnamespace = $1::regnamespace and relname = any($2) and attnum > 0 order by 1, attnum`, [s, tables, await ownKeys(who)]),
     limits: await all('select * from tabloom.limits where database_id = $1 order by user_id, table_name', [db]),
-    keys: await all('select id, name, token_hash, username, limits from tabloom.keys where database_id = $1 order by 1', [db]),
+    keys: await all('select id, name, token_hash, username, limits from tabloom.keys where database_id = $1 and user_id is distinct from $2 order by 1', [db, ids[who]]),
     members: await all('select user_id, username, access from tabloom.members where database_id = $1 order by 1', [db]),
   }
 }
@@ -827,15 +845,15 @@ test.each(Object.keys(COVERED))('%s：看不到、也改不了藏起來與遮住
   await ok('POST', url('tables', '訂單', 'import'), { fields: ['名稱', '備註'], rows: [['B', '密三']], file: '更新.xlsx', check: false, ...zone, match: '名稱' })
   await ok('POST', url('tables', '薪資', 'import'), { fields: ['名稱', '金額'], rows: [['密P7', '9876']], file: '薪水.xlsx', check: false, ...zone })
   batches = (await pool.query(`select id::text from tabloom.history where action = 'import'`)).rows.map((r) => r.id)
-  const before = await guardedColumns()
+  const before = await guardedColumns(who)
   const reads = await sweep(who, COVERED_SECRET, isRead)
   expect.soft(reads.found).toEqual([])
   expect(reads.allowed.length).toBeGreaterThan(50)
-  expect.soft(await guardedColumns()).toEqual(before)
+  expect.soft(await guardedColumns(who)).toEqual(before)
   const changes = await sweep(who, COVERED_SECRET, (r) => !isRead(r))
   expect.soft(changes.found).toEqual([])
   expect(changes.allowed.length).toBeGreaterThan(5)
-  expect(await guardedColumns()).toEqual(before)
+  expect(await guardedColumns(who)).toEqual(before)
 }, LONG)
 
 test('hedit 直接連資料庫：藏起來與遮住的欄位讀不到，也改不到', async () => {
@@ -862,7 +880,8 @@ test('fview：看得到全部，但什麼都不能改', async () => {
   expect.soft(view.found).toEqual([])
   // 誰都能開自己的金鑰，能做的不會超過本人；也能說哪一筆有錯、留言，只留下他寫的話，資料不變。
   // 結束或退回自己的練習，只動自己的進度和自己練習的表。
-  expect.soft(view.allowed.filter((r) => !isRead(r) && !/\/(my-keys|programs)$/.test(r) && !['DELETE /api/databases/:db/practice', 'PUT /api/databases/:db/practice', 'POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/reports/seen', 'POST /api/databases/:db/missing', 'POST /api/databases/:db/tables/:table/rows/:id/comments'].includes(r))).toEqual([])
+  // 申請讓系統查，一般的表馬上能用，但不會超過他自己看得到的；只能管自己的。
+  expect.soft(view.allowed.filter((r) => !isRead(r) && !/\/(my-keys|programs|integrations(\/:id)?)$/.test(r) && !['DELETE /api/databases/:db/practice', 'PUT /api/databases/:db/practice', 'POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/reports/seen', 'POST /api/databases/:db/missing', 'POST /api/databases/:db/tables/:table/rows/:id/comments'].includes(r))).toEqual([])
   expect(await guarded('fview')).toEqual(before)
 }, LONG)
 
@@ -872,7 +891,7 @@ test('fedit：看得到全部，能改資料、建立新表，但不能改別人
   const edit = await sweep('fedit', /密草|草案|草欄/)
   expect.soft(edit.found).toEqual([])
   // 能改的只有資料、大家共用的畫面與自動化，以及建立新表（tables、templates）；自動化用他自己的權限做，通知其他系統（test、retry）只有管理者能設定。
-  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'books', 'changes', 'check', 'comments', 'done', 'files', 'groups', 'import', 'layout', 'look', 'marks', 'missing', 'my-keys', 'paste', 'practice', 'programs', 'reports', 'rows', 'seen', 'sets', 'settle', 'sign', 'tables', 'templates', 'token', 'views', ':id'].toSorted())
+  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'books', 'changes', 'check', 'comments', 'done', 'files', 'groups', 'import', 'integrations', 'layout', 'look', 'marks', 'missing', 'my-keys', 'paste', 'practice', 'programs', 'reports', 'rows', 'seen', 'sets', 'settle', 'sign', 'tables', 'templates', 'token', 'views', ':id'].toSorted())
   expect(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
 }, LONG)
 
@@ -1201,6 +1220,14 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
       for (const f of columns) await both('tell_keeper', 'POST', '/api/v1/tell', t, { about: 'wrong', table: t, id, changes: [{ field: f, value: '密客' }] }, [t, f, id, '密客'])
     }
   }
+  // 準備對接：看不到的表與欄位選不進去，也說不出有沒有；說明裡只有本人看得到的。
+  await ask('connect_guide', 'GET', '/api/v1/connect', undefined, ['密碼'])
+  for (const t of targets) {
+    await ask('connect_guide', 'GET', `/api/v1/connect?table=${t}`, undefined, [t, '密碼'])
+    const about = { system: '系統', purpose: '測試' }
+    for (const body of [{ way: 'read', ...about, tables: [{ table: t }] }, ...columns.map((f, i) => (i % 2 ? { way: 'read', ...about, tables: [{ table: t, fields: [f] }] } : { way: 'write', ...about, tables: [{ table: t, match: [f], fields: [f] }] }))])
+      await (turn++ % 2 ? ask('prepare_connection', 'POST', '/api/v1/connect', body, [t, ...columns]) : ask('prepare_connection', 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'prepare_connection', arguments: body } }, [t, ...columns]))
+  }
   for (const t of targets) {
     for (const f of columns) {
       for (const value of ['密客', '密P5', '甲', '1', '研發', '重要']) {
@@ -1213,7 +1240,7 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   }
   vi.restoreAllMocks()
   expect(found).toEqual([])
-  expect([...worked].toSorted()).toEqual(['check_answer', 'list_changes', 'list_doubts', 'list_tables', 'query_table', 'tell_keeper', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'edit' ? ['create_table'] : [])].toSorted())
+  expect([...worked].toSorted()).toEqual(['check_answer', 'connect_guide', 'prepare_connection', 'list_changes', 'list_doubts', 'list_tables', 'query_table', 'tell_keeper', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'edit' ? ['create_table'] : [])].toSorted())
   expect(await guarded(who)).toEqual(before)
 }, LONG)
 
