@@ -310,7 +310,7 @@ const levelsOf = (cat: Catalog, table: Table, q: Pick<RowQuery, 'group' | 'subgr
     return { field, key: groupKey(cat, table, field), desc: q.sorts.find((s) => s.field === name)?.desc }
   })
 
-function totalSql(cat: Catalog, table: Table, f: Field, total: Total) {
+function totalSql(cat: Catalog, table: Table, f: Field, total: Total | 'distinct') {
   const col = f.kind === 'multi' ? `array_to_string(${valueExpr(cat, table, f)}, ',')` : valueExpr(cat, table, f)
   switch (total) {
     case 'sum':
@@ -318,6 +318,7 @@ function totalSql(cat: Catalog, table: Table, f: Field, total: Total) {
       return `sum(${col})::text`
     case 'avg': return `trim_scale(round(avg(${col})::numeric, 2))::text`
     case 'min': case 'max': return f.kind === 'datetime' ? `to_json(${total}(${col})) #>> '{}'` : `${total}(${col})::text`
+    case 'distinct': return `count(distinct ${col})::text`
     case 'checked': return `(count(*) filter (where ${col}))::text`
     case 'filled': return `(count(*) filter (where ${col}::text <> ''))::text`
     case 'empty': return `(count(*) filter (where coalesce(${col}::text, '') = ''))::text`
@@ -618,7 +619,7 @@ function eachOf(cat: Catalog, table: Table, f: Field) {
  * 每一組有幾筆與各種合計，給 AI 助理與其他系統用；by 是 null 時全部算成一組。
  * 日期由早到晚，其他依第一個合計（沒有就是筆數）由大到小；空白的放最後。
  */
-export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selection & { by: string | null; every?: Every; asc?: boolean; totals: { field: string; op: Total }[]; limit: number; offset: number }, viewer: Viewer = { email: '' }): Promise<{ total: number; count: number; groups: { key: string | null; /** 名稱相同的兩筆要分得開時用這個認。 */ id: string | null; count: number; cells: (string | null)[] }[] }> {
+export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selection & { by: string | null; every?: Every; asc?: boolean; totals: { field: string; op: Total | 'distinct' }[]; limit: number; offset: number }, viewer: Viewer = { email: '' }): Promise<{ total: number; count: number; groups: { key: string | null; /** 名稱相同的兩筆要分得開時用這個認。 */ id: string | null; count: number; cells: (string | null)[] }[] }> {
   const by = q.by === null ? null : cat.field(table, q.by)
   // 複選與連到好幾筆的，每一項各算一次；g 是其中一項。
   const several = !!by && canSpread(by)

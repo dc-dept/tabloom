@@ -365,6 +365,8 @@ export interface Tile { table: string; view?: string; total?: ChartConfig['total
 /** 至少要到（least），或不能超過（most）。 */
 export interface Goal { kind: 'least' | 'most'; value: number }
 export const canChartTotal = (f: Field) => f.kind === 'number' && !f.primaryKey && !f.formula?.running
+/** 數得出有幾種不同的，例如幾家客戶。 */
+export const canDistinct = (f: Field) => !f.primaryKey && ['text', 'select', 'link', 'person', 'date', 'number'].includes(f.kind)
 export const canChart = (kind: FieldKind) => canGroup(kind) || kind === 'datetime'
 
 /** key 是 null 表示空白；日期是那一段時間的第一天。label 是連結對象的名稱。 */

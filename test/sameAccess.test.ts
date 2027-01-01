@@ -324,7 +324,7 @@ test('不用再勾表格；沒有設定時行為照舊', async () => {
 
 test('每個用得到表格的工具都能寫是哪一個資料庫', async () => {
   const { tools } = (await tabloom.app.inject({ method: 'POST', url: '/mcp', headers: FROM, payload: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).json().result
-  expect(tools.filter((t: { inputSchema: { properties?: object } }) => !('database' in (t.inputSchema.properties ?? {}))).map((t: { name: string }) => t.name)).toEqual(['list_tables'])
+  expect(tools.filter((t: { inputSchema: { properties?: object } }) => !('database' in (t.inputSchema.properties ?? {}))).map((t: { name: string }) => t.name)).toEqual(['list_tables', 'list_measures'])
   const { paths } = (await tabloom.app.inject({ url: '/api/v1/openapi.json', headers: FROM })).json()
   expect(JSON.stringify(paths['/tables/{table}/query'])).toContain('"name":"database"')
 })

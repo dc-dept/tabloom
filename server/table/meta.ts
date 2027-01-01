@@ -8,6 +8,7 @@ import type { Db } from '../db.ts'
 import type { Managed } from '../access/limits.ts'
 import { readGates, renameGated } from '../access/gates.ts'
 import { followPrograms } from '../ai/programs.ts'
+import { renameMeasuredField, renameMeasuredTable, renameMeasuredValues } from '../measure/follow.ts'
 import { outdate } from '../access/past.ts'
 import { USES, type TableUse } from '../care/idle.ts'
 import type { MaskReader } from '../access/masks.ts'
@@ -587,6 +588,7 @@ export class Meta {
     await this.#eachTile((t) => (t.table === table ? null : t))
     await this.#eachAutomation((_, c) => (c.create?.table === table ? `「${table}」已經刪除` : c))
     await this.#eachAcross((c) => renameTableIn(c, table, null))
+    await renameMeasuredTable(this.#db, this.#database, table, null)
   }
 
   async renameTable(from: string, to: string) {
@@ -601,6 +603,7 @@ export class Meta {
     await this.#eachTile((t) => (t.table === from ? { ...t, table: to } : t))
     await this.#eachAutomation((_, c) => (c.create?.table === from ? { ...c, create: { ...c.create, table: to } } : c))
     await this.#eachAcross((c) => renameTableIn(c, from, to))
+    await renameMeasuredTable(this.#db, this.#database, from, to)
   }
 
   /** 欄位改名（to 有值）或刪除（to 為 null）後，同步更新檢視裡的引用。 */
@@ -609,6 +612,7 @@ export class Meta {
     await followPlans(this.#db, this.#database, table, from, to)
     await this.#renameProjected(table, from, to)
     await followPrograms(this.#db, this.#database, table, from, to)
+    await renameMeasuredField(this.#db, this.#database, table, from, to)
     await this.#db.query(to === null ? 'delete from tabloom.asks where database_id = $1 and table_name = $2 and field_name = $3 and $4::text is null'
       : 'update tabloom.asks set field_name = $4 where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, from, to])
     const swap = <T extends { field: string; than?: { field: string } }>(items: T[]) =>
@@ -777,6 +781,7 @@ export class Meta {
 
   /** 內容改了名稱，篩選、提醒與上色的條件跟著改。merged 是併進原本就有的另一種。 */
   async followValues(table: string, field: string, names: ReadonlyMap<string, string>, merged = false) {
+    await renameMeasuredValues(this.#db, this.#database, table, field, (items, name, match) => followFilters(items, name, names, merged && match))
     await this.#eachAcrossFilter(table, field, (filters, name, any) => followFilters(filters, name, names, merged && (any ? 'any' : 'all')))
     await this.#eachView(table, (c) => {
       const filters = followFilters(c.filters, field, names, merged && (c.match === 'all' ? 'all' : 'any'))

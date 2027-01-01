@@ -1,7 +1,8 @@
+import type { MeasureInput } from '../measure/desk.ts'
 import type { CellValue, Field, Total } from '../../shared/types.ts'
 import { groupFilter } from '../ask/answer.ts'
 import { decimal, matches, placesOf, plainText, sameDate, shift, tokensIn, type Token } from './claims.ts'
-import { find, getRecord, queryInput, queryTable, type Caller, type DataQuery, type Reader } from './data.ts'
+import { find, getRecord, queryInput, queryTable, type Caller, type DataQuery, type Reader, measureRecipe } from './data.ts'
 import { explainPgError, UserError } from '../errors.ts'
 import { answerCode, dayOf, numberText, type Source } from './source.ts'
 
@@ -16,6 +17,12 @@ export interface Claim extends Pick<DataQuery, 'filters' | 'match' | 'related' |
   calc?: keyof typeof CALC
   of?: number[]
   table?: string
+  /** 用共用的算法算的。 */
+  measure?: string
+  /** 沒有共用的算法，這次自己寫的。 */
+  recipe?: MeasureInput['recipe']
+  from?: string
+  to?: string
   id?: string
   field?: string
   op?: Op
@@ -32,6 +39,9 @@ export const checkInput = (lenient = false) => {
     numbers: { type: 'array', maxItems: MAX, description: `回答裡每一個數字與日期的依據，一個一項，最多 ${MAX} 項。查詢的條件照當時用 query_table 查的寫`, items: { type: 'object', additionalProperties: false, required: ['text'], properties: {
       text: { type: 'string', minLength: 1, maxLength: 500, description: '從回答裡一字不改抄下那個數字，連同單位，例如「12 台」；同一個數字出現在好幾個地方、意思不同時多抄幾個字。也可以核對名稱或狀態，要和那一格的內容完全相同' },
       table: { type: 'string', maxLength: 200, description: '從哪張表查的' },
+      measure: { type: 'string', maxLength: 60, description: '用 work_measure 算的時候寫算法的名稱，不必寫 table；from、to、filters 照當時的寫，分開算的那一組寫成 filters' },
+      recipe: { ...measureRecipe(lenient), description: '用 work_measure 的 recipe 算的時候照當時的寫' },
+      from: { type: 'string', maxLength: 10, description: '用 measure 時從哪一天' }, to: { type: 'string', maxLength: 10, description: '用 measure 時到哪一天，包含這一天' },
       id: { type: 'string', maxLength: 1000, description: '數字是某一筆的內容時，寫那一筆的 id，並用 field 說是哪一欄' },
       field: { type: 'string', maxLength: 400, description: '哪個欄位；只算筆數時不必寫' },
       op: { type: 'string', enum: ['count', 'groups', 'sum', 'avg', 'min', 'max', 'checked', 'filled', 'empty'], description: '怎麼算的：count 是符合條件的筆數（沒有寫就是這個），groups 是分成幾組，其他是 field 的合計、平均等。寫 id 時不必寫' },
@@ -160,6 +170,12 @@ export async function checkAnswer(caller: Caller, { answer: written, question = 
 
   // 先照依據查。資料庫回報錯誤之後，同一次讀取就不能再用，所以從下一項重新開始。
   const errors: (string | null)[] = numbers.map(() => null)
+  for (const [i, { measure, recipe, from, to, filters }] of numbers.entries()) if (measure !== undefined || recipe) {
+    try {
+      const r = await caller.measures!.work({ name: measure, recipe, from, to, filters }) as { value: CellValue; unit?: string; how: string; summary: string; link: string; sources: Source[] }
+      found[i] = { value: r.value, f: { name: measure ?? '', kind: 'number', ...(r.unit && { look: { unit: r.unit } }) } as Field, means: `${r.summary}算法：${r.how}`, link: r.link, sources: r.sources }
+    } catch (e) { const said = e instanceof UserError ? e : explainPgError(e); if (!said) throw e; errors[i] = said.message }
+  }
   for (let i = 0; i < numbers.length;) {
     await caller.read(async (reader) => {
       // 一份草稿常常只問一兩張表，同一張表的負責人只查一次。
@@ -167,7 +183,7 @@ export async function checkAnswer(caller: Caller, { answer: written, question = 
       const once: Reader = { ...reader, care: (t) => { const k = known.get(t.name) ?? reader.care(t); known.set(t.name, k); return k } }
       while (i < numbers.length) {
         const at = i++, claim = numbers[at]!
-        if (claim.given || claim.calc) continue
+        if (claim.given || claim.calc || claim.measure !== undefined || claim.recipe) continue
         try { found[at] = await look(once, claim) } catch (e) {
           const said = e instanceof UserError ? e : explainPgError(e)
           if (!said) throw e

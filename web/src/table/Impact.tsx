@@ -21,7 +21,7 @@ export function useImpact(table: string, field: string | undefined, on: boolean)
 }
 
 const GROUPS: [string, Use['kind'][]][] = [
-  ['會一起刪除的欄位', ['field']], ['畫面', ['view', 'across', 'base']], ['報告', ['report']], ['表單', ['form']], ['自動化', ['automation']], ['請大家確認、修改要先經過同意', ['ask', 'gate']],
+  ['會一起刪除的欄位', ['field']], ['畫面', ['view', 'across', 'base']], ['報告', ['report']], ['表單', ['form']], ['自動化', ['automation']], ['數字的算法', ['measure']], ['請大家確認、修改要先經過同意', ['ask', 'gate']],
 ]
 /** 每一種先列幾個。 */
 const FEW = 5
@@ -29,7 +29,7 @@ const FEW = 5
 function said(u: Use, table: string): { name: string; about: string } {
   const how = u.how.map((h) => HOW[h]).join('、')
   const name = u.kind === 'base' ? '全部資料' : u.kind === 'ask' ? '正在請大家確認' : u.kind === 'gate' ? '修改要先經過同意' : u.name
-  return { name, about: [u.table !== table && `在「${u.table}」`, how, u.through && `用到「${u.through}」`, u.sends && '會定時送出', u.kind === 'ask' && '會停止'].filter(Boolean).join('，') }
+  return { name, about: [u.table !== table && `在「${u.table}」`, how, u.through && `用到「${u.through}」`, u.sends && '會定時送出', u.kind === 'ask' && '會停止', u.kind === 'measure' && '會算不出來'].filter(Boolean).join('，') }
 }
 
 function Group({ title, note, plain, children }: { title: string; note?: string; /** 不寫有幾個。 */ plain?: boolean; children: ReactNode[] }) {

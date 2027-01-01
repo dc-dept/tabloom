@@ -86,9 +86,13 @@ test('刪除時會被改到的設定，事前都列得出來', async () => {
   await ok('PUT', url('tables', '設備', 'ask'), { field: '保管人', message: '' })
   await ok('PUT', url('tables', '設備', 'gate'), { fields: ['金額'], add: false, del: false, only: [user.other], people: [] })
 
+  const measure = (name: string, more: object) => ok('POST', url('measures'), { name, unit: '', note: '', also: [], recipe: { first: { table: '設備', total: 'count', match: 'all', filters: [], ...more } } })
+  await measure('總額', { total: 'sum', field: '金額' }); await measure('這個月的件數', { date: '日期' }); await measure('寫了備註的', { filters: [cond('備註')] })
+
   // 真的刪掉之後，設定有變的每一個都要列在事前的清單裡。藏起來、欄寬與順序不算在用。
   const read = async () => new Map((await pool.query(`select 'view ' || id as key, case kind when 'base' then '' else name end as name, table_name as "table", config - array['hidden', 'order', 'widths', 'looks'] as config from tabloom.views where database_id = $1
     union all select 'auto ' || id, name, table_name, jsonb_build_object('active', active) from tabloom.automations where database_id = $1
+    union all select 'measure ' || m.id, m.name, '設備', v.recipe from tabloom.measures m join tabloom.measure_versions v on v.measure_id = m.id where m.database_id = $1
     union all select 'ask ' || id, '', table_name, 'true' from tabloom.asks where database_id = $1`, [db])).rows.map((r) => [r.key as string, r]))
   let checked = 0
   for (const field of ['地點', '日期', '歸還', '保管人', '備註', '金額']) {
@@ -110,7 +114,7 @@ test('刪除時會被改到的設定，事前都列得出來', async () => {
       // 換類型時，看板與分組照樣能用。
       expect(resetBy(found.uses).map((u) => u.name).sort()).toEqual(['', '圖', '篩選'])
     }
-    if (field === '金額') expect(named(found)).toContain('gate 設備 ')
+    if (field === '金額') expect(named(found)).toEqual(expect.arrayContaining(['gate 設備 ', 'measure 設備 總額']))
   }
   expect(checked).toBeGreaterThan(20)
 }, 60_000)

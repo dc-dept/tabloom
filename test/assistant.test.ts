@@ -109,7 +109,7 @@ test('停用帳號或重設密碼時，金鑰與等確認的修改一起消失�
 
 test('只勾查詢時不能修改；硬要呼叫也不行，取消勾選馬上生效', async () => {
   const token = await newKey('editor', { write: false })
-  expect((await rpc(token, 'tools/list')).tools.map((t: { name: string }) => t.name)).toEqual(['list_tables', 'query_table', 'get_row', 'list_changes', 'check_answer', 'tell_keeper'])
+  expect((await rpc(token, 'tools/list')).tools.map((t: { name: string }) => t.name)).toEqual(['list_tables', 'query_table', 'get_row', 'list_changes', 'check_answer', 'tell_keeper', 'list_measures', 'work_measure', 'suggest_measure'])
   const add = { rows: [row({ 品名: '滑鼠' })] }
   expect(await tool(token, 'add_rows', { table: '訂單', ...add })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('不能做這件事') }] })
   expect((await v1(token, 'POST', '/tables/訂單/rows', add)).status).toBe(403)
@@ -724,7 +724,7 @@ test('時間要寫時區；沒有查到時不說沒有改過；公用的金鑰�
   await change('訂單', { update: [{ id: first, values: { 薪等: wang!.id } }] })
   expect(JSON.stringify((await ask({ from: DAY, field: undefined })).body)).not.toMatch(/薪|王小明/)
   const { token: shared } = await ok('POST', at('keys'), { name: '公用', tables: ['訂單'] })
-  expect([(await v1(shared, 'POST', '/tables/訂單/changes', { from: DAY })).status, (await rpc(shared, 'tools/list')).tools.length]).toEqual([403, 4])
+  expect([(await v1(shared, 'POST', '/tables/訂單/changes', { from: DAY })).status, (await rpc(shared, 'tools/list')).tools.length]).toEqual([403, 6])
   expect(await tool(shared, 'list_changes', { table: '訂單', from: DAY })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('只能查現在的內容') }] })
 })
 

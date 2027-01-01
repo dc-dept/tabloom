@@ -80,7 +80,12 @@ export function everywhere(places: Place[], one: (database: string) => Caller, o
     }
   }
   const nowhere = one('0')
-  return { can: nowhere.can, platform: true, personal: true, spans: true, list, at,
+  const desk = async (input: unknown) => (await at(input)).measures!
+  const measures: Caller['measures'] = { work: async (i) => (await desk(i)).work(i), tell: async (i) => (await desk(i)).tell(i), list: async () => {
+    const { found, failed } = await each(async (c) => await c.measures!.list() as { measures: object[]; myWords?: object[] })
+    return { measures: found.flatMap(({ p, value }) => value.measures.map((m) => ({ ...(several && { database: places.some((x) => x !== p && x.name === p.name) ? p.id : p.name }), ...m }))), ...(found.some((f) => f.value.myWords) && { myWords: found.flatMap((f) => f.value.myWords ?? []) }), ...(failed.length && { message: `${said(failed)}現在連不上，沒有列出來。回答時要說出來。` }) }
+  } }
+  return { can: nowhere.can, platform: true, personal: true, spans: true, list, at, measures,
     read: async (run) => (await at({})).read(run),
     save: async (table, ...rest) => (await at({ table })).save(table, ...rest), create: async (input) => (await at({})).create(input), doubts: async (table) => (await at({ table })).doubts(table), advise: async (table, list) => (await at({ table })).advise(table, list), tell: async (input) => (await at(input)).tell(input), changes: async (table, q) => (await at({ table })).changes(table, q) }
 }

@@ -9,6 +9,9 @@ import { useApi } from '../api.ts'
 import { calcText, canShow, filterText, groupText, havingText, readingText, takeText, valueText } from './askText.ts'
 import { daysLeft, display, personName, rowTitle } from '../ui/format.ts'
 import { Cell } from '../view/Grid.tsx'
+import type { Heard } from '../../../shared/measure/api.ts'
+import { HeardAnswer } from '../measure/HeardAnswer.tsx'
+import { measureHref } from '../ui/place.ts'
 import { KeepQuestion, Questions } from '../Home.tsx'
 
 /** 超過這麼多天沒有確認，就提醒先問過負責的人。 */
@@ -30,8 +33,8 @@ const examples = (tables: Table[]) => tables.map((t) => [t.name, t.fields.flatMa
 const planOf = ({ match, filters, sorts, take, calc, versus }: Answer): AskPlan => ({ match, filters, sorts, take, calc, versus })
 
 /** 用一句話問資料。列出來的都是表格裡真的有的，並說明是怎麼理解問題的。 */
-export function Ask({ start, onMyAi, hidden, tables, onClose, onOpen, onShow }: {
-  /** 從別的地方帶著問題過來。 */ start?: { text: string; table?: string }; /** 讓自己的 AI 也能用。 */ onMyAi: () => void; hidden: boolean; tables: Table[]; onClose: () => void; onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
+export function Ask({ db, start, onMyAi, hidden, tables, onClose, onOpen, onShow }: {
+  db: string; /** 從別的地方帶著問題過來。 */ start?: { text: string; table?: string }; /** 讓自己的 AI 也能用。 */ onMyAi: () => void; hidden: boolean; tables: Table[]; onClose: () => void; onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
 }) {
   const api = useApi()
   const [text, setText] = useState('')
@@ -40,18 +43,22 @@ export function Ask({ start, onMyAi, hidden, tables, onClose, onOpen, onShow }: 
   const [changed, setChanged] = useState(false)
   const [answer, setAnswer] = useState<Answer | null>(null)
   const [busy, setBusy] = useState(false)
+  /** 問的是大家共用的數字；改看表格裡的資料時是 null。 */
+  const [heard, setHeard] = useState<Heard | null>(null)
   const [error, setError] = useState('')
 
   const run = async (question: string, table?: string, plan?: AskPlan, used?: string, limit?: number) => {
     setBusy(true); setError('')
     try {
-      const next = await api.ask(question, table, plan, limit)
+      // 大家共用的數字先照共用的算法答；沒聽懂的字還有剩時只給連結。
+      const [next, known] = await Promise.all([api.ask(question, table, plan, limit), plan || table ? null : api.askMeasure(question).then((r) => r.heard, () => null)])
+      setHeard(known)
       // 拿掉條件後，原本沒看懂的內容仍然沒有用到。
       setAnswer(plan && answer ? { ...next, unsure: answer.unsure.filter((u) => u !== used), aside: answer.aside, maybe: answer.maybe.filter((m) => m.word !== used), by: answer.by } : next)
       setAsked(question)
       setChanged(!!plan && limit === undefined || !!plan && changed)
     } catch (e) {
-      setAnswer(null)
+      setAnswer(null); setHeard(null)
       setError((e as Error).message)
     } finally { setBusy(false) }
   }
@@ -69,7 +76,7 @@ export function Ask({ start, onMyAi, hidden, tables, onClose, onOpen, onShow }: 
   const ask = (question: string, table?: string) => { setText(question); void run(question, table) }
   useEffect(() => { if (start) ask(start.text, start.table) }, [start])
   const submit = (e: FormEvent) => { e.preventDefault(); if (text.trim() && !busy) ask(text.trim()) }
-  const table = tables.find((t) => t.name === answer?.table)
+  const table = tables.find((t) => t.name === answer?.table), sure = heard && !heard.unsure.length
 
   return (
     <section className="ask" hidden={hidden} aria-label="問問看">
@@ -88,8 +95,10 @@ export function Ask({ start, onMyAi, hidden, tables, onClose, onOpen, onShow }: 
           <div className="ask-examples"><p className="hint">可以這樣問：</p>{examples(tables).map((q) => <button key={q} onClick={() => ask(q)}>{q}</button>)}</div>
         )}
         {!answer && !error && <p className="hint">平常就在用 AI 助理的話，也可以讓它直接查這裡{tables.some((t) => t.can.update) && '、幫你改資料'}：<button className="link" onClick={onMyAi}>讓我的 AI 幫忙</button></p>}
-        {answer && table && !busy && !changed && !answer.which && (answer.filters.length > 0 || !!answer.calc || !!answer.versus) && <p><KeepQuestion question={{ text: asked, table: table.name }} /></p>}
-        {answer && <Result cleared={changed} answer={answer} table={table} tables={tables} onTable={(name) => ask(asked, name)} onOther={() => void swap()}
+        {sure && <HeardAnswer db={db} onOpen={onClose} heard={heard} onData={() => setHeard(null)} />}
+        {heard && !sure && answer && <p className="hint">大家共用的「{heard.name}」有固定的算法：<a href={measureHref(db, heard.id)} onClick={onClose}>看現在多少</a></p>}
+        {answer && !sure && table && !busy && !changed && !answer.which && (answer.filters.length > 0 || !!answer.calc || !!answer.versus) && <p><KeepQuestion question={{ text: asked, table: table.name }} /></p>}
+        {answer && !sure && <Result cleared={changed} answer={answer} table={table} tables={tables} onTable={(name) => ask(asked, name)} onOther={() => void swap()}
           onCondition={(filters, used) => void run(asked, table!.name, { ...planOf(answer), filters }, used)} onMore={() => void run(asked, table!.name, planOf(answer), undefined, 500)} onOpen={onOpen} onShow={onShow} />}
       </div>
     </section>
