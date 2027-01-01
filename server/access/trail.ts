@@ -4,8 +4,8 @@ import type pg from 'pg'
 // 每次權限變動都留下紀錄。由設定資料庫的觸發程序記，所以不管從哪個功能改的、有沒有人記得寫，都不會漏；
 // 這裡只負責告訴它「是誰、為什麼」。沒有說的就是 tabloom 自己整理的。
 
-/** 為什麼變：sign-in 登入時帶來的部門、roster 貼上名單、regroup 部門調整、review 權限檢查、overdue 期限到了、group 跟著群組、source 確認過登入系統的變動。 */
-export type Why = 'sign-in' | 'roster' | 'regroup' | 'review' | 'overdue' | 'group' | 'source'
+/** 為什麼變：sign-in 登入時帶來的部門、roster 貼上名單、regroup 部門調整、review 權限檢查、overdue 期限到了、group 跟著群組、source 確認過登入系統的變動、restore 還原備份之後。 */
+export type Why = 'sign-in' | 'roster' | 'regroup' | 'review' | 'overdue' | 'group' | 'source' | 'restore'
 interface Doing { by: string | null; why: Why | null }
 
 const doing = new AsyncLocalStorage<Doing>()

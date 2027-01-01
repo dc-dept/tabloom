@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { EveryoneShared } from '../../shared/database/registry.ts'
 import type { Company, Readership } from '../access/audience.ts'
 import { isDeepStrictEqual } from 'node:util'
@@ -279,7 +280,24 @@ export class Databases {
     return { pool: this.#pool(row, userId), schema: row.schema }
   }
 
+  /** 剛還原、權限還沒有整理好的資料庫；整理的人自己進得去（platform/restored.ts）。 */
+  readonly unsettled = new Set<string>()
+  readonly #settling = new AsyncLocalStorage<true>()
+  settling<T>(run: () => Promise<T>) { return this.#settling.run(true, run) }
+  #letIn(id: string) {
+    if (this.unsettled.has(id) && !this.#settling.getStore()) throw new UserError('剛還原備份，這個資料庫的權限還在整理，所以先不開放。請過幾分鐘再試。', 503)
+  }
+  /** 整理權限用的連線，封存的也連得到。 */
+  async keeper(id: string) { const user = await this.owner(id); return { ...await this.#admin(id, user), user } }
+  /** 給其他程式的帳號照現在的設定重新開關；做不到的就說出來。 */
+  async accountsAgain(id: string) {
+    const { rows: [d] } = await this.#db.query<{ owner: string; state: DbState }>('select owner_id::text as owner, state from tabloom.databases where id = $1', [id])
+    const left = await this.#inLine(id, () => this.#limitAccounts(id, d!.owner, d!.state))
+    if (left.length) throw new UserError(`連不上資料庫，${left.map((n) => `「${n}」`).join('、')}還沒有改好，請稍後再試。`, 503)
+  }
+
   async #check(id: string) {
+    this.#letIn(id)
     if (!this.#checked.has(id)) {
       const check = this.#reclaim(id).catch((e: Error) => { this.#checked.delete(id); console.error(`無法檢查同事的資料庫帳號擁有哪些表格：${e.message}`) })
       this.#checked.set(id, check)
@@ -835,6 +853,7 @@ export class Databases {
     // 沒有人核可也能開，所以不能超過保管的人現在看得到的。
     if (!k.here) throw new UserError('負責這把金鑰的人已經離開。請管理這份資料的人在 tabloom 的「系統對接」接手，程式不用改。', 401)
     if (k.state === 'archived') throw new UserError('這份資料已經封存，不能再查。', 409)
+    this.#letIn(k.id)
     if (k.user) await this.#fitKey(k.id, k.key, k.user, k.limits)
     if (k.stale) await this.#db.query('update tabloom.keys set used_at = now() where id = $1', [k.key])
     const pool = this.#connect(`${k.id}/${k.username}`, k, () => ({ username: k.username, password: this.#decrypt(k.password_encrypted, k.id, k.username) }))

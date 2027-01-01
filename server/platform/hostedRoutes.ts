@@ -41,13 +41,16 @@ export const hostedRoutes = ({ assistant, backup, restart, platform, app, open, 
   if (assistant) app.get('/assistant.json', { config: open }, async () => assistant)
 
   if (backup) {
+    // 換上備份到換成新的程式之間，權限還沒有比對，所以誰都不回答。
+    let switching = false
+    app.addHook('onRequest', async (req) => { if (switching && req.url.split('?')[0] !== '/health') throw new UserError('正在還原備份，請過幾分鐘再打開。', 503) })
     // 備份包含每個人的資料，不看 tabloom 裡的權限，所以只給平台的負責人；資料庫的密碼本來就是他填的。
     const ownerOnly = async (req: FastifyRequest) => { if (!req.me?.owner) throw new UserError('只有這個應用程式的負責人可以備份與還原。', 403) }
     app.addContentTypeParser('application/gzip', (_req, payload, done) => done(null, payload))
     app.get('/api/backup', { preHandler: ownerOnly }, async (_req, reply) => reply.type('application/gzip').send(Readable.from(await backup.make(), { objectMode: false })))
     app.put('/api/backup', { preHandler: ownerOnly, bodyLimit: 600 * 1024 * 1024 }, async (req, reply) => {
       if (!(req.body instanceof Readable)) throw new UserError('請選擇備份檔。')
-      await backup.restore(req.body)
+      try { await backup.restore(req.body, () => { switching = true }) } catch (e) { switching = false; throw e }
       restarting = true
       // 備份可能是舊版本留下的，設定表要重新檢查；記在記憶體的內容也都過時了。
       reply.raw.once('close', () => restart?.())

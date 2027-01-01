@@ -13,3 +13,16 @@
 - 意見整理成待辦（`server/platform/sorting.ts`，畫面是 `web/src/platform/Todos.tsx`，說明在 [feedback.md](../feedback.md#讓-ai-整理成待辦)）：不接模型，由管理員的 AI 用 MCP 的 `sort_feedback` 讀與送回。能不能用每次由 `Sorting.allowed` 現查；平台不帶使用者來看工具清單時，有人打開就列出來，用的時候才擋。待辦的 `state` 由 `FeedbackBox.answer` 一起改（底下每一則都得到同一個答案時），不要另外寫；「等決定」是看底下有沒有 `new` 的意見，不是看待辦的 `state`。`title` 之後可能給同事看，不寫人名與資料內容。`apart_from` 記下管理員拿出來過的，AI 不能再放回同一張。
 - 大家提的與感謝（`server/platform/ideas.ts`，畫面是 `web/src/platform/Ideas.tsx`）：看得到哪幾件只由 `VISIBLE` 決定，感謝誰只由 `THANKED` 決定，不要在別的地方另外判斷。回傳給一般人的只能有標題、分類、進度、人數與做出來後的名字，原文與回覆不能加進來（`test/ideas.test.ts` 會擋）。`feedback_todos.shown` 是空的時候，決定過才給看。
 - 意見做好的獎勵（`feedback.ts` 的 `earned`，由 `/answer` 交給 `sprouts.wished`）：代號一律用提的人在這件事裡最早的那一則（`feedback:代號`），不要改用待辦的代號；待辦會合併、拆開、事後才加，換了代號同一件就會給兩次。
+
+## 還原後的權限
+
+原則：還原之後，沒有人看得到比還原前更多的東西，除非能決定的人勾了。做法在 `server/platform/restored.ts`，畫面在 `web/src/platform/Restored.tsx`。
+
+- 還原的程式（`deploy/tabloom`、`deploy/hosted/`）在換上備份之前，用 `tabloom.access_now()` 把當時的權限拿出來，放進備份裡的 `tabloom.restored_now`。tabloom 啟動時先比對、收回，才開始接受連線。
+- 表名與欄位改過名時，`tabloom.renames` 記著，比對限制時換回備份當時的名字。
+- 備份之後標成機密的欄位會補標回來，不列出來問；還原時只補回，不替人取消。分享給誰的 AI 步驟，備份之後收回的也直接收回；負責的人決定過要收起來的敏感欄位照還原前的，只會更嚴。
+- 一個資料庫整理失敗（例如連不到）時，只有那一個先不開放，每分鐘再試；整理過的記在 `restores.now.done`，不會把已經勾回來的又收回。
+- 沒有還原前的可以比（新的機器，或 `system_identifier` 不同）時，人的權限沒辦法判斷，所以照備份並提醒系統管理員；金鑰、給其他程式的帳號、通知其他系統的自動化與定時送出都先停著。
+- 新增存放權限或金鑰的設定表時，`test/restored.test.ts` 會要求說好要不要比對。
+- 還原後換不回原本的管理者時，只會列出來提醒。個人的 AI 金鑰、意見的金鑰與邀請，備份之後刪掉的就一直刪掉，不會列出來；沒有還原前的可以比時全部刪掉，由本人再開。
+- 真的備份與還原在 `deploy/hosted/test.ts` 與 `deploy/test.sh` 檢查。

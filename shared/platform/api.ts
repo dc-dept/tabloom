@@ -1,6 +1,7 @@
 import type { Policy, Registry } from '../database/registry.ts'
 import type { FeedbackKind, Ideas, Inbox, Said, Verdict, Voices, Wish } from './feedback.ts'
 import type { UsageItem, UsageReport } from './usage.ts'
+import type { RestoredPage } from './restored.ts'
 import type { HostProblems, Me } from '../types.ts'
 
 
@@ -32,6 +33,9 @@ export interface PlatformApi {
   'POST /auth/launch': { sends: { ticket: string }; gives: { me: Me | null; token: string } }
   'GET /backup': { gives: Blob }
   'PUT /backup': { sends: Blob }
+  /** 還原備份之後，還沒有恢復、等我決定的。 */
+  'GET /restored': { gives: RestoredPage }
+  'POST /restored': { sends: { give: string[]; leave: string[]; /** 看過「還原到別的地方」的提醒。 */ seen?: boolean }; gives: { failed: { id: string; why: string }[] } }
   'POST /usage': { sends: { items: UsageItem[] } }
   'GET /usage': { gives: UsageReport }
   'GET /host': { gives: HostProblems }

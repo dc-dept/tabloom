@@ -138,6 +138,8 @@ step '還原'
 api admin POST "$roster/changes" "{\"update\":[{\"id\":\"$person\",\"values\":{\"phone\":\"999\"}}]}" >/dev/null
 api admin DELETE "$db/tables/theirs" >/dev/null
 add "$roster" "{\"values\":{\"name\":\"Later\"}}" >/dev/null
+# 備份之後刪除的帳號，還原後先停著，勾了才恢復。
+api admin DELETE "$db/accounts/$(api admin GET "$db/accounts" | jq -r '.accounts[0].id')" >/dev/null
 head -c 5000 "$backup" > "$work/broken.tar"
 refuse tabloom restore "$work/broken.tar" <<< yes
 # 內容完整但設定對不上：還原後啟動不了，要自己換回原本的內容。
@@ -156,6 +158,11 @@ check_restored() {
   same "$(history "$roster" "$person")" "$edited" '還原後的修改紀錄'
 }
 check_restored
+withheld() { api admin GET /restored | jq -r "$1"; }
+give_all() { same "$(api "$1" POST /restored "$(api "$1" GET /restored | jq -c '{ give: [.items[].id], leave: [], seen: true }')" | jq -c .failed)" '[]' '恢復勾選的'; }
+same "$(withheld '[.compared, .closed, [.items[] | .kind + " " + .who]] | tojson')" '[true,[],["account report"]]' '還原後先沒有恢復的'
+give_all admin
+same "$(withheld '.items | length')" 0 '恢復後沒有剩下的'
 api colleague POST "$db/tables/theirs/fields" '{"name":"note","kind":"text"}' >/dev/null
 trash=$(api admin GET "$roster/trash" | jq -r '.[0].id')
 api admin POST "$roster/changes" "{\"restore\":[\"$trash\"]}" >/dev/null
@@ -170,6 +177,14 @@ local_only
 tabloom restore "$work/moved.tar" <<< yes
 tabloom cert "$work/tabloom.pfx" <<< pfx
 check_restored
+# 沒有還原前的可以比：金鑰與帳號都先停著，也要提醒管理員。
+same "$(withheld '.compared')" false '還原到新的地方'
+refuse key_sees
+give_all admin
+same "$(withheld '.at')" null '處理完就不再提醒'
+# 個人的 AI 金鑰不列出來，由本人再開一把。
+key=$(api colleague POST "$db/my-keys" '{"name":"ai","tables":["theirs"],"write":false,"create":false,"days":30}' | jq -r .token)
+same "$(key_sees)" theirs '個人金鑰看得到的表格'
 
 step '更新、壞掉的版本與換回上一版'
 running() { docker inspect -f '{{.Image}}' "$(docker compose --project-directory "$dir" ps -q tabloom)"; }

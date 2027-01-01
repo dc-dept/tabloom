@@ -155,7 +155,10 @@ restore() {
   read -rp '確定要還原就輸入 yes：' answer
   [ "$answer" = yes ] || fail '沒有還原。'
 
-  docker compose stop tabloom db
+  # 還原前誰有什麼權限先留下來，tabloom 啟動時才知道哪些已經收回；讀不到就當作沒有可以比的。
+  docker compose stop tabloom
+  sql -U tabloom -d tabloom -c 'select tabloom.access_now()' > "$work/now" 2>/dev/null || : > "$work/now"
+  docker compose stop db
   kept=$dir/before-restore-$(stamp)
   mkdir "$kept"
   cp .env "$kept/env"
@@ -171,10 +174,16 @@ restore() {
   done
   # 備份當時的登入一律失效，否則之後登出、停用或重設密碼的人，用舊的登入又能進來。
   docker compose up -d --wait --wait-timeout 180 db
-  sql -d tabloom -c 'delete from tabloom.sessions' >/dev/null
+  {
+    echo 'begin; delete from tabloom.sessions; create table if not exists tabloom.restored_now (at timestamptz not null default now(), now jsonb); delete from tabloom.restored_now;'
+    if [ -s "$work/now" ]; then echo "insert into tabloom.restored_now (now) values (convert_from(decode('$(base64 -w 0 "$work/now")', 'base64'), 'UTF8')::jsonb);"
+    else echo 'insert into tabloom.restored_now (now) values (null);'; fi
+    echo 'commit;'
+  } | sql -U tabloom -d tabloom -f - >/dev/null
   docker compose up -d --wait --wait-timeout 180
   undo=
-  echo '大家要重新登入。備份之後停用的帳號、收回的權限，以及刪除或換掉的金鑰與密碼都會恢復，請再檢查一次。'
+  echo '大家要重新登入。備份之後停用的帳號、收回的權限，以及刪除或停用的金鑰都沒有恢復；要恢復的，請管理者打開 tabloom 勾選。'
+  echo '還原到另一台時沒有可以比對的，金鑰都先停著，請系統管理員打開 tabloom 看過誰有權限。'
   echo "已還原。還原前的內容保留在 $kept，確認沒問題後可以刪除。"
 }
 

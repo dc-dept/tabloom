@@ -163,6 +163,6 @@ export function eventText({ what, person, team, place, about }: AccessEvent): st
     default: return what
   }
 }
-const REASONS: Record<string, string> = { 'sign-in': '登入時部門變了', roster: '貼上名單更新', regroup: '部門調整', review: '權限檢查', overdue: '期限到了，沒有人確認', group: '跟著群組', source: '確認登入系統的變動' }
+const REASONS: Record<string, string> = { 'sign-in': '登入時部門變了', roster: '貼上名單更新', regroup: '部門調整', review: '權限檢查', overdue: '期限到了，沒有人確認', group: '跟著群組', source: '確認登入系統的變動', restore: '還原備份之後' }
 /** 為什麼、是誰。 */
 export const reasonText = ({ by, why }: Pick<AccessEvent, 'by' | 'why'>) => [why && REASONS[why], by ? `由 ${by}` : !why && '系統自動'].filter(Boolean).join('，')
