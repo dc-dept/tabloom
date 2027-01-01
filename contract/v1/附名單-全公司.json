@@ -1,0 +1,64 @@
+{
+  "about": "分享給全公司的表。用同一個登入服務登入的人，除了 except 裡的都看得到；people 是 tabloom 已經認得的人，不是全部",
+  "key": "company",
+  "request": {
+    "method": "POST",
+    "path": "/tables/地點/query",
+    "body": {
+      "lists": true,
+      "fields": [
+        "名稱"
+      ]
+    }
+  },
+  "status": 200,
+  "body": {
+    "total": 2,
+    "access": {
+      "version": "版本",
+      "whole": "名單 1",
+      "fields": {
+        "名稱": "名單 1"
+      },
+      "lists": {
+        "名單 1": {
+          "people": [
+            {
+              "issuer": "https://sso.example.com",
+              "sub": "1001"
+            },
+            {
+              "issuer": "https://sso.example.com",
+              "sub": "1003"
+            }
+          ],
+          "everyone": true,
+          "except": [
+            {
+              "issuer": "https://sso.example.com",
+              "sub": "1002"
+            }
+          ]
+        }
+      }
+    },
+    "rows": [
+      {
+        "id": "1",
+        "link": "https://tabloom.example.com/#3/%E5%9C%B0%E9%BB%9E?row=1",
+        "list": "名單 1",
+        "values": {
+          "名稱": "一號實驗室"
+        }
+      },
+      {
+        "id": "2",
+        "link": "https://tabloom.example.com/#3/%E5%9C%B0%E9%BB%9E?row=2",
+        "list": "名單 1",
+        "values": {
+          "名稱": "二號實驗室"
+        }
+      }
+    ]
+  }
+}

@@ -95,10 +95,13 @@ test('同一個業務再送一次是修改；沒寫用途不收；一次最多�
 
 test('核准後建立資料庫交給申請的人，兩位管理員同時按也只建立一個', async () => {
   const [order] = await waiting()
+  // 預設公開：申請時寫的是公司內部可以看，核准後一開始就分享給全公司（只能看）。
+  await pool.query(`insert into tabloom.groups (name, claim) values ('全公司', '*')`)
   const both = await Promise.all([1, 2].map(() => send(auto, boss, 'POST', `/orders/${order!.id}/approve`, {})))
   expect(both.map((r) => r.status).toSorted()).toEqual([200, 409])
   expect(made).toHaveLength(1)
   const [d] = await ok<Database[]>(auto, staff, 'GET', '/databases')
+  expect((await pool.query(`select s.access from tabloom.shares s join tabloom.groups g on g.id = s.group_id and g.claim = '*' where s.database_id = $1`, [d!.id])).rows).toEqual([{ access: 'view' }])
   expect(d).toMatchObject({ name: 'gear', owner: true, given: true, schema: made[0]!.target.schema })
   // 名稱只有編號，部門與用途記在 tabloom；用別的工具看時有說明可以對照。
   expect(d!.schema).toMatch(/^ws_\d{4}$/)

@@ -5,6 +5,8 @@ import { type DbRequest, viewParams, object, name, type DatabaseParams, list } f
 import type { Context } from '../editing.ts'
 
 export const deliveryRoutes = ({ databases, app, teams, deliveries, viewMeta, knownZone, load, viewName, sharing }: Context) => {
+  /** 分享給全公司的資料庫，頻道裡只會出現全公司看得到的；預覽時告訴設定的人。 */
+  const forAll = async (db: string) => (await databases.connectEveryone(db) ? { everyone: true as const } : {})
   /** 頻道裡的人不一定有權限看這張表，所以由管理者決定要不要送；全公司本來就看得到的，負責人也可以。 */
   const teamsView = async (req: DbRequest) => {
     const { db, id } = req.params as { db: string; id: string }
@@ -14,7 +16,7 @@ export const deliveryRoutes = ({ databases, app, teams, deliveries, viewMeta, kn
   app.get('/api/databases/:db/views/:id/teams', { schema: { params: viewParams } }, async (req) => {
     const { db, id } = await teamsView(req)
     const timeZone = String(req.headers['x-time-zone'] ?? 'UTC')
-    return { notice: await teams.read(id), preview: await teams.preview(db, req.me!.id, id, knownZone(timeZone)) }
+    return { notice: await teams.read(id), preview: { ...await teams.preview(db, req.me!.id, id, knownZone(timeZone)), ...await forAll(db) } }
   })
   app.put('/api/databases/:db/views/:id/teams',
     { schema: { params: viewParams, body: object({ url: { type: 'string', minLength: 1, maxLength: 4000 }, hour: { type: 'integer', minimum: 0, maximum: 23 }, timeZone: name }, ['hour', 'timeZone']) } },
@@ -49,7 +51,8 @@ export const deliveryRoutes = ({ databases, app, teams, deliveries, viewMeta, kn
   app.post('/api/databases/:db/deliveries/:what/preview',
     { schema: { params: deliveryParams, body: object(planFields, ['span', 'detail', 'channel', 'timeZone']) } }, async (req) => {
       const { db, view } = await deliveryOf(req)
-      return { preview: await deliveries.preview(db, req.me!.id, view, req.body, knownZone(req.body.timeZone)) }
+      const preview = await deliveries.preview(db, req.me!.id, view, req.body, knownZone(req.body.timeZone))
+      return { preview: preview && req.body.channel !== null ? { ...preview, ...await forAll(db) } : preview }
     })
   app.put('/api/databases/:db/deliveries/:what', { schema: { params: deliveryParams, body: planBody } }, async (req) => {
     const { db, view, meta, by } = await deliveryOf(req)

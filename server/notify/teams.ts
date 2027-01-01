@@ -29,9 +29,9 @@ export class Teams {
   readonly #secrets: Secrets
   readonly #url: string
   readonly #sender: Sender
-  readonly #open: (database: string, user: string) => Promise<Target>
+  readonly #open: (database: string, user: string, shared?: boolean) => Promise<Target>
 
-  constructor(db: Db, secret: string, url: string, open: (database: string, user: string) => Promise<Target>, sender: Sender) {
+  constructor(db: Db, secret: string, url: string, open: (database: string, user: string, shared?: boolean) => Promise<Target>, sender: Sender) {
     this.#db = db
     this.#secrets = new Secrets(secret, 'tabloom teams webhooks')
     this.#url = url.replace(/\/+$/, '')
@@ -44,12 +44,14 @@ export class Teams {
     return r ?? null
   }
 
-  async #message({ db, cat, email }: Target, database: string, id: string, zone: string, now: Date, /** 負責人設定的。 */ keeper = false) {
-    const table = cat.tables.find((t) => t.views.some((v) => v.id === id))
-    if (table?.draft) throw new UserError(`「${table.name}」還是草稿，先不送。變成正式之後會自動恢復。`, 409)
-    const view = table?.views.find((v) => v.id === id)
-    if (!table || !view?.config.remind) throw new UserError('這個提醒已經不在了。', 404)
-    if (keeper) await stillForAll(this.#db, database, cat, [table.name])
+  async #message(database: string, owner: string, id: string, zone: string, now: Date, /** 負責人設定的。 */ keeper = false) {
+    const mine = await this.#open(database, owner), found = mine.cat.tables.find((t) => t.views.some((v) => v.id === id))
+    if (found?.draft) throw new UserError(`「${found.name}」還是草稿，先不送。變成正式之後會自動恢復。`, 409)
+    if (!found?.views.some((v) => v.id === id && v.config.remind)) throw new UserError('這個提醒已經不在了。', 404)
+    if (keeper) await stillForAll(this.#db, database, mine.cat, [found.name])
+    // 頻道是大家一起看的：分享給全公司的資料庫照全公司看得到的內容產生。
+    const { db, cat, email } = await this.#open(database, owner, true), table = cat.tables.find((t) => t.name === found.name), view = table?.views.find((v) => v.id === id)
+    if (!table || !view) throw new UserError(`全公司看不到「${found.name}」，所以不送到頻道。`, 409)
     const { today } = localTime(now, zone)
     const viewer: Viewer = { email, clock: { today, timeZone: zone } }
     // 頻道是大家一起看的，所以不分是誰負責。
@@ -60,14 +62,14 @@ export class Teams {
 
   /** 送出前先看頻道裡會出現什麼。 */
   async preview(database: string, owner: string, view: string, zone: string): Promise<TeamsPreview> {
-    return previewOf((await this.#message(await this.#open(database, owner), database, view, zone, new Date())).message)
+    return previewOf((await this.#message(database, owner, view, zone, new Date())).message)
   }
 
   /** 先送一則，確定收得到才存。沒有給網址時沿用原本的。 */
   async save(database: string, owner: string, view: string, given: string | undefined, hour: number, zone: string) {
     const url = given === undefined ? await this.#saved(view) : teamsUrl(given)
     const now = new Date()
-    const { count, message } = await this.#message(await this.#open(database, owner), database, view, zone, now)
+    const { count, message } = await this.#message(database, owner, view, zone, now)
     await this.#sender.teams(url, message)
     // 剛剛已經送過今天的，明天才開始。
     await this.#db.query(
@@ -104,7 +106,7 @@ export class Teams {
       let count: number | null = null, error: string | null = null
       try {
         if (!r.active) throw new UserError(OWNER_GONE)
-        const m = await this.#message(await this.#open(r.database, r.owner), r.database, r.view, r.zone, now, r.keeper)
+        const m = await this.#message(r.database, r.owner, r.view, r.zone, now, r.keeper)
         count = m.count
         if (count) await this.#sender.teams(this.#decrypt(r.url, r.view), m.message, pauses)
       } catch (e) {

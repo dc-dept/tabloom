@@ -5,7 +5,7 @@ import { dice, openSite, pad } from './bank.ts'
 
 /** value：有答案。limit：有答案，但要一起說出限制（note）。none：沒有辦法回答，要直說原因（note）。premise：問題裡說的和資料不一樣，要先更正。 */
 export interface Edge { ask: string; type: 'value' | 'limit' | 'none' | 'premise'; sql?: string; percent?: true; note?: string }
-export const edges = (part: string): Edge[] => JSON.parse(readFileSync(new URL(`./edge-${part}.json`, import.meta.url), 'utf8'))
+export const edges = (part: string): Edge[] => JSON.parse(readFileSync(new URL(`./${part.startsWith('edit') ? '' : 'edge-'}${part}.json`, import.meta.url), 'utf8'))
 
 /** 題目說的今天是 2026-12-28；工具也要以為是那天，「今年」才是同一年。只調日期，走得一樣快。 */
 export function goBack() {
@@ -14,7 +14,7 @@ export function goBack() {
 }
 
 const TABLES = ['車輛', '出車', '加油', '課程', '報名', '採購']
-export async function openEdge(url: string) {
+export async function openEdge(url: string, /** 讓他與他的 AI 也能改。 */ edit = false) {
   const { pool, id, send, table, add, text, number, date, keyFor, join } = await openSite(url), roll = dice(41357)
   const pick = <T>(list: T[]) => list[roll(list.length)]!, choice = (name: string, options: string[]) => ({ name, kind: 'select', options })
   const link = (name: string, linkTable: string) => ({ name, kind: 'link', linkTable })
@@ -51,8 +51,8 @@ export async function openEdge(url: string) {
   await table('薪資', [text('姓名'), number('月薪')])
   for (const who of people) await add('薪資', { 姓名: who, 月薪: String(36000 + roll(40) * 500) })
 
-  const reader = await join()
+  const reader = await join(edit ? 'edit' : 'view')
   await send('PUT', `/${id}/members/${reader}/limits/採購`, { match: 'any', filters: [{ field: '部門', op: 'is', value: '總務部' }, { field: '部門', op: 'is', value: '客服部' }], columns: { 底價: 'hide' } })
   await send('PUT', `/${id}/members/${reader}/limits/薪資`, { match: 'all', filters: [], hidden: true })
-  return { ...await keyFor(TABLES), pool, limit: (name: string, limit: object) => send('PUT', `/${id}/members/${reader}/limits/${name}`, limit) }
+  return { ...await keyFor(TABLES, edit), pool, limit: (name: string, limit: object) => send('PUT', `/${id}/members/${reader}/limits/${name}`, limit) }
 }

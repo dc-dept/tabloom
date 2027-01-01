@@ -95,6 +95,7 @@ export function DeliveryDialog({ what, name, owner, tiles = [], onClose, onDone 
           <div className="teams-preview" aria-label="會送出的內容">
             <p className="hint">會送出的內容</p>
             {preview ? <><strong>{preview.title}</strong><ul>{preview.lines.map((l, i) => <li key={i}>{l}</li>)}</ul></> : <p>{weekly ? '上週沒有變化。沒有變化的那一週不會送。' : '這份報告還是空的。'}</p>}
+            {preview?.everyone && <Hint>頻道裡只會出現全公司看得到的內容。</Hint>}
           </div>
         )}
         {(failed || save.error || stop.error) && <p className="error" role="alert">{failed || save.error || stop.error}</p>}

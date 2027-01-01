@@ -1,4 +1,5 @@
-import type { Readership } from '../access/audience.ts'
+import type { EveryoneShared } from '../../shared/database/registry.ts'
+import type { Company, Readership } from '../access/audience.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type { Credentials, Target } from '../../shared/database/api.ts'
 export type { Credentials, Target }
@@ -22,6 +23,7 @@ import { closeRest, staysFor } from '../access/keeping.ts'
 import { WAITING } from './requests.ts'
 import { because } from '../access/trail.ts'
 import { Secrets } from '../secrets.ts'
+import { EVERYONE } from '../../shared/account/groups.ts'
 import type { Cared, DbState } from '../../shared/database/registry.ts'
 import { isEveryone } from '../../shared/account/groups.ts'
 
@@ -254,6 +256,16 @@ export class Databases {
     return { pool: this.#pool(row, userId, frozen), schema: row.schema, access: row.access, frozen }
   }
 
+  /** 全公司看到的樣子：用分享給全公司的那個帳號連線，收起來的表、遮住的欄位都照它的限制。沒有分享給全公司時是 null。 */
+  async connectEveryone(id: string): Promise<{ pool: pg.Pool; schema: string } | null> {
+    const { rows: [row] } = await this.#db.query<Target & { id: string; schema: string; state: DbState; username: string; password_encrypted: Buffer }>(
+      `select d.id::text, d.host, d.port, d.database, d.schema_name as schema, d.ssl, d.state, s.username, s.password_encrypted
+         from tabloom.databases d join tabloom.shares s on s.database_id = d.id join tabloom.groups g on g.id = s.group_id and g.claim = '${EVERYONE}' where d.id::text = $1`, [id])
+    if (!row || row.state === 'archived') return null
+    const readOnly = row.state !== 'active'
+    return { pool: this.#connect(`${row.id}/${row.username}${readOnly ? READ : ''}`, row, () => ({ username: row.username, password: this.#decrypt(row.password_encrypted, row.id, row.username) }), readOnly, 10), schema: row.schema }
+  }
+
   /** 管理帳號與權限用的連線：停用、封存之後仍然能收回權限與刪除帳號。不要拿來改資料。 */
   async #admin(id: string, userId: string): Promise<{ pool: pg.Pool; schema: string }> {
     const row = await this.#get(id, userId)
@@ -277,12 +289,21 @@ export class Databases {
     return (await this.#get(id, userId)).access === 'edit' ? this.manager(id) : null
   }
 
-  /** 現在能用這個資料庫的人，依資料庫帳號分組；沒有用公司帳號登入過的認不出來，不列。 */
-  async readers(id: string): Promise<Readership[]> {
-    return (await this.#db.query<Readership>(
-      `select x.role, min(x.user_id)::text as user, json_agg(json_build_object('issuer', u.oidc_issuer, 'sub', u.oidc_subject) order by u.oidc_issuer, u.oidc_subject) as people
-         from (select m.user_id, coalesce(s.username, m.username) as role${FROM} and d.id = $1) x join tabloom.users u on u.id = x.user_id
-        where x.role is not null and u.active and u.oidc_issuer is not null and u.oidc_subject is not null group by x.role`, [id])).rows
+  /** 現在能用這個資料庫的人，依資料庫帳號分組；沒有用公司帳號登入過的認不出來，不列，只在 open 說有這種人。 */
+  async readers(id: string): Promise<{ readers: Readership[]; company: Company }> {
+    const named = 'u.oidc_issuer is not null and u.oidc_subject is not null', person = `json_build_object('issuer', u.oidc_issuer, 'sub', u.oidc_subject)`
+    const { rows: [r] } = await this.#db.query<{ readers: Readership[] | null; company: Company }>(
+      `with x as (select m.user_id, coalesce(s.username, m.username) as role${FROM} and d.id = $1),
+            given as (select s.username as role, g.claim is not distinct from '*' as everyone, g.claim <> '*' as open from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1),
+            r as (select x.role, min(x.user_id) filter (where ${named})::text as "user", coalesce(json_agg(${person} order by u.oidc_issuer, u.oidc_subject) filter (where ${named}), '[]') as people, bool_or(not (${named})) as open
+                    from x join tabloom.users u on u.id = x.user_id and u.active where x.role is not null group by x.role)
+       select (select json_agg(json_build_object('role', role, 'user', coalesce(r."user", ''), 'people', coalesce(r.people, '[]'), 'everyone', coalesce(given.everyone, false), 'open', coalesce(given.open, false) or coalesce(r.open, false))) from r full join given using (role)) as readers,
+              case when exists (select from given where everyone) then (select json_build_object('known', coalesce(json_agg(${person}) filter (where ${named}), '[]'),
+                -- 換過登入服務時，同一個人的新編號還不知道。
+                'vague', count(distinct u.oidc_issuer) > 1 or coalesce(bool_or(not (${named}) and (not u.active or (not exists (select from x where x.user_id = u.id and x.role is not null)
+                  and (exists (select from tabloom.blocked b where b.database_id = $1 and b.user_id = u.id) or exists (select from tabloom.members m where m.database_id = $1 and m.user_id = u.id))))), false)) from tabloom.users u)
+              else '{"known":[],"vague":false}'::json end as company`, [id])
+    return { readers: r!.readers ?? [], company: r!.company }
   }
 
   /** 管理者的連線。看得到全部，所以呼叫的人不能把內容交給別人。 */
@@ -791,9 +812,11 @@ export class Databases {
 
   /** 用金鑰連線；認不得時是 null。 */
   async useKey(token: string) {
-    const { rows: [k] } = await this.#db.query<Target & Credentials & { key: string; id: string; name: string; state: DbState; password_encrypted: Buffer; stale: boolean; paused: boolean; expired: boolean; user: string | null; here: boolean; limits: Record<string, RowLimit> }>(
+    const { rows: [k] } = await this.#db.query<Target & Credentials & { key: string; id: string; name: string; state: DbState; password_encrypted: Buffer; stale: boolean; paused: boolean; expired: boolean; until: string | null; user: string | null; here: boolean; limits: Record<string, RowLimit> }>(
       `select k.id::text as key, k.user_id::text as user, k.limits,
-              k.user_id is null or exists (select from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = k.database_id and m.user_id = k.user_id and u.active) as here, k.paused_at is not null as paused, coalesce(k.expires_at <= now(), false) as expired, d.id::text, d.name, d.state, d.host, d.port, d.database, d.schema_name as schema, d.ssl, k.username, k.password_encrypted,
+              k.user_id is null or exists (select from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = k.database_id and m.user_id = k.user_id and u.active) as here, k.paused_at is not null as paused, coalesce(k.expires_at <= now(), false) as expired,
+              -- 換過金鑰時，舊的只用到 old_until。
+              to_json(least(k.expires_at, case when k.token_hash <> $1 then k.old_until end)) #>> '{}' as until, d.id::text, d.name, d.state, d.host, d.port, d.database, d.schema_name as schema, d.ssl, k.username, k.password_encrypted,
               coalesce(k.used_at < now() - interval '1 minute', true) as stale
          from tabloom.keys k join tabloom.databases d on d.id = k.database_id where k.token_hash = $1 or (k.old_hash = $1 and k.old_until > now())`, [hashToken(token)])
     if (!k) return null
@@ -806,7 +829,7 @@ export class Databases {
     if (k.user) await this.#fitKey(k.id, k.key, k.user, k.limits)
     if (k.stale) await this.#db.query('update tabloom.keys set used_at = now() where id = $1', [k.key])
     const pool = this.#connect(`${k.id}/${k.username}`, k, () => ({ username: k.username, password: this.#decrypt(k.password_encrypted, k.id, k.username) }))
-    return { key: k.key, database: k.id, pool, schema: k.schema }
+    return { key: k.key, database: k.id, pool, schema: k.schema, until: k.until }
   }
 
   /** 查過不必調整的，內容沒變就不用再算。 */
@@ -1365,6 +1388,23 @@ export class Databases {
       `select s.id::text, g.name, g.claim, s.username, s.access from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1 and s.id::text = $2`, [id, shareId])
     if (!s) throw new UserError('找不到這個群組，可能已經停止分享。', 404)
     return s
+  }
+
+  /**
+   * 預設公開：新的資料庫建立時就分享給「全公司」（只能看）。只在還沒有任何表的時候做：
+   * 新建的表有草稿這一關，原本就有的表沒有，不能讓它們一接上就被全公司看到。
+   * none 是還沒有「全公司」這個群組；tables 是裡面已經有表，先不分享；failed 是帳號建不出來。
+   */
+  async shareEveryone(id: string, ownerId: string): Promise<EveryoneShared> {
+    const { rows: [group] } = await this.#db.query<{ id: string }>(`select id::text from tabloom.groups where claim = '*'`)
+    if (!group) return 'none'
+    const { pool, schema } = await this.#admin(id, ownerId)
+    const { rows: [t] } = await pool.query<{ n: number }>(`select count(*)::int as n from information_schema.tables where table_schema = $1 and table_type = 'BASE TABLE'`, [schema])
+    if (t!.n) return 'tables'
+    try { await this.addShare(id, ownerId, group.id, 'view', []); return 'shared' } catch (e) {
+      if (!(e instanceof UserError)) throw e
+      return 'failed'
+    }
   }
 
   /** 存好之後群組裡的人才進得來，所以 hidden 的表格從頭到尾都沒有人看到。 */

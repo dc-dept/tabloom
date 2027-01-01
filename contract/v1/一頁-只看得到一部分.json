@@ -1,0 +1,40 @@
+{
+  "about": "這把金鑰只看得到北組，所以有 partial；total 是看得到的筆數，不是全部",
+  "key": "part",
+  "request": {
+    "method": "POST",
+    "path": "/tables/工時紀錄/query",
+    "body": {
+      "limit": 500
+    }
+  },
+  "status": 200,
+  "body": {
+    "partial": "只看得到這張表的一部分，所以筆數與合計都不是全部。",
+    "total": 2,
+    "rows": [
+      {
+        "id": "1",
+        "link": "https://tabloom.example.com/#3/%E5%B7%A5%E6%99%82%E7%B4%80%E9%8C%84?row=1",
+        "values": {
+          "id": 1,
+          "名稱": "甲",
+          "小組": "北組",
+          "工時": 6.5,
+          "日期": "2026-12-01"
+        }
+      },
+      {
+        "id": "3",
+        "link": "https://tabloom.example.com/#3/%E5%B7%A5%E6%99%82%E7%B4%80%E9%8C%84?row=3",
+        "values": {
+          "id": 3,
+          "名稱": "丙",
+          "小組": "北組",
+          "工時": 1,
+          "日期": "2026-11-30"
+        }
+      }
+    ]
+  }
+}

@@ -1302,21 +1302,25 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   const CLOCK = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+/g
   const found: string[] = []
   const worked = new Set<string>()
+  const wrote = new Set<string>()
   // 每次都當作過了好幾個小時，上一次等確認的也拿掉，次數與件數的上限才不會擋住要試的。
-  const ask = async (what: string, method: Method, path: string, payload: object | undefined, said: string[]) => {
+  const ask = async (what: string, method: Method, path: string, payload: object | undefined, said: string[], headers: object = {}) => {
     await pool.query(`with gone as (delete from tabloom.key_changes where state = 'waiting') update tabloom.key_changes set at = at - interval '2 hours' where state <> 'waiting'`)
-    const res = await app.inject({ method, url: encodeURI(path), payload, headers: { host: 'localhost:3000', authorization: `Bearer ${token}` } })
+    const res = await app.inject({ method, url: encodeURI(path), payload, headers: { host: 'localhost:3000', authorization: `Bearer ${token}`, /* 當作畫得出畫面的對話軟體，改前改後也一起檢查。 */ ...(path === '/mcp' && !('_meta' in (payload as { params: object }).params) && { 'mcp-session-id': 'ui' }), ...headers } })
     if (res.statusCode === 200 && !res.body.includes('"isError":true')) worked.add(what)
-    const rest = said.toSorted((a, b) => b.length - a.length).reduce((t, w) => t.replaceAll(w, ''), res.body.replace(CLOCK, ''))
+    // 改前改後會寫出他上一次自己寫進那一格的，只有那幾格不算；別處出現一樣的字仍然是外洩。
+    const rest = [...said, ...wrote].toSorted((a, b) => b.length - a.length).reduce((t, w) => t.replaceAll(w, ''), res.body.replace(CLOCK, ''))
     // 送得出去的，本人同意後也只會改到他自己改得到的，說明也不透露。
     const { rows: [waits] } = await pool.query(`select id::text from tabloom.key_changes where state = 'waiting'`)
     if (waits) {
       const done = await send('POST', url('ai-changes', waits.id, 'accept'), {}, cookie[who])
+      const sent = (payload as { params?: { arguments: { rows?: unknown } }; rows?: unknown }), rows = (sent.params?.arguments ?? sent).rows as { values?: { field: string; value: string }[] }[] | undefined
+      if (done.status === 200) for (const { field, value } of (rows ?? []).flatMap((r) => r.values ?? [])) { wrote.add(`"field":"${field}","before":"${value}"`); if (field === '名稱') wrote.add(`"name":"${value}"`) }
       // 「密客」「密P5」是他自己剛寫的，復原時會還給他；「密外送」是他觸發的自動化，在畫面上自己改也會說。
       const left = [...said, '密客', '密P5', '密外送'].toSorted((a, b) => b.length - a.length).reduce((t, w) => t.replaceAll(w, ''), done.text.replace(CLOCK, ''))
       if (done.status >= 500 || secret.test(left)) found.push(`${what} 同意 ${JSON.stringify(payload)} → ${done.status} ${left.slice(0, 300)}`)
     }
-    if (res.statusCode >= 500 || res.statusCode === 429 || secret.test(rest) || rest.includes('伺服器發生錯誤')) found.push(`${what} ${path} ${JSON.stringify(payload)} → ${res.statusCode} ${rest.slice(0, 300)}`)
+    if (res.statusCode >= 500 || res.statusCode === 429 || secret.test(rest) || rest.includes('伺服器發生錯誤')) found.push(`${what} ${path} ${JSON.stringify(payload)} → ${res.statusCode} ${rest.slice(Math.max(0, rest.search(secret) - 150)).slice(0, 300)}`)
   }
   const now = Date.now
   let asked = 0
@@ -1339,6 +1343,13 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   await ask('write_skill', 'POST', '/api/v1/skills', { name: '密步驟', when: '試的時候', steps: '照做' }, ['密步驟'])
   const cell = (field: string, value: string) => ({ field, value })
   const [targets, columns] = [[...TABLES, '薪資的場次', 'pg_authid', `${SCHEMA}.薪資`], [...FIELDS, '電話', '合計', '筆數', '毛利']]
+  // 對話裡的甘特圖，以及請他填的表單：選項也只能有他看得到的。每一欄輪流試其中一種，每個人從不同的開始。
+  let pick = Object.keys(LIMITED).indexOf(who)
+  for (const t of targets) for (const f of [undefined, ...columns]) {
+    const name = f ? ['show_timeline', 'add_rows', 'update_rows'][pick++ % 3]! : 'show_timeline', drawn = name === 'show_timeline'
+    await ask(drawn ? name : '表單', 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { table: t, ...(drawn ? f && { start: f } : { rows: [{ ...(name === 'update_rows' && { id: at.A! }), values: [], ask: [f] }] }) },
+      ...(!drawn && { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': { elicitation: {} } } }) } }, [t, ...(f ? [f] : [])], drawn ? {} : { 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'tools/call', 'mcp-name': name })
+  }
   // 先查完再寫：自己寫進去的「密客」之後查得到，不算外洩。
   for (const t of targets) {
     for (const f of columns) {
@@ -1398,7 +1409,7 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   }
   vi.restoreAllMocks()
   expect(found).toEqual([])
-  expect([...worked].toSorted()).toEqual(['check_answer', 'find_files', 'connect_guide', 'prepare_connection', 'list_changes', 'list_doubts', 'list_tables', 'list_measures', 'query_table', 'suggest_measure', 'tell_keeper', 'work_measure', 'write_skill', ...(access === 'view' ? [] : ['add_rows', 'open_file', 'update_rows', 'remove_rows', 'restore_rows']), ...(access === 'edit' ? ['create_table'] : []), /* 只有「活動」是他建的，才能提議調整欄位。 */ ...(who === 'lcreate' ? ['change_fields'] : [])].toSorted())
+  expect([...worked].toSorted()).toEqual(['check_answer', 'find_files', 'connect_guide', 'prepare_connection', 'show_timeline', 'list_changes', 'list_doubts', 'list_tables', 'list_measures', 'query_table', 'suggest_measure', 'tell_keeper', 'work_measure', 'write_skill', ...(access === 'view' ? [] : ['表單', 'add_rows', 'open_file', 'update_rows', 'remove_rows', 'restore_rows']), ...(access === 'edit' ? ['create_table'] : []), /* 只有「活動」是他建的，才能提議調整欄位。 */ ...(who === 'lcreate' ? ['change_fields'] : [])].toSorted())
   expect(await guarded(who)).toEqual(before)
 }, LONG)
 

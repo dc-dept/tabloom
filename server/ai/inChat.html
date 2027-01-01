@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>tabloom</title>
+<!-- 顯示在 AI 對話裡的畫面（MCP Apps）：改之前與改之後、甘特圖。
+     單獨一頁，不連任何網址，資料都由對話的軟體傳進來。內容可能是別人寫的，一律用 textContent。
+     這裡不能按「對」：對話軟體代傳的，分不出是不是本人按的，所以只給連結。 -->
+<style>
+  :root { --paper: #fff; --line: #e0e5e1; --text: #1a211e; --muted: #5b6761; --ink: #1c5546; --on: #fff; --soft: #e9f0ec; --here: #dc6a1b; --bad: #b3261e; color-scheme: light; }
+  :root.dark { --paper: #15191a; --line: #2c3432; --text: #e6ebe8; --muted: #98a59f; --ink: #7fc4ae; --on: #10201b; --soft: #20302b; --here: #ee8f45; --bad: #f2928c; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12px; background: var(--paper); color: var(--text); font: 15px/1.5 system-ui, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
+  h1 { margin: 0; font-size: 15px; font-weight: 600; }
+  p { margin: 0; } .muted { color: var(--muted); font-size: 13px; } .bad { color: var(--bad); font-size: 13px; }
+  header { margin-bottom: 12px; }
+  ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--text); }
+  li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+  li > strong { font-weight: 600; overflow-wrap: anywhere; }
+  dl { display: grid; grid-template-columns: minmax(72px, max-content) 1fr; gap: 4px 12px; margin: 4px 0 0; }
+  dt { color: var(--muted); font-size: 13px; line-height: 22px; max-width: 140px; overflow-wrap: anywhere; } dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+  del { color: var(--muted); margin-right: 8px; } ins { text-decoration: none; font-weight: 600; }
+  footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
+  footer p { flex: 1 1 180px; }
+  button { font: inherit; border: 0; border-radius: 5px; background: none; color: var(--ink); cursor: pointer; padding: 6px 12px; min-height: 36px; }
+  button.main { background: var(--ink); color: var(--on); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  input.link { font: inherit; font-size: 13px; width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); color: var(--text); }
+  .chart { display: grid; grid-template-columns: minmax(88px, 30%) 1fr; border-top: 1px solid var(--text); border-bottom: 1px solid var(--line); }
+  .names > div, .lane { height: 36px; border-bottom: 1px solid var(--line); }
+  .names > div { display: flex; align-items: center; padding-right: 8px; } .names span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .names .axis, .plot .axis { height: 28px; }
+  .wrap { overflow-x: auto; } .plot { position: relative; }
+  .axis { position: relative; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  .axis span { position: absolute; top: 6px; padding-left: 4px; white-space: nowrap; }
+  .tick { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); } .today { position: absolute; top: 28px; bottom: 0; width: 2px; background: var(--here); pointer-events: none; }
+  .lane { position: relative; }
+  .bar { position: absolute; top: 6px; height: 24px; min-height: 0; padding: 0; border-radius: 5px; background: var(--ink); touch-action: pan-y; }
+  .bar.can { cursor: grab; touch-action: none; } .bar.can:active { cursor: grabbing; }
+  .bar.can::before { content: ''; position: absolute; inset: -6px 0; }
+  .bar.fixed { background: none; border: 2px solid var(--ink); border-bottom: 0; height: 12px; top: 12px; border-radius: 0; cursor: default; }
+  .bar.moved { outline: 2px dashed var(--ink); outline-offset: 2px; }
+  .bar i { position: absolute; top: -6px; bottom: -6px; right: -4px; width: 14px; cursor: ew-resize; }
+  .bar i::after { content: ''; position: absolute; inset: 12px 7px 12px auto; width: 2px; background: var(--on); }
+  @media (max-width: 480px) { button:not(.bar) { min-height: 44px; } .names > div:not(.axis), .lane { height: 44px; } .bar { top: 10px; } .bar.fixed { top: 16px; } .bar.can::before { inset: -10px 0; } }
+</style>
+<main id="root" aria-live="polite"><p class="muted">讀取中</p></main>
+<script>
+'use strict'
+const root = document.getElementById('root'), DAY = 86400000
+/** el('p', { class: 'muted' }, '文字', 節點) */
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs)) if (k === 'on') for (const [name, run] of Object.entries(v)) e.addEventListener(name, run); else if (k === 'style') Object.assign(e.style, v); else if (v !== undefined && v !== false) e.setAttribute(k, v === true ? '' : v)
+  e.append(...kids.filter((x) => x !== null && x !== undefined && x !== false))
+  return e
+}
+
+// 和對話軟體說話。
+let next = 1, host = {}, asked = {}
+const waiting = new Map()
+const send = (m) => parent.postMessage({ jsonrpc: '2.0', ...m }, '*')
+const call = (method, params) => new Promise((ok, no) => { const id = next++; waiting.set(id, { ok, no }); send({ id, method, params }) })
+addEventListener('message', (e) => {
+  if (e.source !== parent) return
+  const m = e.data
+  if (!m || m.jsonrpc !== '2.0') return
+  if (!m.method) { const w = waiting.get(m.id); waiting.delete(m.id); if (w) m.error ? w.no(new Error(m.error.message)) : w.ok(m.result); return }
+  const p = m.params || {}
+  if (m.method === 'ui/notifications/tool-input') asked = p.arguments || {}
+  else if (m.method === 'ui/notifications/tool-result') show(p)
+  else if (m.method === 'ui/notifications/tool-cancelled') draw(el('p', { class: 'muted' }, '已經取消，沒有改任何東西。'))
+  else if (m.method === 'ui/notifications/host-context-changed') theme(p)
+  if (m.id !== undefined) ['ping', 'ui/resource-teardown'].includes(m.method) ? send({ id: m.id, result: {} }) : send({ id: m.id, error: { code: -32601, message: 'Method not found' } })
+})
+const theme = (c) => { if (c && c.theme) document.documentElement.classList.toggle('dark', c.theme === 'dark') }
+const fit = () => send({ method: 'ui/notifications/size-changed', params: { width: Math.ceil(document.body.scrollWidth), height: Math.ceil(document.body.getBoundingClientRect().height) } })
+const draw = (...kids) => { root.replaceChildren(...kids); fit() }
+
+/** 打不開時把網址給他，讓他自己貼。 */
+const opener = (text, link, main) => el('button', { class: main ? 'main' : undefined, on: { click: async (e) => {
+  const at = e.currentTarget
+  try { const r = await call('ui/open-link', { url: link }); if (r && r.isError) throw new Error() } catch { const box = el('input', { class: 'link', readonly: true, value: link, 'aria-label': '網址' }); at.replaceWith(box); box.select(); fit() }
+} } }, text)
+const textOf = (r) => (r.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n')
+
+function show(result) {
+  const said = result.structuredContent || {}, view = (result._meta || {})['tabloom/view'] || said
+  if (result.isError) return draw(el('p', {}, '沒有送出'), el('p', { class: 'muted' }, typeof said.error === 'string' ? said.error : textOf(result)))
+  if (view.kind === 'timeline') return timeline(view)
+  if (view.kind === 'change') return change(view)
+  draw(el('p', {}, said.message || textOf(result)), el('footer', {}, said.link && opener('到 tabloom 看', said.link, true)))
+}
+
+function change(v) {
+  const edits = (r) => el('dl', {}, ...r.edits.flatMap((c) => [el('dt', {}, c.field), el('dd', {}, c.before !== undefined && el('del', {}, c.before || '空白'), el('ins', {}, c.after || '空白'))]))
+  const item = (r, where) => el('li', {}, (r.name || where) && el('strong', {}, [where, r.code, r.name].filter(Boolean).join(' ')), ...(r.flags || []).map((f) => el('p', { class: 'bad' }, f)), edits(r))
+  const done = v.state === 'done'
+  draw(el('header', {}, el('h1', {}, `${done ? '已經' : '要'}${v.action === 'insert' ? '新增到' : '修改'}「${v.table}」${v.total} 筆`), el('p', { class: 'muted' }, done ? '不對的話，到 tabloom 按「改回去」。' : '還沒有寫入，到 tabloom 按「對」才會寫入。')),
+    el('ul', {}, ...(v.first || []).flatMap((f) => f.rows.map((r) => item(r, `先新增到「${f.table}」`))), ...v.rows.map((r) => item(r))),
+    el('footer', {}, el('p', { class: 'muted' }, v.total > v.rows.length ? `另外 ${v.total - v.rows.length} 筆到 tabloom 看。` : ''), opener(done ? '到 tabloom 看' : '到 tabloom 確認', v.link, true)))
+}
+
+const ms = (d) => Date.parse(`${d}T00:00:00Z`), iso = (t) => new Date(t).toISOString().slice(0, 10), short = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`
+let again = null
+function timeline(v) {
+  const rows = v.rows.map((r) => ({ ...r, was: [r.start, r.end] })), can = v.canEdit && !!(host.hostCapabilities || {}).serverTools
+  const moved = () => rows.filter((r) => r.start !== r.was[0] || r.end !== r.was[1])
+  const span = (r) => (r.end === r.start ? short(r.start) : `${short(r.start)} 到 ${short(r.end)}`)
+  let busy = false, held = false, wrong = '', focus = null
+  /** 大項的日期由底下的小項決定。 */
+  const roll = () => { for (const r of rows) if (r.fixed) { const kids = rows.filter((k) => k.under === r.id); if (kids.length) { r.start = kids.map((k) => k.start).sort()[0]; r.end = kids.map((k) => k.end).sort().at(-1) } } }
+  const shift = (r, from, start, end) => {
+    const s = iso(ms(from[0]) + start * DAY), e = iso(ms(from[1]) + end * DAY)
+    r.start = s; r.end = e < s ? s : e
+  }
+  const submit = async () => {
+    busy = true; wrong = ''; paint()
+    const list = moved().filter((r) => !r.fixed)
+    try {
+      const args = { ...(v.database && { database: v.database }), table: v.table, rows: list.map((r) => ({ id: r.id, values: [...(r.start !== r.was[0] ? [{ field: v.start, value: r.start }] : []), ...(v.end && r.end !== r.was[1] ? [{ field: v.end, value: r.end }] : [])] })) }
+      const result = await call('tools/call', { name: 'update_rows', arguments: args })
+      if (result.isError) throw new Error((result.structuredContent || {}).error || textOf(result))
+      again = null
+      show(result)
+      // 讓 AI 知道他在圖上改了什麼，還沒有寫入的不能說改好了。
+      call('ui/update-model-context', { content: [{ type: 'text', text: `本人在「${v.table}」的甘特圖拖動了 ${list.length} 件：${list.map((r) => `${r.name} 改成 ${r.start} 到 ${r.end}`).join('；')}。${(result.structuredContent || {}).message || ''}` }] }).catch(() => {})
+    } catch (e) { busy = false; wrong = `沒有送出：${e.message || '請再試一次'}`; paint() }
+  }
+  const from0 = Math.min(...rows.map((r) => ms(r.start))) - 2 * DAY, to0 = Math.max(...rows.map((r) => ms(r.end))) + 7 * DAY, days = Math.round((to0 - from0) / DAY) + 1
+  const wrap = el('div', { class: 'wrap' }), names = el('div', { class: 'names' }), foot = el('footer')
+  let px = 0
+  const drag = (e, r, bar, side) => {
+    if (busy || e.button) return
+    e.preventDefault(); e.stopPropagation(); bar.setPointerCapture(e.pointerId); bar.focus()
+    held = true
+    const x = e.clientX, from = [r.start, r.end]
+    const move = (m) => { const n = Math.round((m.clientX - x) / px); shift(r, from, side ? 0 : n, n); place(bar, r); tell(r) }
+    const stop = (m) => { held = false; bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', stop); bar.removeEventListener('pointercancel', stop); if (m.type === 'pointercancel') [r.start, r.end] = from; focus = r.id; paint() }
+    bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', stop); bar.addEventListener('pointercancel', stop)
+  }
+  const keys = (e, r) => {
+    const n = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
+    if (!n || busy) return
+    e.preventDefault(); shift(r, [r.start, r.end], e.shiftKey && v.end ? 0 : n, n); focus = r.id; paint(); tell(r)
+  }
+  const place = (bar, r) => { bar.style.left = `${(ms(r.start) - from0) / DAY * px}px`; bar.style.width = `${Math.max(px, 6, ((ms(r.end) - ms(r.start)) / DAY + 1) * px)}px` }
+  const note = el('p', { class: 'muted' })
+  const tell = (r) => { note.textContent = `「${r.name}」${span(r)}` }
+  function paint() {
+    roll()
+    px = Math.max(4, (wrap.clientWidth || 360) / days)
+    const ticks = [], marks = [], monthly = px * 7 < 40
+    for (let t = from0; t <= to0; t += DAY) { const d = new Date(t); if (monthly ? d.getUTCDate() === 1 : d.getUTCDay() === 1) { const left = `${(t - from0) / DAY * px}px`; ticks.push(el('div', { class: 'tick', style: { left } })); marks.push(el('span', { style: { left } }, monthly ? `${d.getUTCMonth() + 1} 月` : short(iso(t)))) } }
+    const local = new Date(), today = Date.UTC(local.getFullYear(), local.getMonth(), local.getDate())
+    const lanes = rows.map((r) => {
+      const ok = can && !r.fixed, bar = el('button', { class: `bar${r.fixed ? ' fixed' : ''}${ok ? ' can' : ''}${!r.fixed && moved().includes(r) ? ' moved' : ''}`, 'data-id': r.id, title: `${r.name} ${span(r)}`, 'aria-label': `${r.name}，${span(r)}${ok ? `，按左右鍵移動${v.end ? '，加 Shift 改結束日' : ''}` : ''}`,
+        on: ok ? { pointerdown: (e) => drag(e, r, bar, false), keydown: (e) => keys(e, r), click: () => tell(r) } : { click: () => tell(r) } }, ok && v.end && el('i', { on: { pointerdown: (e) => drag(e, r, bar, true) } }))
+      place(bar, r)
+      return el('div', { class: 'lane' }, bar)
+    })
+    const left = wrap.scrollLeft
+    wrap.replaceChildren(el('div', { class: 'plot', style: { width: `${days * px}px` } }, el('div', { class: 'axis' }, ...marks), ...ticks, ...lanes, today >= from0 && today <= to0 && el('div', { class: 'today', title: '今天', style: { left: `${(today - from0) / DAY * px}px` } })))
+    wrap.scrollLeft = left
+    names.replaceChildren(el('div', { class: 'axis' }), ...rows.map((r) => el('div', { title: r.name }, el('span', { style: { paddingLeft: r.under ? '12px' : '0', fontWeight: r.fixed ? '600' : '400' } }, r.name))))
+    const changed = moved().filter((r) => !r.fixed)
+    foot.replaceChildren(...(changed.length ? [el('p', { class: wrong ? 'bad' : '' }, wrong || changed.map((r) => `「${r.name}」改成 ${span(r)}`).slice(0, 3).join('，') + (changed.length > 3 ? ` 等 ${changed.length} 件` : '')),
+      el('button', { disabled: busy, on: { click: () => { for (const r of rows) [r.start, r.end] = r.was; wrong = ''; paint() } } }, '還原'), el('button', { class: 'main', disabled: busy, on: { click: submit } }, busy ? '送出中' : '送出修改')]
+      : [note, opener('到 tabloom 看', v.link, !can)]))
+    if (focus !== null) { const b = [...wrap.querySelectorAll('.bar')].find((x) => x.dataset.id === focus); focus = null; if (b) b.focus({ preventScroll: true }) }
+    fit()
+  }
+  note.textContent = can ? '拖橫條可以改日期，送出後再請你確認。' : ''
+  // 拖到一半時不重畫，不然手上的橫條會不見。
+  again = () => { if (!held) paint() }
+  draw(el('header', {}, el('h1', {}, v.table), el('p', { class: 'muted' }, v.summary)), el('div', { class: 'chart' }, names, wrap), foot)
+  paint()
+}
+let wide = innerWidth
+addEventListener('resize', () => { if (innerWidth !== wide) { wide = innerWidth; again ? again() : fit() } })
+
+call('ui/initialize', { protocolVersion: '2026-01-26', appCapabilities: {}, appInfo: { name: 'tabloom', version: '1' } }).then((r) => { host = r || {}; theme(host.hostContext); send({ method: 'ui/notifications/initialized' }) })
+</script>
+</html>
