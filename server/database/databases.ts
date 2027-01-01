@@ -1,5 +1,5 @@
 import type { EveryoneShared } from '../../shared/database/registry.ts'
-import type { Readership } from '../access/audience.ts'
+import type { Company, Readership } from '../access/audience.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type { Credentials, Target } from '../../shared/database/api.ts'
 export type { Credentials, Target }
@@ -289,12 +289,21 @@ export class Databases {
     return (await this.#get(id, userId)).access === 'edit' ? this.manager(id) : null
   }
 
-  /** 現在能用這個資料庫的人，依資料庫帳號分組；沒有用公司帳號登入過的認不出來，不列。 */
-  async readers(id: string): Promise<Readership[]> {
-    return (await this.#db.query<Readership>(
-      `select x.role, min(x.user_id)::text as user, json_agg(json_build_object('issuer', u.oidc_issuer, 'sub', u.oidc_subject) order by u.oidc_issuer, u.oidc_subject) as people
-         from (select m.user_id, coalesce(s.username, m.username) as role${FROM} and d.id = $1) x join tabloom.users u on u.id = x.user_id
-        where x.role is not null and u.active and u.oidc_issuer is not null and u.oidc_subject is not null group by x.role`, [id])).rows
+  /** 現在能用這個資料庫的人，依資料庫帳號分組；沒有用公司帳號登入過的認不出來，不列，只在 open 說有這種人。 */
+  async readers(id: string): Promise<{ readers: Readership[]; company: Company }> {
+    const named = 'u.oidc_issuer is not null and u.oidc_subject is not null', person = `json_build_object('issuer', u.oidc_issuer, 'sub', u.oidc_subject)`
+    const { rows: [r] } = await this.#db.query<{ readers: Readership[] | null; company: Company }>(
+      `with x as (select m.user_id, coalesce(s.username, m.username) as role${FROM} and d.id = $1),
+            given as (select s.username as role, g.claim is not distinct from '*' as everyone, g.claim <> '*' as open from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1),
+            r as (select x.role, min(x.user_id) filter (where ${named})::text as "user", coalesce(json_agg(${person} order by u.oidc_issuer, u.oidc_subject) filter (where ${named}), '[]') as people, bool_or(not (${named})) as open
+                    from x join tabloom.users u on u.id = x.user_id and u.active where x.role is not null group by x.role)
+       select (select json_agg(json_build_object('role', role, 'user', coalesce(r."user", ''), 'people', coalesce(r.people, '[]'), 'everyone', coalesce(given.everyone, false), 'open', coalesce(given.open, false) or coalesce(r.open, false))) from r full join given using (role)) as readers,
+              case when exists (select from given where everyone) then (select json_build_object('known', coalesce(json_agg(${person}) filter (where ${named}), '[]'),
+                -- 換過登入服務時，同一個人的新編號還不知道。
+                'vague', count(distinct u.oidc_issuer) > 1 or coalesce(bool_or(not (${named}) and (not u.active or (not exists (select from x where x.user_id = u.id and x.role is not null)
+                  and (exists (select from tabloom.blocked b where b.database_id = $1 and b.user_id = u.id) or exists (select from tabloom.members m where m.database_id = $1 and m.user_id = u.id))))), false)) from tabloom.users u)
+              else '{"known":[],"vague":false}'::json end as company`, [id])
+    return { readers: r!.readers ?? [], company: r!.company }
   }
 
   /** 管理者的連線。看得到全部，所以呼叫的人不能把內容交給別人。 */

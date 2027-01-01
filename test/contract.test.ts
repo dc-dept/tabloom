@@ -12,12 +12,12 @@ const SCHEMA = 'tabloom_contract_test', HOME = 'https://tabloom.example.com'
 const { hostname, port, pathname, username, password } = new URL(TEST_URL)
 const DIR = new URL('../contract/v1/', import.meta.url)
 
-interface Example { about: string; key?: 'wrong' | 'busy' | 'expired' | 'part' | 'more' | 'lists'; request: { method: 'GET' | 'POST'; path: string; body?: object }; status: number; headers?: Record<string, string>; body: unknown }
+interface Example { about: string; key?: 'wrong' | 'busy' | 'expired' | 'part' | 'more' | 'lists' | 'company'; request: { method: 'GET' | 'POST'; path: string; body?: object }; status: number; headers?: Record<string, string>; body: unknown }
 const examples = Object.fromEntries(readdirSync(DIR).filter((f) => f.endsWith('.json')).map((f) => [f.slice(0, -5), JSON.parse(readFileSync(new URL(f, DIR), 'utf8')) as Example]))
 
 let made: Awaited<ReturnType<typeof createApp>>, db = '', cookie = '', until = ''
 /** 各種金鑰；沒有寫的用 main。 */
-const keys = { main: '', wrong: 'tabloom_wrong', busy: '', expired: '', part: '', more: '', lists: '' }
+const keys = { main: '', wrong: 'tabloom_wrong', busy: '', expired: '', part: '', more: '', lists: '', company: '' }
 const at = (...parts: string[]) => ['/api/databases', db, ...parts.map(encodeURIComponent)].join('/')
 async function ok<T = any>(method: 'POST' | 'PUT' | 'GET', url: string, payload?: object): Promise<T> {
   const res = await made.app.inject({ method, url, payload, headers: { host: 'tabloom.example.com', cookie } })
@@ -94,6 +94,11 @@ beforeAll(async () => {
   }
   await ok('PUT', at('tables', '報價', 'fields', '底價', 'sealed'), { sealed: true })
   keys.lists = (await open('附名單', ['報價'])).token
+  // 地點分享給全公司，只有小文看不到。
+  await ok('POST', at('groups'), { group: (await ok('POST', '/api/groups', { name: '', claim: '*' })).id, access: 'view', hidden: (await ok('GET', at('tables'))).tables.map((t: { name: string }) => t.name).filter((n: string) => n !== '地點') })
+  const { rows: [second] } = await pool.query<{ id: string }>(`select id::text from tabloom.users where oidc_subject = '1002'`)
+  await ok('PUT', at('members', second!.id, 'limits', '地點'), { match: 'all', filters: [], hidden: true })
+  keys.company = (await open('全公司', ['地點'])).token
 })
 afterAll(async () => {
   for (const r of (await pool.query<{ username: string }>('select username from tabloom.keys union select username from tabloom.members where username like \'tabloom\\_%\'').catch(() => ({ rows: [] }))).rows) await dropRole(pool, r.username, true)
@@ -103,7 +108,7 @@ afterAll(async () => {
 })
 
 /** 沒有設定、沒有發生時就不該出現的。回應裡有、範例沒有，也算不一樣。 */
-const ONLY_WHEN = ['nextOffset', 'notices', 'sets', 'rules', 'options', 'alsoCalled', 'cannot', 'partial', 'groups', 'groupCount', 'mustSay', 'keyExpires']
+const ONLY_WHEN = ['nextOffset', 'notices', 'sets', 'rules', 'options', 'alsoCalled', 'cannot', 'partial', 'groups', 'groupCount', 'mustSay', 'keyExpires', 'everyone', 'except']
 /** 給人看的說明：約定只保證有，文字會改。 */
 const WORDS = ['problems', 'confidentialNote', 'error', 'how', 'when', 'cannot', 'partial', 'mustSay']
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
