@@ -19,6 +19,7 @@ import { hostedRoutes } from './platform/hostedRoutes.ts'
 import { peopleRoutes } from './account/peopleRoutes.ts'
 import { orgRoutes } from './account/orgRoutes.ts'
 import { reviewRoutes } from './access/reviewRoutes.ts'
+import { restoredRoutes } from './platform/restoredRoutes.ts'
 import { usageRoutes } from './platform/usageRoutes.ts'
 import { feedbackRoutes } from './platform/feedbackRoutes.ts'
 import { sproutRoutes } from './learn/sproutRoutes.ts'
@@ -77,7 +78,7 @@ const SIGHT = /\/(members|credentials|owner|groups|requests|review)\b|\/(tables|
 const PASSWORD_ROUTES = ['/api/login', '/api/invite/check', '/api/invite/accept']
 
 const ROUTES = [
-  outsideRoutes, signInRoutes, hostedRoutes, peopleRoutes, orgRoutes, reviewRoutes, usageRoutes, feedbackRoutes, sproutRoutes, databaseRoutes,
+  outsideRoutes, signInRoutes, hostedRoutes, peopleRoutes, orgRoutes, reviewRoutes, usageRoutes, restoredRoutes, feedbackRoutes, sproutRoutes, databaseRoutes,
   playgroundRoutes, orderRoutes, memberRoutes, sharingRoutes, gradeRoutes, accountRoutes, automationRoutes, tableRoutes, stageRoutes, templateRoutes, practiceRoutes, careRoutes,
   fieldRoutes, projectionRoutes, reshapeRoutes, watchRoutes, ruleRoutes, rowRoutes, askRoutes, viewRoutes, changeRoutes, keyRoutes, programRoutes, integrationRoutes,
   fileRoutes, originalRoutes, wideRoutes, importRoutes, historyRoutes, familyRoutes, bomRoutes, pinRoutes, acrossRoutes, signRoutes, handoffRoutes, confirmRoutes, gateRoutes, sealRoutes,
@@ -215,5 +216,5 @@ export async function createApp(options: AppOptions) {
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }
   }
-  return { app, auth, playground, oidc, teams, registrar, idle, deliveries, watches, hooks, sprouts, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, tidyWide, sharing: context.sharing, reviews: context.reviews, tidyGone: () => databases.tidyGone() }
+  return { app, auth, restored: context.restored, playground, oidc, teams, registrar, idle, deliveries, watches, hooks, sprouts, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, tidyWide, sharing: context.sharing, reviews: context.reviews, tidyGone: () => databases.tidyGone() }
 }

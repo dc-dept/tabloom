@@ -260,6 +260,8 @@ export const account = {
   previewRegroup: (input: RegroupInput) => request('POST /org/regroup/preview', {}, input),
   applyRegroup: (input: RegroupInput & { seen: string }) => request('POST /org/regroup', {}, input),
   whom: () => request('GET /access/whom'),
+  restored: () => request('GET /restored'),
+  decideRestored: (answer: { give: string[]; leave: string[]; seen?: boolean }) => request('POST /restored', {}, answer),
   accessTodo: () => request('GET /access/todo'),
   review: (id: string) => request('GET /databases/:db/review', { db: id }),
   answerReview: (id: string, answer: ReviewAnswer) => request('POST /databases/:db/review', { db: id }, answer).then((r) => r.leftover),

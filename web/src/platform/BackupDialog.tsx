@@ -23,7 +23,7 @@ export function BackupDialog({ onClose }: { onClose: () => void }) {
       <div className="actions"><button className="primary" disabled={busy} onClick={make.run}>{make.busy ? '備份中，請不要關閉…' : '下載備份'}</button></div>
       <h3>還原</h3>
       <Hint>所有人的資料都會回到備份的時候，之後的修改會不見。還原時大家暫時不能使用。要保留現在的內容，請先下載備份。</Hint>
-      <Hint>停用的帳號、收回的權限與金鑰也會恢復，還原後請檢查。</Hint>
+      <Hint>備份之後停用的帳號、收回的權限與金鑰不會恢復，還原後可以勾選要恢復的。</Hint>
       <label>備份檔<FilePick accept=".gz" disabled={busy} name={file?.name} onPick={setFile} /></label>
       {restore.busy ? <p role="status">還原中，請不要關閉…</p>
         : file && !make.busy && <div className="actions"><RemoveButton label="還原備份" text="還原" confirm={`回到「${file.name}」的時候，確定？`} action={async () => { restore.run() }} /></div>}

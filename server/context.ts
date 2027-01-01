@@ -72,6 +72,7 @@ import { Sorting } from './platform/sorting.ts'
 import { FeedbackBox } from './platform/feedback.ts'
 import { Usage } from './platform/usage.ts'
 import { Sprouts } from './learn/sprout.ts'
+import { Restored } from './platform/restored.ts'
 import { Registrar } from './database/registry.ts'
 import { Teams } from './notify/teams.ts'
 import { Channels, type Message, Sender, type MailOptions, type Post } from './notify/deliver.ts'
@@ -164,6 +165,9 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
     meta.frozen = databases.isFrozen(db)
     return meta
   }
+  // 剛還原過時，先收好還原前已經收回的，才讓人進來、才開始送通知。
+  const restored = new Restored(pool, auth, databases, metaOf)
+  await restored.settle()
   const trash = new Trash(pool, secret, async (db) => {
     const manager = await databases.manager(db)
     return { pool: manager.pool, cat: await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user)) }
@@ -284,6 +288,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   }
   // 剛啟動時先讓等著的人用。
   const firstLook = setTimeout(inspect, 30_000).unref(), nextLook = setInterval(inspect, 3_600_000).unref()
+  const resettle = setInterval(() => { if (databases.unsettled.size) restored.settle().catch((e: Error) => console.error(`還原後的權限還沒有整理好：${e.message}`)) }, 60_000).unref()
   let sending: Promise<unknown> | null = null, tidying: Promise<unknown> | null = null
   const notify = setInterval(() => { sending ??= Promise.allSettled([teams.tick(), deliveries.tick(), watches.tick(), remindAsked().catch((e: Error) => console.error(`沒有檢查完等同意的修改：${e.message}`))]).finally(() => { sending = null }) }, 60_000).unref()
   const keepFiles = setInterval(() => { tidying ??= originals.tick().catch((e: Error) => console.error(`原檔沒有整理完：${e.message}`)).finally(() => { tidying = null }) }, 60_000).unref()
@@ -298,7 +303,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
 
   const playground = playgroundUrl ? new Playground({ app, auth }, pool, url, playgroundUrl, databases, registrar, (db) => { fresh.touch(db, true); fresh.forget(db) }) : null
   const daily = playground && playgroundDaily && setInterval(() => { void playground.tick() }, 60_000).unref()
-  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); if (daily) clearInterval(daily); clearInterval(notify); clearInterval(keepFiles); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); clearInterval(sweepWide); await tidyingWide; sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await sprouts.settled(); await tidying; await originals.settled(); await registrar.flush().catch(() => {}); await idle.flush().catch(() => {}); await handouts.flush().catch(() => {}); await databases.close() })
+  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(resettle); clearInterval(flush); if (daily) clearInterval(daily); clearInterval(notify); clearInterval(keepFiles); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); clearInterval(sweepWide); await tidyingWide; sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await sprouts.settled(); await tidying; await originals.settled(); await registrar.flush().catch(() => {}); await idle.flush().catch(() => {}); await handouts.flush().catch(() => {}); await databases.close() })
 
   const readCookie = (req: FastifyRequest, name: string) =>
     req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1)
@@ -330,7 +335,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
     platform, auth, memberKeys, registrar, databases, idle, handouts, spots, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld, projections, prefs,
     suspects, missions, advice, missing, measures, skills, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
     voice, wishes, siteName, assistant, backup, restart, staff, handoff, groups, org, reviews, usage, hostFile, version, feedback, sorting, ideas, playground, playgroundDaily,
-    provisioner, orders, requests, automations, hooks, plans, comments, proposals, pictures, files, originals, presence, watches, openAs, ai, deliveries, teams, pins,
+    restored, provisioner, orders, requests, automations, hooks, plans, comments, proposals, pictures, files, originals, presence, watches, openAs, ai, deliveries, teams, pins,
     publicHost, dist, tidyWide, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, keepersShare, logger,
   }
 }

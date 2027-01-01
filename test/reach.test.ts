@@ -56,6 +56,10 @@ beforeAll(async () => {
   for (const who of ['maker', 'limited']) await ok('POST', inDb('members'), { email: `${who}@example.com`, access: 'edit' })
   await ok('PUT', inDb('members', ids.limited!, 'limits', '薪資'), { match: 'all', filters: [], hidden: true })
   at.file = (await ok('POST', inDb('originals'), { name: '密檔.txt', data: Buffer.from('密內容').toString('base64') })).id
+  // 還原之後先沒有恢復的，只有管理那個資料庫的人看得到、決定得了。
+  at.held = (await pool.query(`with d as (insert into tabloom.databases overriding system value select (jsonb_populate_record(d, jsonb_build_object('id', 900000, 'owner_id', $1::text, 'name', '別的', 'schema_name', 'none', 'state', 'archived'))).* from tabloom.databases d where id = $2 returning id),
+    r as (insert into tabloom.restores (at, compared) values (now(), true) returning id)
+    insert into tabloom.withheld (restore_id, kind, item, database_id, who) select r.id, 'owner', d.id::text, d.id, '密的人' from r, d returning id::text`, [ids.maker, db])).rows[0].id
   const sum = { first: { table: '薪資', total: 'sum', field: '金額', match: 'all', filters: [] } }
   await ok('POST', inDb('measures'), { name: '薪資總額', recipe: sum, unit: '', note: '密說明', also: [] })
 
@@ -158,6 +162,7 @@ const MINE: Record<string, { at?: () => Record<string, string>; body?: () => obj
   'GET /api/me/ai': { own: true }, 'PUT /api/me/ai': { own: true, body: () => ({ on: false }) },
   'PUT /api/me/display': { own: true, body: () => ({ mode: 'dark', size: 100, density: 'normal', theme: null }) }, 'PUT /api/me/toured': { own: true, body: () => ({ chapter: null }) },
   'GET /api/groups': { own: true }, 'GET /api/access/todo': { own: true }, 'GET /api/access/whom': { own: true, says: 'owner@example.com' }, 'GET /api/questions': { own: true },
+  'GET /api/restored': {}, 'POST /api/restored': { body: () => ({ give: [at.held!], leave: [] }), gains: /failed/ },
   'POST /api/people/names': { body: () => ({ emails: ['limited@example.com'] }) },
   'GET /api/sprout': { own: true }, 'GET /api/sprout/months': { own: true }, 'GET /api/sprout/thanks': { gains: /limited@/ }, 'PUT /api/sprout/room': { own: true, body: () => ({}) }, 'PUT /api/sprout/worn': { own: true, body: () => ({}) }, 'PUT /api/sprout/off': { own: true, body: () => ({ off: true }) },
   'POST /api/sprout/furniture': { own: true, body: () => ({ item: 'x' }) }, 'POST /api/sprout/skins': { own: true, body: () => ({ skin: 'x' }) },

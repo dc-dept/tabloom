@@ -13,6 +13,8 @@ case ${1:-} in
     [ "$(cat "$disk/restore/PG_VERSION")" = "$PG_MAJOR" ]
     pg_verifybackup --quiet "$disk/restore"
     rm "$disk/restore/backup_manifest"
+    # 還原前誰有什麼權限一起帶過去，tabloom 啟動時才知道哪些已經收回。用它自己的帳號讀；讀不到就當作沒有可以比的。
+    psql -X -q -At -v ON_ERROR_STOP=1 -h /var/run/postgresql -U tabloom -d tabloom -c 'select tabloom.access_now()' > "$disk/restore/.now" || rm -f "$disk/restore/.now"
     touch "$disk/restore/.ready"
     # 等這次的回覆送出後才停下來，由 tabloom-start 換上。
     pid=$(head -1 "$PGDATA/postmaster.pid")
