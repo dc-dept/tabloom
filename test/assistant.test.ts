@@ -796,6 +796,21 @@ test('連結寫編號也對得到；名稱優先，編號有好幾筆一樣時�
   for (const 料 of ['B-9', 'Z-1', '02-葉輪']) expect((await tool(token, 'add_rows', { table: '領料', rows: [row({ 單號: '4', 料 })] })).content[0].text).toContain('沒有這個名稱或編號，或有好幾筆同名')
   const { tables } = JSON.parse((await tool(token, 'list_tables', {})).content[0].text)
   expect(tables.find((t: { name: string }) => t.name === '領料').fields.find((f: { name: string }) => f.name === '料').description).toContain('「料.料號」')
+  // 查詢也一樣：說編號時改用對方的編號比，「不是」也不會變成每一筆都是。
+  const count = async (op: string, value: string, more: object = {}) => { const r = await tool(token, 'query_table', { table: '領料', filters: [{ field: '料', op, value }], ...more }); expect(r.isError).toBeFalsy(); return JSON.parse(r.content[0].text) }
+  expect((await count('is', 'a-1')).rows.map((r: { values: Record<string, unknown> }) => r.values['單號'])).toEqual(['1'])
+  expect([(await count('is', 'a-1')).summary, (await count('is', 'a-1')).link.includes('answer=')]).toEqual(['「領料」裡料.料號是「A-1」的共 1 筆。全部都列在這裡。', true])
+  expect([(await count('isNot', 'A-1')).total, (await count('oneOf', 'A-1、B-9')).total, (await count('contains', 'A-1')).total, (await count('is', 'A-2')).total]).toEqual([2, 1, 1, 1])
+  const gone = await count('is', 'Z-1')
+  expect([gone.total, gone.hint]).toEqual([0, expect.stringContaining('沒有「Z-1」的資料')])
+  const related = JSON.parse((await tool(token, 'query_table', { table: '料件', related: [{ table: '領料', has: true, filters: [{ field: '料', op: 'is', value: 'A-1' }] }] })).content[0].text)
+  expect(related.rows.map((r: { values: Record<string, unknown> }) => r.values['品名'])).toEqual(['葉輪'])
+  // 他按過了，AI 才不會一直說還在等他按。
+  const sentNow = async () => JSON.parse((await tool(token, 'query_table', { table: '領料' })).content[0].text).sources[0].sent
+  expect(await sentNow()).toContain('沒有在等他')
+  await tool(token, 'add_rows', { table: '領料', rows: [row({ 單號: '9', 料: 'A-1' })] })
+  expect(await sentNow()).toContain('還有 1 次在等他')
+  expect(JSON.parse((await tool(token, 'query_table', { table: '料件' })).content[0].text).sources[0].sent).toBeUndefined()
 })
 
 test('自己負責的表不叫他去問自己；要負責人同意的，送出時就說', async () => {
@@ -822,4 +837,46 @@ test('參數寫錯時，說出可以寫什麼', async () => {
   expect(await call('check_answer', { queries: [] })).toMatch(/缺「answer」。這裡可以寫的有：answer（必填）、question、numbers（清單，每一項可以寫 text（必填）、table、/)
   expect(await call('check_answer', { answer: '共 3 筆', numbers: [{ text: '3 筆', evidence: 'x' }] })).toMatch(/numbers\/0 不能寫「evidence」，請拿掉再試一次。這裡可以寫的有：text（必填）、table、/)
   expect(await call('check_answer', { answer: '占 3%', numbers: [{ text: '3%', calc: 'rate' }] })).toMatch(/numbers\/0\/calc 只能寫 .*、.* 其中一個/)
+})
+
+test('一筆一筆列出來時，只寫查的條件就會核對每一行；欄位不同、寫錯的照樣擋下來', async () => {
+  const n = (name: string) => ({ name, kind: 'number' })
+  await ok('POST', at('tables'), { name: '料件', fields: [{ name: '料號', kind: 'text' }, { name: '品名', kind: 'text' }, n('庫存'), n('安全庫存')] })
+  for (const [料號, 品名, 庫存, 安全庫存] of [['P-1', '離心泵 1HP', '6', '2'], ['S-3', '機械軸封', '16', '20'], ['S-4', 'O 型環 30mm', '353', '100'], ['S-9', '軸承 6204', '77', '80']]) await ok('POST', at('tables', '料件', 'rows'), { values: { 料號, 品名, 庫存, 安全庫存 } })
+  await ok('POST', at('tables'), { name: '組成', fields: [{ name: '上層', kind: 'link', linkTable: '料件' }, { name: '下層', kind: 'link', linkTable: '料件' }, n('用量')] })
+  const token = await newKey('owner', { tables: ['料件', '組成'] }), read = async (name: string, input: object) => JSON.parse((await tool(token, name, input)).content[0].text)
+  await tool(token, 'add_rows', { table: '組成', rows: [row({ 上層: 'P-1', 下層: 'S-3', 用量: '1' }), row({ 上層: 'P-1', 下層: 'S-4', 用量: '8' }), row({ 上層: 'S-3', 下層: 'S-4', 用量: '2' })] })
+  await agree('owner')
+
+  // 和同一筆的另一欄比，畫面上做得到的，AI 也做得到；附的連結打開也是那幾筆。
+  const low = { field: '庫存', op: 'lt', than: '安全庫存' }, found = await read('query_table', { table: '料件', filters: [low] })
+  expect([found.summary, found.total]).toEqual(['「料件」裡庫存小於「安全庫存」這一欄的共 2 筆。全部都列在這裡。', 2])
+  const opened = await ok('POST', at('tables', '料件', 'answer'), { code: new URL(found.link.replace('#', '')).searchParams.get('answer') })
+  expect([opened.total, opened.filters]).toEqual([2, [{ field: '庫存', op: 'lt', than: { field: '安全庫存' } }]])
+  for (const [bad, why] of [[{ ...low, value: '3' }, '只能寫一個'], [{ ...low, than: '品名' }, '可以比的有：安全庫存'], [{ ...low, op: 'empty' }, '不能和另一個欄位比']] as const) expect((await tool(token, 'query_table', { table: '料件', filters: [bad] })).content[0].text).toContain(why)
+
+  const check = (answer: string, numbers: object[], question = '') => read('check_answer', { answer, numbers, question })
+  const list = '低於安全庫存的有 2 筆：\n- S-3 機械軸封：庫存 16，安全庫存 20\n- S-9 軸承 6204：庫存 77，安全庫存 80\n打開看這 2 筆。', basis = [{ text: '有 2 筆', table: '料件', filters: [low] }]
+  const good = await check(list, basis)
+  expect([good.ok, good.problems, good.checked.length]).toEqual([true, undefined, 5])
+  expect(good.checked[1]).toMatchObject({ actual: '16', means: expect.stringContaining('「庫存」') })
+  // 欄位對調、數字抄錯、抄成別筆的，都不會因為那一筆有這個數字就放過。
+  for (const [a, b] of [['庫存 16，安全庫存 20', '庫存 20，安全庫存 16'], ['庫存 77', '庫存 78'], ['庫存 16', '庫存 77']]) expect([b, (await check(list.replace(a!, b!), basis)).ok]).toEqual([b, false])
+  // 沒有說是哪一欄、看不出來時不猜。
+  expect((await check('有 2 筆：\n- S-3：16\n- S-9：77', basis)).ok).toBe(false)
+  expect((await check('有 2 筆：\n- S-3：16\n- S-9：77', basis, '哪些低於安全標準？庫存各多少？')).ok).toBe(true)
+  // 連到別張表的也一樣；只有一個數字欄位時，不寫欄位也知道是哪一欄。
+  const parts = [{ text: '2 種', table: '組成', filters: [{ field: '上層', op: 'is', value: 'P-1' }] }], uses = '離心泵 1HP（P-1）直接用到 2 種：\n- S-3 機械軸封：1 個\n- S-4 O 型環 30mm：8 個'
+  expect((await check(uses, parts)).problems).toBeUndefined()
+  expect((await check(uses.replace('8 個', '2 個'), parts)).ok).toBe(false)
+  // 用到哪些料，連料號一起給。
+  expect((await read('query_table', { table: '組成', filters: parts[0]!.filters })).rows.map((r: { values: Record<string, unknown> }) => [r.values['下層'], r.values['下層.料號']])).toEqual([['機械軸封', 'S-3'], ['O 型環 30mm', 'S-4']])
+  expect(Object.keys((await v1(token, 'POST', '/tables/組成/query', {})).body.rows[0].values)).toEqual(['id', '上層', '下層', '用量'])
+  // 條件只找到一筆時不必寫 id；相減的數字沒有依據時，說出怎麼補，不叫他拿掉。
+  const one = (field: string) => ({ text: `${field} ${field === '庫存' ? 16 : 20}`, table: '料件', filters: [{ field: '料號', op: 'is', value: 'S-3' }], field }), short = '機械軸封：安全庫存 20，庫存 16。\n還少 4 個。'
+  const told = await check(short, [one('安全庫存'), one('庫存')])
+  expect([told.problems.length, told.problems[0].why, told.message]).toEqual([1, expect.stringContaining('"calc":"difference","of":[2,1]'), expect.stringContaining('不要因為被退回就拿掉')])
+  expect((await check(short, [one('安全庫存'), one('庫存'), { text: '少 4 個', calc: 'difference', of: [2, 1] }])).ok).toBe(true)
+  // 合計忘了寫是哪一欄時，說出怎麼寫。
+  expect((await check('庫存一共 452', [{ text: '452', table: '料件' }])).problems[0].why).toContain('加上 field 與 op')
 })

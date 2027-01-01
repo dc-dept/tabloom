@@ -233,6 +233,13 @@ export class MemberKeys {
     })
   }
 
+  /** 本人按過確認之後，AI 不會收到通知，常常一直說「還在等你按」。一小時內送過的才說。 */
+  async sent({ database, user }: Owner, oid: string | undefined): Promise<string | undefined> {
+    const { rows: [n] } = await this.#db.query<{ waiting: number; done: number }>(`select count(*) filter (where state = 'waiting')::int as waiting, count(*) filter (where state = 'done')::int as done from tabloom.key_changes
+      where database_id = $1 and user_id = $2 and table_oid = $3::bigint and action <> 'create' and (state = 'waiting' or at > now() - interval '1 hour')`, [database, user, oid ?? null])
+    return n!.waiting ? `你送到這張表的修改還有 ${n!.waiting} 次在等他按「對」，還沒寫進去。` : n!.done ? '你剛才送到這張表的修改，他都處理過了，沒有在等他按「對」的；不要再說還沒寫入。' : undefined
+  }
+
   /** 有沒有還能用的金鑰、有沒有等確認的，以及 AI 直接做完的最後一件；還沒寫完的不算。 */
   async pulse({ database, user }: Owner, /** 平台的 AI 不必有金鑰；沒有關掉就要一直問。 */ platform = false) {
     const { rows: [r] } = await this.#db.query<{ active: boolean; used: boolean; waiting: boolean; unseen: boolean; latest: string; advised: string | null }>(

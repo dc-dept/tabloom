@@ -5,7 +5,7 @@ import { type Proposal, type EditableKind, type Me, type Table, type Suspect, ca
 import { similarTables } from '../../shared/table/similar.ts'
 import { readAdvice, todoList, type AdviceInput } from './advice.ts'
 import { addMatch, findKeys, grantOf, isProgramToken, MAX_ROWS, ProblemsError, putRows, readBatch, type Sent, type UsedProgram } from './programs.ts'
-import { isMemberToken, repeated, unusedLines, suspicious, readItems, taken, type Item, type RowInput, type UsedKey } from './assistant.ts'
+import { tableNames, isMemberToken, repeated, unusedLines, suspicious, readItems, taken, type Item, type RowInput, type UsedKey } from './assistant.ts'
 import { PLAIN } from '../../shared/account/theme.ts'
 import { isEmail } from '../../shared/account/people.ts'
 import { writer } from './writing.ts'
@@ -255,7 +255,7 @@ export const outsideRoutes = (ctx: Context) => {
         await tx.query('set transaction read only')
         const cat = counted(forMe(await Catalog.load(tx, schema, meta, key.tables), me.id), database, me.id)
         cat.asPerson = !key.tables
-        return run({ db: tx, cat, self: me.email, link: rowLink(database), write: key.write, toFill: async (t) => (makes(t) ? projections.tasks(tx, cat, t) : []), nextToFill: (t, set, limit) => projections.next(tx, cat, makes(t) ? t : { ...t, fields: [] }, set, limit), used: (tables) => prefs.asked(tx, cat, { database, user: me.id }, tables).catch((e: unknown) => console.error(e)), care: (t) => careOf(pool, tx, cat, t, { database, user: me.id }) })
+        return run({ db: tx, cat, self: me.email, link: rowLink(database), write: key.write, sent: async (name) => memberKeys.sent({ database, user: me.id }, [...await tableNames(tx, cat)].find(([, n]) => n === name)?.[0]), toFill: async (t) => (makes(t) ? projections.tasks(tx, cat, t) : []), nextToFill: (t, set, limit) => projections.next(tx, cat, makes(t) ? t : { ...t, fields: [] }, set, limit), used: (tables) => prefs.asked(tx, cat, { database, user: me.id }, tables).catch((e: unknown) => console.error(e)), care: (t) => careOf(pool, tx, cat, t, { database, user: me.id }) })
       })
     }
     const checked = async <T>(input: unknown, run: () => Promise<T>) => {
