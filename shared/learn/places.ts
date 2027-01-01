@@ -1,4 +1,4 @@
-// 這個月去哪裡：台灣與世界各一個地方，加一種當季水果。月份都查得到來源（docs/notes/learn.md），改的時候一起查。
+// 接下來去哪裡：台灣與世界各一個地方，加一種當季水果。月份都查得到來源（docs/notes/learn.md），改的時候一起查。
 export interface Place { name: string; where: string; /** 什麼時候去。 */ when: string }
 /** 第一個是 1 月。 */
 export const MONTHS: { taiwan: Place; fruit: string; world: Place }[] = [
@@ -17,3 +17,8 @@ export const MONTHS: { taiwan: Place; fruit: string; world: Place }[] = [
 ]
 /** 世界那一處的造型代號，第一個是 1 月。 */
 export const WORLD = ['aurora', 'uyuni', 'tokyo', 'tulip', 'lisbon', 'lavender', 'midnight', 'mara', 'algonquin', 'outback', 'kyoto', 'patagonia'].map((id) => `scene-${id}`)
+
+/** 每長大一階，能往後看幾個月。看累計得到的陽光，所以換造型不會變近。 */
+export const FAR = [2, 3, 4, 6, 9, 11]
+/** 還有幾個月，現在先做什麼。 */
+export const plan = (months: number) => months >= 6 ? '先選好想去的地方，記下日子' : months >= 3 ? '可以看機票，和同事排好休假' : months ? '訂住宿，排每天要去哪裡' : '台灣這一處，這個週末就能去'

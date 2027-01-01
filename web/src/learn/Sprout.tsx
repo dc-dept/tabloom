@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { GAINS, has, IDEA, isGlory, isNew, INCOME, isOut, QUESTS, REASONS, SETS, SKINS, SLOTS, SPENDING, STAGES, stageOf, THANKS, VISIT, type Month, type Reason, type SetId, type Skin, type Slot, type Sprout, type ThanksPage } from '../../../shared/learn/sprout.ts'
 import { account } from '../api.ts'
 import { roomOpen } from '../../../shared/learn/room.ts'
-import { MONTHS, WORLD } from '../../../shared/learn/places.ts'
+import { FAR, MONTHS, plan, WORLD } from '../../../shared/learn/places.ts'
 import { Room } from './Room.tsx'
 import { SproutArt } from './SproutArt.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
@@ -78,15 +78,17 @@ function Months() {
   )
 }
 
-/** 這個月去哪裡：先看這個月，也能往後看，安排旅行用。 */
-function Trip({ day }: { day: string }) {
-  const now = Number(day.slice(5, 7)) - 1, [ahead, setAhead] = useState(0), at = (now + ahead) % 12, { taiwan, fruit, world } = MONTHS[at]!
+/** 接下來去哪裡：旅行要提早安排，長得愈大能看到愈後面的月份。 */
+function Trip({ day, total }: { day: string; total: number }) {
+  const stage = stageOf(total), far = FAR[stage]!, next = STAGES[stage + 1], month = (n: number) => (Number(day.slice(5, 7)) - 1 + n) % 12
+  const [ahead, setAhead] = useState(far), at = month(ahead), { taiwan, fruit, world } = MONTHS[at]!
   return (
-    <section className="sprout-trip" aria-label="這個月去哪裡">
+    <section className="sprout-trip" aria-label="接下來去哪裡">
+      <h3>接下來去哪裡</h3>
+      <div className="sprout-slots" role="group" aria-label="哪個月">{Array.from({ length: far + 1 }, (_, n) => <button key={n} className="link" aria-pressed={n === ahead} onClick={() => setAhead(n)}>{month(n) + 1} 月</button>)}</div>
       <SproutArt worn={{ scene: WORLD[at] }} stage={1} />
-      <div><h3>{at + 1} 月去哪裡</h3>
-        <dl><dt>台灣</dt><dd><b>{taiwan.name}</b><span className="hint">{taiwan.where}，{taiwan.when}</span></dd><dt>世界</dt><dd><b>{world.name}</b><span className="hint">{world.where}，{world.when}</span></dd><dt>當季</dt><dd><b>{fruit}</b></dd></dl>
-        <p>{ahead > 0 && <button className="link" onClick={() => setAhead(ahead - 1)}>上個月</button>}{ahead < 11 && <button className="link" onClick={() => setAhead(ahead + 1)}>下個月</button>}</p></div>
+      <dl><dt>世界</dt><dd><b>{world.name}</b><span className="hint">{world.where}，{world.when}</span></dd><dt>台灣</dt><dd><b>{taiwan.name}</b><span className="hint">{taiwan.where}，{taiwan.when}</span></dd><dt>當季</dt><dd><b>{fruit}</b></dd><dt>現在</dt><dd><b>{plan(ahead)}</b><span className="hint">{ahead ? `還有 ${ahead} 個月` : '就是這個月'}</span></dd></dl>
+      {next && <p className="hint">再 {(next.from - total).toLocaleString()} 點就{next.name}，能看到 {month(FAR[stage + 1]!) + 1} 月</p>}
     </section>
   )
 }
@@ -164,7 +166,7 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
             <div className="sprout-slots" role="group" aria-label="換哪裡">{(Object.keys(SLOTS) as Slot[]).map((s) => <button key={s} className="link" aria-pressed={s === slot} onClick={() => setSlot(s)}>{SLOTS[s]}</button>)}</div>
             <ul className="sprout-skins">{SKINS.filter((k) => k.slot === slot && (!k.set || isOut(k, day) || has(sprout, k))).toSorted((a, b) => Number(isNew(b, day)) - Number(isNew(a, day))).map((k) => tile(k))}</ul>
           </>}
-          {page === 'book' && <Trip day={day} />}
+          {page === 'book' && <Trip day={day} total={total} />}
           {page === 'book' && (Object.keys(SETS) as SetId[]).filter((id) => SKINS.some((k) => k.set === id && (!k.since || Date.parse(k.since) - Date.parse(day) < SOON || has(sprout, k)))).map((id) => {
             const all = SKINS.filter((k) => k.set === id), got = all.filter((k) => has(sprout, k)).length, prize = SKINS.find((k) => k.prize === id)!
             return <section key={id} className="sprout-book"><h3>{SETS[id]}<span className="hint">{got} / {all.length}</span></h3><Hint>每{id === 'world' ? '個月' : '週'}推出一款，之後一直都能換。集滿得到榮耀造型「{prize.name}」。</Hint><ul className="sprout-skins">{[...all, prize].map((k) => tile(k))}</ul></section>

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import type { DatabaseContents } from '../shared/types.ts'
 import { fit, FURNITURE, ME, ROOM, ROOMS } from '../shared/learn/room.ts'
+import { FAR, MONTHS, WORLD } from '../shared/learn/places.ts'
 import { DRAWINGS } from '../web/src/learn/furniture.ts'
 import { GAINS, has, IDEA, isGlory, QUESTS, SETS, SKINS, STAGES, stageOf, TRIED, VISIT, visited, worth, type Sprout } from '../shared/learn/sprout.ts'
 import { TASKS } from '../shared/platform/usage.ts'
@@ -66,6 +67,7 @@ test('每個造型都有圖，任務都有獎品，功能的代號都認得', ()
   }
   expect(TRIED.filter((t) => !(t in TASKS) && !['confirm', 'search'].includes(t))).toEqual([])
   expect(BODIES).toBe(STAGES.length)
+  expect([FAR.length, MONTHS.length, WORLD.length, Math.max(...FAR)]).toEqual([STAGES.length, 12, 12, 11])
   expect([0, 39, 40, 5000].map(stageOf)).toEqual([0, 0, 1, STAGES.length - 1])
 })
 

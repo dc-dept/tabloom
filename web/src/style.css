@@ -2547,7 +2547,7 @@ body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - v
 .sprout-skins { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
 .sprout-skins button { display: grid; justify-items: center; gap: 1px; width: 100%; padding: 8px 6px; border: 2px solid transparent; background: var(--panel); } .sprout-skins button[aria-pressed=true] { border-color: var(--accent); }
 .sprout-skins .sprout-art { width: 74px; margin-bottom: 4px; } .sprout-skins b { font-weight: 600; font-size: 14px; } .sprout-skins button:disabled .sprout-art { opacity: .5; }
-.sprout-trip { display: grid; grid-template-columns: 150px 1fr; gap: 20px; align-items: center; } .sprout-trip h3 { margin: 0 0 8px; } .sprout-trip dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; } .sprout-trip dt { color: var(--muted); } .sprout-trip dd { display: grid; margin: 0; } .sprout-trip b { font-weight: 600; } .sprout-trip p { display: flex; gap: 16px; margin: 8px 0 0; }
+.sprout-trip { display: grid; grid-template-columns: 150px 1fr; gap: 12px 20px; align-items: center; } .sprout-trip > :is(h3, p, .sprout-slots) { grid-column: 1 / -1; margin: 0; } .sprout-trip dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; } .sprout-trip dt { color: var(--muted); } .sprout-trip dd { display: grid; margin: 0; } .sprout-trip b { font-weight: 600; }
 .sprout-book { display: grid; gap: 8px; } .sprout-book + .sprout-book { margin-top: 16px; } .sprout-book h3 { display: flex; align-items: baseline; gap: 10px; margin: 0; font-size: 18px; }
 .sprout-skins button:disabled:has([data-ahead]) { opacity: 1; color: var(--muted); } .sprout-skins button:disabled:has([data-ahead]) .sprout-art { opacity: 1; }
 .sprout-skins em { margin-left: 6px; font-style: normal; font-weight: 600; color: var(--accent); } .sprout-skins [data-glory] .sprout-art { box-shadow: 0 0 0 2px #e9a93a; }
@@ -2569,7 +2569,7 @@ body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - v
 @media (max-width: 760px) {
   .sprout { grid-template-columns: 1fr; gap: 18px; } .sprout-now { grid-template-columns: 120px 1fr; column-gap: 16px; align-items: center; } .sprout-now .sprout-art { grid-row: span 3; } .sprout-buy, .sprout-now .error { grid-column: 1 / -1; }
   .sprout-card { min-height: 44px; } .sprout-slots button, .room-bar button { min-height: 44px; }
-  .sprout-trip { grid-template-columns: 96px 1fr; gap: 14px; } .sprout-trip button { min-height: 44px; }
+  .sprout-trip { grid-template-columns: 96px 1fr; gap: 12px 14px; }
   .room-view > svg { max-width: none; height: 270px; max-height: none; }
 }
 
