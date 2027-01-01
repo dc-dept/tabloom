@@ -86,7 +86,7 @@ const SHOWS: Record<string, string | ((who: Who) => Step | false)> = {
     return phone ? menu('修改或刪除欄位', '先挑要改哪一欄', '刪之前會先列出誰在用。') : !!field && !cards && { open: [head(field)], at: [`${ITEM}刪除這一欄`], title: '按了還不會刪', text: '會先列出哪些畫面、報告在用。' }
   },
   把自由填寫的內容整理成欄位: '一大段話，整理成欄位',
-  重要的內容要先問過才能改: '重要的修改先經過同意',
+  重要的內容要先問過才能改: '重要的表先經過同意',
   看表格怎麼連在一起: '一張圖看懂怎麼連',
   讓同事一起用: '邀請同事',
   讓整個部門一起用: () => ({ go: 'list', open: INVITE, at: DIALOG, title: '分享給群組，整組都能用', text: '以後加進群組的人也看得到。' }),

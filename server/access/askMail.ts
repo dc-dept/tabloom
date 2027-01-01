@@ -10,7 +10,7 @@ const GATHER = 10 * MINUTE
 const HOUR = 60 * MINUTE
 /** 沒有新的，但還有人在等：隔這麼久再提醒一次。 */
 const AGAIN = 3 * 24 * HOUR
-const KEY = 'asked:mail'
+const KEY = 'gate:mail'
 
 /** tried 是上次寄的時間；upto 以前送出的已經說過。 */
 interface Told { tried: string; upto: string | null }
