@@ -1,6 +1,6 @@
 import { canProject } from '../../../shared/table/project.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { emptyConfig, canBeUnique, canGate, canSeal, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type Row, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table, type LinkBack, mostlyIn, type NameMatch } from '../../../shared/types.ts'
+import { emptyConfig, ownName, canBeUnique, canGate, canSeal, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type Row, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table, type LinkBack, mostlyIn, type NameMatch } from '../../../shared/types.ts'
 import { FillChoice, HowMany } from '../care/Advice.tsx'
 import { clock, useApi } from '../api.ts'
 import { saveSheet } from '../ui/files.ts'
@@ -119,12 +119,12 @@ export function FieldDialog({ split, onMake, table, tables, seen, field, naming,
   const joining = !!rollup && joinable.some((j) => j.table === rollup.table && j.link === rollup.link) ? rollup : null
   const operands = usable(table, field?.name)
   // 名稱正好是某張表裡的東西時，先當成從那裡挑，並問他要不要。
-  const listed = field ? undefined : tableNamed(name, tables)
+  const own = !field && ownName(name, table.name), listed = field || own ? undefined : tableNamed(name, tables)
   const counts = !field && sources.length > 0 && /^(剩|現有|目前)|庫存|[幾多]少?(次|筆|個|件|張|份|台|位)|次數$|筆數$|時數$|工時$/.test(name) || !field && sources.length > 0 && ROOM_NAME.test(name) && !!seatsIn(table) && !leftOver(table)
   // 名稱只是像的時候也問；別張表同樣的欄位對得上，才先選好。
   const hint = useHints(field ? [] : [name], tables)(name)
   const hinted = tables.find((t) => t.name === hint?.to)
-  const asked = listed ?? hinted ?? (field || kindFromName(name.trim()) !== 'text' ? undefined : tableLike(name, tables))
+  const asked = own ? undefined : listed ?? hinted ?? (field || kindFromName(name.trim()) !== 'text' ? undefined : tableLike(name, tables))
   // 「4月」接在 1月、2月、3月後面；看不出來的（例如多一間門市）讓他自己勾。
   const spreads = field ? [] : spreadsOf(table)
   const placed = field ? null : placeIn(table, name)

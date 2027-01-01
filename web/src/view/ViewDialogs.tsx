@@ -1,3 +1,6 @@
+import { HandOver, placesOf } from '../care/HandOver.tsx'
+import { HandWho } from '../care/HandWho.tsx'
+import { GoneViewsDialog } from './GoneViews.tsx'
 import { GuideDialog, HandDraft } from '../care/Handoff.tsx'
 import { ReadersDialog } from '../care/Readers.tsx'
 import { PlanDialog } from './PlanDialog.tsx'
@@ -39,7 +42,7 @@ export function ViewDialogs({ parts }: { parts: TableParts }) {
   /** 按錯了可以馬上放回來。 */
   const dropView = async (gone: View) => {
     await api.deleteView(gone.id)
-    const back = () => api.createView(table.name, gone.kind, gone.name, gone.config, gone.mine, gone.id).then(() => go(db, table.name, gone.id))
+    const back = () => api.restoreView(table.name, gone.id).then(() => go(db, table.name, gone.id))
     const text = gone.config.remind ? `不再提醒「${gone.name}」了` : `已刪除畫面「${gone.name}」，資料都還在`
     if (view && view.id !== gone.id) say(text, back)
     else { arrive(db, table.name, back, text); go(db, table.name) }
@@ -116,6 +119,12 @@ export function ViewDialogs({ parts }: { parts: TableParts }) {
         <ConfirmDialog title={`刪除畫面「${view!.name}」？`} text={`${view!.config.remind ? '不會再提醒，資料不受影響。' : '只會刪除這個畫面設定，資料不受影響。'}${typeof view!.teams === 'number' || view!.delivery ? '自動送出也會停掉。' : ''}${view!.config.anyone ? '同事拿到的連結會打不開。' : ''}`} action="刪除這個畫面" onClose={() => setModal(null)}
           onConfirm={() => dropView(view!)} />
       )}
+      {modal?.type === 'goneViews' && <GoneViewsDialog table={table} onClose={() => setModal(null)} onBack={async (back) => { setModal(null); await reload(); arrive(db, table.name, null, `「${back.name}」放回來了`); go(db, table.name, back.id) }} />}
+      {modal?.type === 'handWho' && <HandWho table={table} onClose={() => setModal(null)} onPick={(name, others) => setModal({ type: 'handAll', name, others })} />}
+      {modal?.type === 'handAll' && <HandOver all name={modal.name} others={modal.others} tables={tables} places={placesOf(tables, modal.name)} onClose={() => setModal(null)} onDone={(text, undo) => {
+        say(text, undo ? () => undo().then(() => { void reload(); refresh() }) : false)
+        void reload(); refresh()
+      }} />}
     </>
   )
 }
