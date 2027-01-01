@@ -2,12 +2,12 @@ import type pg from 'pg'
 import type { PeopleGroups } from '../../shared/types.ts'
 import { isPgError, UserError } from '../errors.ts'
 import { transaction } from '../db.ts'
-import { isCode, type GroupCode } from '../../shared/account/groups.ts'
+import { EVERYONE, EVERYONE_NAME, isCode, type GroupCode } from '../../shared/account/groups.ts'
 import { flagMoved, unflag } from './org.ts'
 
 // 有哪些群組、各有誰，由系統管理員維護。分享給群組的資料庫在 databases.ts；這裡改了成員之後要呼叫它的 sync。
 
-const taken = (e: unknown) => (isPgError(e) && e.code === '23505' ? new UserError(e.constraint === 'groups_claim_key' ? '這個部門已經有群組在用了。' : e.constraint === 'groups_code_key' ? '這個代號已經有別的群組在用了。' : '已經有同名的群組，請換一個名稱。', 409) : e)
+const taken = (e: unknown) => (isPgError(e) && e.code === '23505' ? new UserError(e.constraint === 'groups_claim_key' ? '這個部門已經有群組在用了；「全公司」也只能有一個。' : e.constraint === 'groups_code_key' ? '這個代號已經有別的群組在用了。' : '已經有同名的群組，請換一個名稱。', 409) : e)
 
 /** 沒有寫就是沒有代號。 */
 const codeOf = (raw: string | null | undefined) => {
@@ -36,7 +36,7 @@ export class Groups {
   }
 
   async create(rawName: string, claim: string | null, rawCode?: string): Promise<{ id: string }> {
-    const name = rawName.trim(), code = codeOf(rawCode)
+    const name = rawName.trim() || (claim === EVERYONE ? EVERYONE_NAME : ''), code = codeOf(rawCode)
     if (!name) throw new UserError('請輸入群組的名稱，例如「業務部」。')
     try {
       return (await this.#db.query<{ id: string }>('insert into tabloom.groups (name, claim, code) values ($1, $2, $3) returning id::text', [name, claim, code])).rows[0]!

@@ -1,5 +1,6 @@
 import { setVoice } from './ask/listen.ts'
 import type { Voices } from '../../shared/platform/feedback.ts'
+import { GradePolicyDialog } from './access/Grades.tsx'
 import { WhoSees } from './access/WhoSees.tsx'
 import { SidePins } from './row/Shelf.tsx'
 import { mergeText } from './import/MergeList.tsx'
@@ -143,7 +144,7 @@ export function App() {
 }
 
 const AI_SAME = '它看得到的和你一樣，要改資料時先問你'
-type Modal = 'files' | 'practice' | 'gone' | 'sprout' | 'heirs' | 'handed' | 'display' | 'brand' | 'about' | 'groups' | 'org' | 'access' | 'askMore' | 'backup' | 'feedback' | 'inbox' | 'usage' | 'add' | 'order' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'programs' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'books' | 'templates' | 'watches'
+type Modal = 'gradePolicy' | 'files' | 'practice' | 'gone' | 'sprout' | 'heirs' | 'handed' | 'display' | 'brand' | 'about' | 'groups' | 'org' | 'access' | 'askMore' | 'backup' | 'feedback' | 'inbox' | 'usage' | 'add' | 'order' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'programs' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'books' | 'templates' | 'watches'
 
 function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: boolean; /** 一般人要申請資料庫，不能自己加入。 */ ordering: boolean; onSignOut: () => void }) {
   const place = usePlace()
@@ -580,6 +581,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
                 <MenuItem text="平台總覽" hint="每個資料庫由誰負責、有沒有問題" onClick={startPlatform} />
                 <MenuItem text="使用者" onClick={() => setModal('users')} />
                 <MenuItem text="群組" hint="把同部門的人放在一起，一次分享給整組" onClick={() => setModal('groups')} />
+                <MenuItem text="敏感資料的原則" hint="哪幾類資料先收起來，再由各表的負責人決定" onClick={() => setModal('gradePolicy')} />
                 <MenuItem text="大家的意見" hint={voices?.waiting ? `${voices.waiting} 則還沒回覆` : undefined} mark={<Waiting n={voices?.waiting ?? 0} says="則還沒回覆" />} onClick={() => setModal('inbox')} />
                 <MenuItem text="部門調整" hint="貼上名單、合併拆分，看誰的權限變了" onClick={() => setModal('org')} />
                 <MenuItem text="使用狀況" onClick={() => setModal('usage')} />
@@ -699,6 +701,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         {modal === 'backup' && <BackupDialog onClose={close} />}
         {modal === 'users' && <UsersDialog me={me} company={company} onGroups={() => setModal('groups')} onClose={close} />}
         {modal === 'groups' && <GroupsDialog company={company} onClose={close} />}
+        {modal === 'gradePolicy' && <GradePolicyDialog onClose={close} />}
         {modal === 'org' && <OrgDialog onChanged={() => setDecided((n) => n + 1)} onClose={() => { close(); void reloadDatabases() }} />}
         {modal === 'access' && <AccessReviewDialog key={id} database={database!} onChanged={() => setDecided((n) => n + 1)} onClose={close} />}
         {modal === 'askMore' && <AskMoreDialog db={id!} name={database!.name} onOpen={() => { close(); void reloadDatabases(); void reload() }} onClose={close} />}

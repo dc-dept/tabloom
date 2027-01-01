@@ -2,6 +2,7 @@ import '../ux/part.ts'
 import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import type { Database, DatabaseContents, Row, WideConfig } from '../shared/types.ts'
+import { EVERYONE } from '../shared/account/groups.ts'
 import { createApp } from '../server/app.ts'
 import { answerCode } from '../server/ai/source.ts'
 import { Secrets } from '../server/secrets.ts'
@@ -29,9 +30,11 @@ const ids: Record<string, string> = {}
 const groups: Record<string, string> = {}
 
 /** 受限制的人：訂單只看得到業務的、客戶只看得到一般的、看不到薪資。 */
-const LIMITED = { lview: 'view', ledit: 'edit', lcreate: 'edit', gview: 'view', gedit: 'edit' } as const
+const LIMITED = { lview: 'view', ledit: 'edit', lcreate: 'edit', gview: 'view', gedit: 'edit', wview: 'view' } as const
+/** 只因為用公司帳號登入、透過「全公司」看得到的人。 */
+const WHOLE = 'wview'
 /** 透過群組進來的人，整個群組共用一個資料庫帳號，限制設在群組上。 */
-const GROUPED = ['gview', 'gedit']
+const GROUPED = ['gview', 'gedit', WHOLE]
 /** 每一筆都看得到，但有幾欄看不到或被遮住的人。 */
 const COVERED = { hedit: 'edit', hcreate: 'edit' } as const
 const COLUMNS = {
@@ -300,10 +303,12 @@ beforeAll(async () => {
   app = created.app
   const signUp = async (email: string, admin = false) => `tabloom_session=${(await created.auth.acceptInvite(await created.auth.invite(email, admin), 'correct horse battery')).token}`
   owner = await signUp('owner@example.com', true)
-  for (const who of [...Object.keys(MEMBERS), ...OUTSIDERS]) cookie[who] = await signUp(`${who}@example.com`)
+  for (const who of [...Object.keys(MEMBERS), ...OUTSIDERS]) if (who !== WHOLE) cookie[who] = await signUp(`${who}@example.com`)
+  // 其他人都是用 email 邀請的，所以全公司裡只有他。
+  cookie[WHOLE] = `tabloom_session=${(await created.auth.loginWith({ issuer: 'https://sso.example.com', subject: WHOLE, email: `${WHOLE}@example.com` })).token}`
   for (const who of GROUPED) {
-    groups[who] = (await ok('POST', '/api/groups', { name: who })).id
-    await ok('POST', `/api/groups/${groups[who]}/people`, { emails: [`${who}@example.com`] })
+    groups[who] = (await ok('POST', '/api/groups', { name: who, ...(who === WHOLE && { claim: EVERYONE }) })).id
+    if (who !== WHOLE) await ok('POST', `/api/groups/${groups[who]}/people`, { emails: [`${who}@example.com`] })
   }
 }, 60_000)
 afterAll(async () => { await drop(); await app.close(); await pool.end() })
@@ -557,6 +562,10 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/ask': () => [...each(['密客的訂單', '薪資是密P5的', '研發的訂單', '金額 9000 以上的訂單', '密備註', '尾牙'], (question): Attempt[] => [[[], { question, clock }]]), ...each(TABLES, (t): Attempt[] => [[[], { question: '密', table: t }], ...each(FILTERS, (f): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, match: 'any', filters: [f] } }]]), ...each(PLANS, (p): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, ...p } }]])])],
   'POST /api/databases/:db/find': () => ['密', '密客', '薪資', 'P5', '7777', '密P5 尾牙', '9876', '密刪', '迷客', '蜜背著', '密備駐', '甲 薪等', '活動 密'].flatMap((text): Attempt[] => [[[], { text }], [[], { text, near: true }]]),
   'GET /api/databases/:db/tables/:table/people': () => each(TABLES, (t) => [[[t]]]),
+  // 敏感欄位的建議與決定：只有負責那張表的人做得到；看不到的欄位不能拿來問。
+  'GET /api/databases/:db/tables/:table/grades': () => each(TABLES, (t) => [[[t]]]),
+  'POST /api/databases/:db/tables/:table/why': () => each(TABLES, (t): Attempt[] => [[[t], { who: 'owner@example.com' }], [[t], { who: 'nobody@example.com' }]]),
+  'PUT /api/databases/:db/tables/:table/grades': () => each(TABLES, (t): Attempt[] => [[[t], { levels: { 名稱: 'open' } }], [[t], { levels: { 薪等: 'hide' } }], [[t], { levels: { 密備註: 'mask' } }]]),
   'GET /api/databases/:db/sees': () => [[[]]],
   // 申請看一張表、替別人同意、說某個人還要留著：只有負責那張表的人做得到，做的事也不能透露內容。
   'POST /api/databases/:db/sees/answer': () => each(people(), (p) => each(TABLES, (table): Attempt[] => [[[], { table, user: ids.gone!, to: p, ok: true }], [[], { table, user: p.replace('group:', ''), to: p, ok: true, limit: limitBody }], [[], { table, user: p.replace('group:', ''), to: p, ok: false, reply: 'x' }]])),
@@ -760,6 +769,7 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/groups': ['me'], 'POST /api/groups': ['admin', { name: 'x' }], 'PATCH /api/groups/:id': ['admin', { name: 'x' }], 'DELETE /api/groups/:id': ['admin'],
   'POST /api/groups/codes': ['admin', { rows: [{ code: 'X1', name: 'x' }] }], 'GET /api/groups/:id/peek': ['admin'],
   'GET /api/groups/:id/people': ['admin'], 'POST /api/groups/:id/people': ['admin', { emails: ['stranger@example.com'] }], 'DELETE /api/groups/:id/people/:user': ['admin'],
+  'GET /api/grade-policy': ['admin'], 'PUT /api/grade-policy': ['admin', { topics: [], words: [] }],
   'GET /api/org': ['admin'], 'POST /api/org/accept': ['admin', { claim: 'x', change: 'gain' }], 'POST /api/org/follow': ['admin', { group: '1', claim: 'x' }], 'GET /api/org/events': ['admin'],
   'POST /api/org/roster/preview': ['admin', { rows: [{ email: 'stranger@example.com', groups: ['x'], gone: false }], create: ['x'] }], 'POST /api/org/roster': ['admin', { rows: [{ email: 'stranger@example.com', groups: ['x'], gone: false }], create: ['x'], seen: 'x', sure: true }],
   'POST /api/org/regroup/start': ['admin', { from: ['1'] }], 'POST /api/org/regroup/preview': ['admin', { from: ['1'], to: [{ name: 'x', claim: null, people: null }], shares: [] }], 'POST /api/org/regroup': ['admin', { from: ['1'], to: [{ name: 'x', claim: null, people: null }], shares: [], seen: 'x' }],

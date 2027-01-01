@@ -4,6 +4,7 @@ import type { Db } from './db.ts'
 import { PEOPLE } from './account/people.ts'
 import { ORIGINALS } from './row/originals.ts'
 import { MEASURES } from './measure/sql.ts'
+import { GRADES } from './access/grades.ts'
 import { TRAIL } from './access/trail.ts'
 import { HANDOUTS } from './ai/handouts.ts'
 import { SPOT_CHECKS } from './ai/spotChecks.ts'
@@ -892,7 +893,9 @@ export async function ensureSettings(db: Db) {
     alter table tabloom.groups add column if not exists leftover_at timestamptz;
     create or replace view tabloom.group_people as
       select m.group_id, m.user_id from tabloom.group_members m join tabloom.groups g on g.id = m.group_id where case when m.until is null then g.claim is null else m.until > now() end
-      union select g.id, u.id from tabloom.groups g join tabloom.users u on g.claim = any(u.company_groups) and u.company_at > now() - interval '14 days';
+      union select g.id, u.id from tabloom.groups g join tabloom.users u on g.claim = any(u.company_groups) and u.company_at > now() - interval '14 days'
+      -- 「全公司」（shared/account/groups.ts 的 EVERYONE）：用公司帳號登入過、還在用的人，不看部門，也不看多久沒登入。
+      union select g.id, u.id from tabloom.groups g join tabloom.users u on g.claim = '*' and u.oidc_subject is not null and u.active;
     -- 登入時帶來的部門變動太大、先不套用的那一份，等系統管理員確認（org.ts）。
     alter table tabloom.users add column if not exists company_held text[], add column if not exists held_at timestamptz;
     -- 系統管理員確認過的變動：這段時間同樣的變動直接套用。
@@ -950,6 +953,7 @@ export async function ensureSettings(db: Db) {
   `)
   await applyOnce(db, INTEGRATIONS)
   await applyOnce(db, TRAIL)
+  await applyOnce(db, GRADES)
   await applyOnce(db, PEOPLE)
   await applyOnce(db, ORIGINALS)
   await applyOnce(db, MEASURES)
