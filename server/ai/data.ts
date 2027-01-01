@@ -569,7 +569,7 @@ export const TOOLS: Tool[] = [
   { name: 'update_rows', title: '修改資料', needs: 'write', description: '修改現有的資料，只寫要改的欄位；會蓋掉那幾格原本的內容，本人可以在 tabloom 復原，不會刪除資料。只在對話的人要求時使用；先用 query_table 查出 id，確認是哪幾筆。' + WAITS,
     inputSchema: inTable(rowsInput('update')), accepts: inTable(rowsInput('update', true)),
     run: (c, { table, rows, original }: { table: string; rows: RowInput[]; original?: string }) => c.save(table, 'update', rows, original) },
-  { name: 'create_table', title: '建立新表', needs: 'create', description: '建立一張新的空白表格與它的欄位，不會動到原有的表格；建好後用 add_rows 放資料。只在對話的人要求時使用；先用 list_tables 確認沒有可以直接用的表；已經有類似的時不會建立，會列在 similar，請先問對方。編號會自動產生，不必自己加。',
+  { name: 'create_table', title: '建立新表', needs: 'create', description: '建立一張新的空白表格與它的欄位，不會動到原有的表格；建好後用 add_rows 放資料。只在對話的人要求時使用；先用 list_tables 確認沒有可以直接用的表；已經有類似的時不會建立，會列在 similar，請先問對方。每一筆的系統編號會自動產生，不必自己加；本人自己在用的編號（單號、代號、案號等）不是這個，他說到的每一欄都要建，編號用 text。',
     inputSchema: tableInput, run: (c, a: TableInput) => c.create(a) },
   { name: 'list_doubts', title: '哪些資料可能有錯', needs: 'write', description: '列出本人能修改的表格裡，看起來打錯、漏填或重複的資料，以及為什麼可疑。只是和其他筆不一樣，不一定是錯的。本人要你幫忙檢查或整理有問題的資料時使用；接著到其他欄位、備註與相關的表格找依據，再用 suggest_fixes 提建議。',
     inputSchema: { type: 'object', additionalProperties: false, properties: { table: { ...table, description: '只看這張表；沒有寫就是全部' } } }, run: (c, a: { table?: string }) => c.doubts(a.table) },
