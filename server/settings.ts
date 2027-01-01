@@ -2,6 +2,7 @@ import { SAVED_KINDS } from '../shared/table/kinds.ts'
 import { createHash } from 'node:crypto'
 import type { Db } from './db.ts'
 import { PEOPLE } from './account/people.ts'
+import { ORIGINALS } from './row/originals.ts'
 import { TRAIL } from './access/trail.ts'
 
 /** 目前所有規定的樣子。還沒有 applied 的舊版會把規定改回去，樣子就會和最後一次執行完不同。 */
@@ -941,4 +942,5 @@ export async function ensureSettings(db: Db) {
   `)
   await applyOnce(db, TRAIL)
   await applyOnce(db, PEOPLE)
+  await applyOnce(db, ORIGINALS)
 }

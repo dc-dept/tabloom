@@ -1,4 +1,5 @@
 import type { SignInput } from './sign.ts'
+import type { Basis, Found, Original, Piece, Shelf } from './originals.ts'
 import type { Attached, Backlink, CellValue, Change, ChangeResult, ChartPick, Clock, CompareResult, DeletedRow, Filter, GroupPath, HistoryEntry, ImportReverted, LinkCounts, Numbering, PastQuery, PastTable, PasteResult, Pin, Row, RowPage, ShelfItem, Sort, TableHistory, Total } from '../types.ts'
 
 export interface RowQuery {
@@ -47,6 +48,13 @@ export interface RowApi {
   'POST /databases/:db/images/read': { sends: { small: boolean; images: Wanted[] }; gives: { images: (string | null)[] } }
   'POST /databases/:db/files': { sends: { data: string }; gives: { hash: string } }
   'GET /databases/:db/files/:hash': { asks: { table?: string; row?: string; past?: string; asked?: string }; gives: Blob }
+  'GET /databases/:db/originals': { asks: { /** 放進這張表的；沒有寫是自己上傳的。 */ table?: string }; gives: Shelf }
+  'POST /databases/:db/originals': { sends: { name: string; data: string; /** 圖片縮小後的代號，才能放進圖片欄位。 */ picture?: string }; gives: { id: string } }
+  'POST /databases/:db/originals/find': { sends: { search: string }; gives: { found: Found[] } }
+  'GET /databases/:db/originals/:id': { asks: { from?: string }; gives: { file: Original; pieces: Piece[]; next: number | null } }
+  'GET /databases/:db/originals/:id/content': { gives: Blob }
+  'POST /databases/:db/originals/:id/clear': {}
+  'GET /databases/:db/tables/:table/rows/:id/originals': { gives: Basis[] }
   'POST /databases/:db/tables/:table/attached/read': { sends: { ids: string[] }; gives: Attached[] }
   'GET /databases/:db/tables/:table/history': { gives: TableHistory }
   'POST /databases/:db/tables/:table/past': { sends: PastQuery; gives: PastTable }

@@ -45,6 +45,7 @@ import { changeRoutes } from './ai/changeRoutes.ts'
 import { keyRoutes } from './ai/keyRoutes.ts'
 import { programRoutes } from './ai/programRoutes.ts'
 import { fileRoutes } from './row/fileRoutes.ts'
+import { originalRoutes } from './row/originalRoutes.ts'
 import { wideRoutes } from './view/wideRoutes.ts'
 import { importRoutes } from './import/importRoutes.ts'
 import { historyRoutes } from './row/historyRoutes.ts'
@@ -71,7 +72,7 @@ const ROUTES = [
   outsideRoutes, signInRoutes, hostedRoutes, peopleRoutes, orgRoutes, reviewRoutes, usageRoutes, feedbackRoutes, sproutRoutes, databaseRoutes,
   playgroundRoutes, orderRoutes, memberRoutes, accountRoutes, automationRoutes, tableRoutes, stageRoutes, templateRoutes, practiceRoutes, careRoutes,
   fieldRoutes, projectionRoutes, reshapeRoutes, watchRoutes, ruleRoutes, rowRoutes, askRoutes, viewRoutes, changeRoutes, keyRoutes, programRoutes,
-  fileRoutes, wideRoutes, importRoutes, historyRoutes, familyRoutes, pinRoutes, acrossRoutes, signRoutes, handoffRoutes, confirmRoutes, gateRoutes,
+  fileRoutes, originalRoutes, wideRoutes, importRoutes, historyRoutes, familyRoutes, pinRoutes, acrossRoutes, signRoutes, handoffRoutes, confirmRoutes, gateRoutes,
   missingRoutes, commentRoutes, formRoutes, deliveryRoutes,
 ]
 

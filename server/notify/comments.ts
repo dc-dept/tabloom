@@ -31,8 +31,8 @@ const list = (names: string[]) => names.map((n) => `「${n}」`).join('、')
 
 /** 編號以前給別筆用過的，不再出現在現在這一筆上。 */
 const FOREVER = '-infinity'
-/** 跟著那一筆走的：留言、訂閱，和同事說哪裡有錯（reports.ts）。後面是刪除後不能復原時記的時間；訂閱的人仍然要知道刪除了。 */
-const FOLLOWING = [['comments', FOREVER], ['watches', 'now'], ['reports', FOREVER]] as const
+/** 跟著那一筆走的：留言、訂閱、同事說哪裡有錯（reports.ts），和當初是從哪份檔案來的（originals.ts）。後面是刪除後不能復原時記的時間；訂閱的人仍然要知道刪除了。 */
+const FOLLOWING = [['comments', FOREVER], ['watches', 'now'], ['reports', FOREVER], ['original_rows', FOREVER]] as const
 
 /**
  * 留言、訂閱與「這筆有錯」跟著那一筆走；在 history 記下修改時一起呼叫，編號換成別筆用時才不會把舊的留言接上去。
