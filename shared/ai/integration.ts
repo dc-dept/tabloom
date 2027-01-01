@@ -59,7 +59,7 @@ export interface LinkRequest extends LinkAsk {
 /** fresh 核可了還沒拿金鑰；gone 負責的人離開了。 */
 export type LinkState = 'fresh' | 'active' | 'soon' | 'expired' | 'paused' | 'gone'
 export const LINK_STATES: Record<LinkState, string> = { fresh: '等著拿金鑰', active: '使用中', soon: '快到期', expired: '已到期', paused: '已停用', gone: '負責的人離開了' }
-export type LinkAct = 'token' | 'pause' | 'resume' | 'extend' | 'change' | 'cut' | 'take' | 'remove'
+export type LinkAct = 'token' | 'pause' | 'resume' | 'extend' | 'change' | 'cut' | 'take' | 'remove' | 'keep'
 
 export interface Link {
   kind: LinkKind
@@ -83,6 +83,8 @@ export interface Link {
   oldUntil: string | null
   /** 看的人現在可以做的。 */
   acts: LinkAct[]
+  /** 接好之後才變成重要、負責的人還沒有說要留著的表。還沒決定之前照常能用，不能延長。 */
+  unkept: { table: string; who: string[] }[]
   /** 申請的變更還在等。 */
   pending: boolean
 }
@@ -94,7 +96,9 @@ export interface Links {
   all: boolean
   /** 程式能寫、但重要的表，以及誰能同意。 */
   important: { table: string; who: string[]; mine: boolean }[]
-  /** 整份資料的管理者，查詢金鑰與資料庫帳號由他同意。 */
+  /** 用自己的資料庫帳號連線的是 false：不知道他看得到哪幾筆，查詢也要管理者同意。 */
+  measured: boolean
+  /** 整份資料的管理者，資料庫帳號由他同意。 */
   manager: string
   canCreate: boolean
   /** 現在能申請的；放在公司平台時，金鑰送不到 tabloom。 */
@@ -102,7 +106,7 @@ export interface Links {
 }
 
 /** 要提醒的。 */
-export interface LinkNews { why: 'decide' | 'ready' | 'refused' | 'draft' | 'soon' | 'expired' | 'paused' | 'gone'; id: string; kind: LinkKind; system: string; who: string; at: string | null }
+export interface LinkNews { why: 'decide' | 'ready' | 'refused' | 'draft' | 'soon' | 'expired' | 'paused' | 'gone' | /** 用到的表後來變成重要的，要不要留著。 */ 'review'; id: string; kind: LinkKind; system: string; who: string; at: string | null; table?: string }
 
 /** 只出現一次：金鑰，或資料庫帳號與密碼。 */
 export type Handed = { token: string; connection?: undefined } | { connection: AppConnection; token?: undefined }

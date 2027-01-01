@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { Credentials, Target } from '../../shared/database/api.ts'
 export type { Credentials, Target }
 import pg from 'pg'
@@ -634,7 +635,7 @@ export class Databases {
     let made = ''
     try {
       await this.#test(target, { username, password })
-      const { rows: [key] } = await this.#db.query<{ id: string }>(`insert into tabloom.keys (database_id, name, token_hash, username, password_encrypted, user_id, term, expires_at, handed) values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $7), $6::bigint is null) returning id::text`,
+      const { rows: [key] } = await this.#db.query<{ id: string }>(`insert into tabloom.keys (database_id, name, token_hash, username, password_encrypted, user_id, term, expires_at, handed, kept) values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $7), $6::bigint is null, (select coalesce(array_agg(uid), '{}') from tabloom.gates where database_id = $1)) returning id::text`,
         [id, name, hashToken(token), username, this.#secrets.encrypt(password, `${id}/${username}`), asked?.user ?? null, asked?.days ?? null])
       made = key!.id
       // 金鑰還沒交給任何人，所以分兩步也不會有人先看到。
@@ -763,18 +764,52 @@ export class Databases {
 
   /** 用金鑰連線；認不得時是 null。 */
   async useKey(token: string) {
-    const { rows: [k] } = await this.#db.query<Target & Credentials & { key: string; id: string; name: string; state: DbState; password_encrypted: Buffer; stale: boolean; paused: boolean; expired: boolean }>(
-      `select k.id::text as key, k.paused_at is not null as paused, coalesce(k.expires_at <= now(), false) as expired, d.id::text, d.name, d.state, d.host, d.port, d.database, d.schema_name as schema, d.ssl, k.username, k.password_encrypted,
+    const { rows: [k] } = await this.#db.query<Target & Credentials & { key: string; id: string; name: string; state: DbState; password_encrypted: Buffer; stale: boolean; paused: boolean; expired: boolean; user: string | null; here: boolean; limits: Record<string, RowLimit> }>(
+      `select k.id::text as key, k.user_id::text as user, k.limits,
+              k.user_id is null or exists (select from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = k.database_id and m.user_id = k.user_id and u.active) as here, k.paused_at is not null as paused, coalesce(k.expires_at <= now(), false) as expired, d.id::text, d.name, d.state, d.host, d.port, d.database, d.schema_name as schema, d.ssl, k.username, k.password_encrypted,
               coalesce(k.used_at < now() - interval '1 minute', true) as stale
          from tabloom.keys k join tabloom.databases d on d.id = k.database_id where k.token_hash = $1 or (k.old_hash = $1 and k.old_until > now())`, [hashToken(token)])
     if (!k) return null
     // 拿得出金鑰的人才看得到原因，所以可以說清楚。
     if (k.paused) throw new UserError('這把金鑰已經停用。請負責的人在 tabloom 的「系統對接」恢復，程式不用改。', 401)
     if (k.expired) throw new UserError('這把金鑰已經到期。請負責的人在 tabloom 的「系統對接」延長，程式不用改。', 401)
+    // 沒有人核可也能開，所以不能超過保管的人現在看得到的。
+    if (!k.here) throw new UserError('負責這把金鑰的人已經離開。請管理這份資料的人在 tabloom 的「系統對接」接手，程式不用改。', 401)
     if (k.state === 'archived') throw new UserError('這份資料已經封存，不能再查。', 409)
+    if (k.user) await this.#fitKey(k.id, k.key, k.user, k.limits)
     if (k.stale) await this.#db.query('update tabloom.keys set used_at = now() where id = $1', [k.key])
     const pool = this.#connect(`${k.id}/${k.username}`, k, () => ({ username: k.username, password: this.#decrypt(k.password_encrypted, k.id, k.username) }))
     return { key: k.key, database: k.id, pool, schema: k.schema }
+  }
+
+  /** 查過不必調整的，內容沒變就不用再算。 */
+  #fits = new Map<string, string>()
+  /** 保管的人看得到的變少了，金鑰跟著變少；只會更嚴，不會放寬。算不出來時停用，請他重新確認範圍。 */
+  async #fitKey(id: string, keyId: string, user: string, saved: Record<string, RowLimit>) {
+    const own = await new Meta(this.#db, id, user).savedLimitsOf(user), sign = JSON.stringify([own, saved])
+    if (!own.length || this.#fits.get(keyId) === sign) return
+    const manager = await this.owner(id)
+    if (manager === user) return
+    const key = (await this.keys(id, manager)).find((x) => x.id === keyId)!, next: Record<string, RowLimit> = {}, tables = key.tables.filter((t) => !own.some((l) => l.name === t && l.hidden))
+    let lost = !tables.length
+    for (const l of own) {
+      if (!tables.includes(l.name)) continue
+      const now: RowLimit = saved[l.name] ?? { match: 'all', filters: [] }, columns = { ...now.columns }
+      for (const [f, how] of Object.entries(l.columns)) if (columns[f] !== 'hide') columns[f] = how
+      const same = now.match === l.match && isDeepStrictEqual(now.filters, l.filters), has = now.match === 'all' && l.match === 'all' && l.filters.every((f) => now.filters.some((x) => isDeepStrictEqual(x, f)))
+      const all = (x: { match: string; filters: unknown[] }) => x.match === 'all' || x.filters.length < 2
+      const filters = !l.filters.length || same || has ? now.filters : !now.filters.length ? l.filters : all(now) && all(l) ? [...now.filters, ...l.filters] : null
+      if (!filters || filters.some((f) => f.op === 'isMe' || columns[f.field])) { lost = true; break }
+      const limit: RowLimit = { match: filters === now.filters ? now.match : now.filters.length ? 'all' : l.match, filters, columns }
+      if (!isDeepStrictEqual({ match: now.match, filters: now.filters, columns: now.columns ?? {} }, limit)) next[l.name] = limit
+    }
+    if (!lost && (Object.keys(next).length || tables.length < key.tables.length)) await this.setKeyTables(id, manager, keyId, tables, next).catch((e: unknown) => { console.error(e); lost = true })
+    if (lost) {
+      await this.#db.query('update tabloom.keys set paused_at = coalesce(paused_at, now()), old_hash = null, old_until = null where id = $1', [keyId])
+      throw new UserError('負責這把金鑰的人現在看得到的資料變少了，所以先停用。請他在 tabloom 的「系統對接」重新申請。', 401)
+    }
+    const { rows: [now] } = await this.#db.query<{ limits: Record<string, RowLimit> }>('select limits from tabloom.keys where id = $1', [keyId])
+    this.#fits.set(keyId, JSON.stringify([own, now!.limits]))
   }
 
   async #account(id: string, accountId: string) {

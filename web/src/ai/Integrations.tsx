@@ -20,9 +20,9 @@ const isAsk = (l: Link): l is Link & { kind: AskKind } => l.kind !== 'hook'
 /** 要提醒的，和「要處理的」其他事放在一起。 */
 export function useLinkDuties(api: DatabaseApi | null, db: string | undefined): Duty[] {
   const news = useShared(api, 'links', (a) => a.linkNews())
-  return news.map((n) => ({ key: `link ${n.why} ${n.kind} ${n.id}`, count: 1, open: () => { location.hash = linksHref(db!, n.why === 'draft' ? n.id : n.why === 'ready' ? keyAt(n.kind, n.id) : 'list') }, text: {
+  return news.map((n) => ({ key: `link ${n.why} ${n.kind} ${n.id} ${n.table ?? ''}`, count: 1, open: () => { location.hash = linksHref(db!, n.why === 'draft' ? n.id : n.why === 'ready' ? keyAt(n.kind, n.id) : 'list') }, text: {
     decide: `${short(n.who)} 申請讓「${n.system}」接進來`, ready: `「${n.system}」核可了，可以拿金鑰`, refused: `「${n.system}」的申請沒有核可`, draft: `AI 準備好「${n.system}」的申請，看過再送出`,
-    soon: `「${n.system}」${n.at ? `${day(n.at)} ` : ''}到期`, expired: `「${n.system}」到期了，對方連不進來`, paused: `「${n.system}」停用了，對方連不進來`, gone: `負責「${n.system}」的人離開了，要接手嗎？`,
+    soon: `「${n.system}」${n.at ? `${day(n.at)} ` : ''}到期`, expired: `「${n.system}」到期了，對方連不進來`, paused: `「${n.system}」停用了，對方連不進來`, gone: `負責「${n.system}」的人離開了，要接手嗎？`, review: `「${n.table ?? ''}」變成重要的表了，「${n.system}」還在用，要留著嗎？`,
   }[n.why] }))
 }
 
@@ -65,7 +65,7 @@ export function Integrations({ at, database, tables }: { /** list、new，或哪
           : data && <>
             {waiting.length > 0 && <section><h2>等你核可</h2>{waiting.map((r) => <RequestCard key={r.id} request={r} onDone={done} />)}</section>}
             {asked.length > 0 && <section><h2>{asked.every((r) => r.mine) ? '我的申請' : '還在等的申請'}</h2>{asked.map((r) => <RequestCard key={r.id} request={r} onDone={done} onEdit={() => { setMessage(''); setForm({ ask: askOf(r), id: r.id }) }} />)}</section>}
-            <section><h2>接好的{data.links.length > 0 && <span className="hint">{data.links.length} 個{data.all ? '' : '，只列你負責的'}</span>}</h2>
+            <section><h2>接好的{data.links.length > 0 && <span className="hint">{data.links.length} 個{data.all ? '' : '，只列和你有關的'}</span>}</h2>
               {data.links.length ? <ul className="joined-list">{data.links.map((l) => <Row key={`${l.kind} ${l.id}`} link={l} onDone={done} onGiven={(got) => show(l, got)} onChange={() => { if (!isAsk(l)) return; setMessage(''); setForm({ of: l.id, ask: { ...emptyAsk(l.kind), system: l.system, purpose: l.purpose, tables: l.tables, create: l.create, remove: l.remove, access: l.access } }) }} />)}</ul>
                 : <p className="hint">{data.all ? '還沒有系統接進來。' : '你還沒有負責的對接。'}</p>}</section>
           </>}
@@ -130,6 +130,8 @@ function Row({ link: l, onDone, onGiven, onChange }: { link: Link; onDone: (said
       <div className="joined-use"><span className={urgent ? 'warn-text' : undefined}>{LINK_STATES[l.state]}</span>
         <span className="hint">{[l.mine ? '你負責' : `${short(l.who)} 負責`, l.kind !== 'hook' && l.kind !== 'account' && (l.usedAt ? `上次 ${when.format(new Date(l.usedAt))}` : l.state !== 'fresh' && '還沒用過'), l.kind !== 'hook' && l.state !== 'fresh' && (l.expiresAt ? `${day(l.expiresAt)} 到期` : '沒有期限'), l.pending && '有變更在等核可'].filter(Boolean).join('　')}</span></div>
       {l.state === 'fresh' && can('token') ? <button className="todo-fix" disabled={take.busy} title={take.error || undefined} onClick={() => take.run()}>{take.error ? '失敗，再試一次' : l.kind === 'account' ? '拿帳號密碼' : '拿金鑰'}</button> : null}
+      {l.unkept.length > 0 && <div className="joined-review"><span>{l.unkept.map((g) => `「${g.table}」`).join('、')}後來變成重要的表。{can('keep') ? '還要讓它用嗎？' : `等 ${[...new Set(l.unkept.flatMap((g) => g.who.map(short)))].join('或')} 決定要不要留著，先照常能用。`}</span>
+        {can('keep') && <><RemoveButton label={`留著${name}`} text="留著" action={run((k) => api.actLink(k, l.id, 'keep'), `${name}留著，照常能用。`)} />{can('pause') && <RemoveButton label={`停掉${name}`} text="停用" confirm="對方會馬上連不進來，確定？" action={run((k) => api.actLink(k, l.id, 'pause'), `${name}停用了，隨時可以恢復。`)} />}</>}</div>}
       {l.acts.length > 0 && <details className="joined-more"><summary aria-label={`管理${name}`}>管理</summary>
         {l.purpose && <p>{l.purpose}</p>}
         {l.tables.length > 0 && <Scope tables={l.tables} />}
@@ -138,7 +140,7 @@ function Row({ link: l, onDone, onGiven, onChange }: { link: Link; onDone: (said
           {can('take') && <RemoveButton label={`接手${name}`} text="由我接手" confirm="對方不用改，之後由你負責，確定？" action={run((k) => api.actLink(k, l.id, 'take'), `${name}由你接手了。離開的人知道金鑰，建議換一把。`)} />}
           {can('resume') && <RemoveButton label={`恢復${name}`} text="恢復" action={run((k) => api.actLink(k, l.id, 'resume'), `${name}恢復了，對方不用改。`)} />}
           {can('extend') && <span className="joined-term"><select aria-label={`${name}再用多久`} value={days} onChange={(e) => setDays(Number(e.target.value))}>{KEY_DAYS.map((d) => <option key={d} value={d}>{lasts(d)}</option>)}</select>
-            <RemoveButton label={`延長${name}`} text="從今天起延長" action={async () => { if (isAsk(l)) { const { waiting } = await api.extendLink(l.kind, l.id, days); await onDone(waiting ? '已經送出，等管理者核可。' : `${name}可以用到 ${day(new Date(Date.now() + days * 86_400_000).toISOString())}。`) } }} /></span>}
+            <RemoveButton label={`延長${name}`} text="從今天起延長" action={async () => { if (isAsk(l)) { const { waiting } = await api.extendLink(l.kind, l.id, days); await onDone(waiting ? '已經送出，等負責的人核可。' : `${name}可以用到 ${day(new Date(Date.now() + days * 86_400_000).toISOString())}。`) } }} /></span>}
           {can('change') && <button className="link" onClick={onChange}>改範圍</button>}
           {can('token') && l.state !== 'fresh' && (l.kind === 'account'
             ? <RemoveButton label={`換${name}的密碼`} text="換密碼" confirm="舊密碼會馬上失效，確定？" action={give(false)} />
@@ -158,10 +160,8 @@ function AskForm({ start, data, tables, onClose, onDone }: { start: { ask: LinkA
   const changing = !!start.of || !!data.requests.find((r) => r.id === start.id)?.of
   const send = useAction(async () => { const { made } = await api.askLink({ ...ask, create: ask.create && data.canCreate }, start); await onDone(made && (changing ? '' : keyAt(ask.kind, made))) }, () => {})
   const open = tables.filter((t) => !t.archived && !t.sampled && !t.practice)
-  // 查詢的本來就要管理者同意，重要的表再加上他以外的負責人。
-  const gates = ask.kind === 'account' ? [] : data.important.filter((g) => ask.tables.some((t) => t.table === g.table))
-    .map((g) => (ask.kind === 'read' ? { ...g, mine: g.mine && !data.all, who: g.who.filter((w) => w !== data.manager) } : g)).filter((g) => !g.mine && g.who.length)
-  const who = [...new Set([...(ask.kind === 'write' || data.all ? [] : [short(data.manager)]), ...gates.map((g) => g.who.map(short).join('或'))])].join('、')
+  const gates = ask.kind === 'account' ? [] : data.important.filter((g) => !g.mine && ask.tables.some((t) => t.table === g.table))
+  const who = [...new Set([...(data.all || ask.kind === 'write' || (ask.kind === 'read' && data.measured) ? [] : [short(data.manager)]), ...gates.map((g) => g.who.map(short).join('或'))])].join('、')
   const ok = ask.system.trim() && ask.purpose.trim() && (ask.kind === 'account' || ask.tables.length > 0 || (ask.kind === 'write' && ask.create && data.canCreate))
   return (
     <form className="stack joined-form" onSubmit={(e) => { e.preventDefault(); send.run() }}>
@@ -171,7 +171,7 @@ function AskForm({ start, data, tables, onClose, onDone }: { start: { ask: LinkA
       {!changing && <fieldset className="rule-kinds"><legend>怎麼接？</legend>
         {ASK_KINDS.filter((k) => data.kinds.includes(k)).map((k) => <label className="toggle" key={k}><input type="radio" name="way" checked={ask.kind === k} onChange={() => set({ kind: k, tables: [] })} /><span>{WAYS[k]}<span className="hint">{WAY_HINT[k]}</span></span></label>)}
         {data.kinds.length === 1 && <Hint>從平台打開時，金鑰送不到這裡，所以現在只能申請資料庫帳號。</Hint>}</fieldset>}
-      {ask.kind === 'read' && <ReadTables tables={open} value={ask.tables} onChange={(t) => set({ tables: t })} />}
+      {ask.kind === 'read' && <ReadTables important={data.important.filter((g) => !g.mine).map((g) => g.table)} tables={open} value={ask.tables} onChange={(t) => set({ tables: t })} />}
       {ask.kind === 'write' && <>
         <WriteTables tables={open} value={ask.tables} onChange={(t) => set({ tables: t })} important={data.important.filter((g) => !g.mine).map((g) => g.table)} />
         <label className="toggle"><input type="checkbox" checked={ask.create && data.canCreate} disabled={!data.canCreate} onChange={(e) => set({ create: e.target.checked })} />可以建立新表</label>
@@ -186,7 +186,7 @@ function AskForm({ start, data, tables, onClose, onDone }: { start: { ask: LinkA
 }
 
 /** 查詢只要選表與欄位；看不到的本來就不會列出來。 */
-function ReadTables({ tables, value, onChange }: { tables: Table[]; value: ProgramTable[]; onChange: (value: ProgramTable[]) => void }) {
+function ReadTables({ tables, value, onChange, important }: { important: string[]; tables: Table[]; value: ProgramTable[]; onChange: (value: ProgramTable[]) => void }) {
   const fieldsOf = (t: Table) => t.fields.filter((f) => !f.primaryKey && !isBorrowed(f)).map((f) => f.name)
   return (
     <fieldset className="audience programs-tables"><legend>要查哪些表？</legend>
@@ -194,7 +194,7 @@ function ReadTables({ tables, value, onChange }: { tables: Table[]; value: Progr
         const picked = value.find((v) => v.table === t.name), all = fieldsOf(t)
         return <div key={t.name}>
           <label className="toggle"><input type="checkbox" disabled={!!t.draft} checked={!!picked} onChange={(e) => onChange(e.target.checked ? [...value, { table: t.name, match: [], fields: all }] : value.filter((v) => v.table !== t.name))} />
-            <span className="ellipsis">{t.name}{t.draft && <small className="side-stage">草稿，變成正式才能開放</small>}</span></label>
+            <span className="ellipsis">{t.name}{important.includes(t.name) && <small className="side-stage">重要，要先核可</small>}{t.draft && <small className="side-stage">草稿，變成正式才能開放</small>}</span></label>
           {picked && <div className="within"><div className="chips" role="group" aria-label={`「${t.name}」看得到的欄位`}>{all.map((f) => <label className="toggle" key={f}><input type="checkbox" checked={picked.fields.includes(f)} onChange={(e) => onChange(value.map((v) => (v === picked ? { ...v, fields: e.target.checked ? all.filter((n) => n === f || v.fields.includes(n)) : v.fields.filter((n) => n !== f) } : v)))} />{f}</label>)}</div></div>}
         </div>
       })}

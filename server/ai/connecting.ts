@@ -40,7 +40,7 @@ export const connecting = (ctx: Context) => {
       : k === 'write' ? writeSample({ name: '你的系統', create: !table, remove: false, tables: table ? [{ table: table.name, match, fields: sendable(table).filter((f) => !match.includes(f)) }] : [] }, NO_TOKEN, table ? [table] : [], home)
         : '核可後，本人在網頁一次拿到主機、連接埠、資料庫、帳號與密碼，貼到報表工具的 PostgreSQL 連線設定。')
     return {
-      ways: ASK_KINDS.filter((k) => now.kinds.includes(k) && (!kind || k === kind)).map((k) => ({ way: k, name: WAYS[k], what: WAY_HINT[k], approval: k === 'write' ? '用到重要的表才要那張表的負責人核可' : k === 'read' ? '要資料的管理者核可；用到重要的表，那張表的負責人也要' : '要資料的管理者核可', example: sample(k) })),
+      ways: ASK_KINDS.filter((k) => now.kinds.includes(k) && (!kind || k === kind)).map((k) => ({ way: k, name: WAYS[k], what: WAY_HINT[k], approval: k === 'account' || (k === 'read' && !now.measured) ? '要資料的管理者核可' : '用到重要的表才要那張表的負責人核可，其他的送出後馬上能用', example: sample(k) })),
       ...(platform && { limit: '從公司平台打開時，金鑰送不到 tabloom，所以現在只能申請資料庫帳號。' }),
       steps: ['和對話的人確認哪個系統、做什麼、哪幾張表與欄位，用 prepare_connection 準備', '本人打開 link 看過再送出', '需要核可的，由負責的人在網頁核可', '本人在網頁拿金鑰，直接放進對方的系統'],
       mine: now.links.filter((l) => l.mine && l.kind !== 'hook').map((l) => ({ system: l.system, way: l.kind, state: LINK_STATES[l.state], ...(l.expiresAt && l.state !== 'fresh' && { expiresAt: l.expiresAt }), ...(l.usedAt && { usedAt: l.usedAt }), link: linkOf(w.database, l.state === 'fresh' ? keyAt(l.kind, l.id) : 'list') })),

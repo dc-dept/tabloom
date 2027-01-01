@@ -66,20 +66,28 @@ afterAll(async () => { await app.close(); await clear(); await pool.end() })
 async function open(a: LinkAsk, as = 'maker') {
   const { id, made } = await request(a, as)
   if (!made) await ok('POST', url('integrations', id, 'approve'), undefined)
-  const link = (await links(as)).links.find((l) => l.kind === a.kind && l.mine)!
+  const link = (await links(as)).links.find((l) => l.kind === a.kind && l.mine && l.system === a.system)!
   const key = await ok<{ token: string; connection: { username: string; password: string } }>('POST', url('links', a.kind, link.id, 'token'), { keep: false }, as)
   expect((await act(link, 'got', as)).status).toBe(200)
   return { link, ...key }
 }
 
-test('查詢金鑰：申請、管理者同意、本人拿；核可的人看不到金鑰，也開不了比申請的人多的', async () => {
+/** 把規格改成重要的表。 */
+const gate = async (...people: string[]) => {
+  await send('POST', url('tables', '規格', 'rules'), { kind: 'unique', fields: ['料號'] })
+  await ok('PUT', url('tables', '規格', 'gate'), { fields: 'all', add: true, del: true, only: null, people })
+}
+const ungate = () => ok('PUT', url('tables', '規格', 'gate'), { fields: [], add: false, del: false, only: null, people: [] })
+
+test('查詢金鑰用到重要的表：申請、負責的人同意、本人拿；核可的人看不到金鑰，也開不了比申請的人多的', async () => {
+  await gate(ids.owner!)
   await ok('PUT', url('members', ids.viewer!, 'limits', '規格'), { match: 'all', filters: [{ field: '料號', op: 'contains', value: 'P' }], columns: { 成本: 'hide' } })
   const a = ask('read', { system: '月報', tables: [{ table: '規格', match: [], fields: ['料號', '上限'] }] })
   expect((await send('POST', url('integrations'), { ask: { ...a, tables: [{ table: '規格', match: [], fields: ['料號', '成本'] }] } }, 'viewer')).status).toBe(404)
   expect((await send('POST', url('integrations'), { ask: { ...a, tables: [{ table: '規格', match: [], fields: ['上限'] }] } }, 'viewer')).body.error).toContain('「料號」決定看得到哪幾筆')
   const { id, made } = await request(a, 'viewer')
   expect(made).toBeNull()
-  expect((await links('viewer')).requests).toMatchObject([{ id, state: 'waiting', mine: true, decide: false, approvals: [{ table: null, who: ['owner@example.com'], by: null }] }])
+  expect((await links('viewer')).requests).toMatchObject([{ id, state: 'waiting', mine: true, decide: false, approvals: [{ table: '規格', who: ['owner@example.com'], by: null }] }])
   // 沒有關係的同事看不到，也不能替別人決定或收回。
   expect((await links('maker')).requests).toEqual([])
   for (const [what, as] of [['approve', 'viewer'], ['approve', 'maker'], ['refuse', 'maker']] as const) expect((await send('POST', url('integrations', id, what), { reply: '' }, as)).status).toBe(403)
@@ -158,8 +166,7 @@ test('換金鑰時新舊可以一起用幾天；停用、到期馬上擋下，�
     expect(await tries(third)).toEqual([200])
     await pool.query(`update tabloom.${kind === 'read' ? 'keys' : 'programs'} set expires_at = now() - interval '1 minute' where id = $1`, [link.id])
     expect((await query(third, table)).body.error).toContain('到期')
-    expect((await ok('POST', url('links', kind, link.id, 'extend'), { days: 30 }, me)).waiting).toBe(kind === 'read')
-    if (kind === 'read') await ok('POST', url('integrations', (await links()).requests[0]!.id, 'approve'))
+    expect((await ok('POST', url('links', kind, link.id, 'extend'), { days: 30 }, me)).waiting).toBe(false)
     expect(await tries(third)).toEqual([200])
   }
   // 管理者停的，本人不能自己恢復。
@@ -199,7 +206,7 @@ test('負責的人離開後由管理者接手；每一步都在權限紀錄裡�
   await ok('DELETE', url('links', 'read', link.id))
   const { rows } = await pool.query<AccessEvent>(`select what, person, team, place, about, by_email as by, why, at from tabloom.access_events where about ->> 'name' = '月報' order by id`)
   expect(rows.map((e) => `${e.by?.split('@')[0]} ${eventText(e)}`.replace(/用到 .*/, '用到'))).toEqual([
-    'owner 開放「產品測試」給查詢金鑰「月報」', 'owner 查詢金鑰「月報」的範圍改了', 'maker 查詢金鑰「月報」可以用到', 'maker 換了查詢金鑰「月報」', 'maker 換了查詢金鑰「月報」，舊的還能用幾天', 'maker 停用查詢金鑰「月報」', 'maker 恢復查詢金鑰「月報」', 'owner 查詢金鑰「月報」換人負責', 'owner 收回查詢金鑰「月報」'])
+    'maker 開放「產品測試」給查詢金鑰「月報」', 'maker 查詢金鑰「月報」的範圍改了', 'maker 查詢金鑰「月報」可以用到', 'maker 換了查詢金鑰「月報」', 'maker 換了查詢金鑰「月報」，舊的還能用幾天', 'maker 停用查詢金鑰「月報」', 'maker 恢復查詢金鑰「月報」', 'owner 查詢金鑰「月報」換人負責', 'owner 收回查詢金鑰「月報」'])
   expect(JSON.stringify(rows)).not.toContain(token)
 })
 
@@ -218,6 +225,7 @@ test('AI 說明怎麼接、準備申請；送出、核可與金鑰都只在網�
     const { body } = await send('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, token)
     return { failed: !!body.result.isError, text: body.result.content[0].text as string, ...body.result.structuredContent }
   }
+  await gate(ids.owner!)
   const guide = await call('connect_guide', { table: '測試' })
   expect(guide.ways.map((w: { way: string }) => w.way)).toEqual(['read', 'write', 'account'])
   expect([guide.text.includes('/api/v1/tables'), guide.text.includes('編號'), guide.mine]).toEqual([true, true, []])
@@ -228,10 +236,10 @@ test('AI 說明怎麼接、準備申請；送出、核可與金鑰都只在網�
   const draft = await call('prepare_connection', { ...a, tables: [{ table: '規格' }] })
   expect(draft).toMatchObject({ failed: false, state: 'draft', approvers: ['owner@example.com'] })
   // 再準備一次是改同一份；負責的人還看不到，金鑰也還沒有。
-  expect((await call('prepare_connection', { ...a, days: 30, tables: [{ table: '測試', fields: ['編號'] }] })).link).toBe(draft.link)
+  expect((await call('prepare_connection', { ...a, days: 30, tables: [{ table: '規格', fields: ['料號'] }] })).link).toBe(draft.link)
   expect([(await links()).requests, await news(), await news('maker'), (await links('maker')).links]).toEqual([[], [], ['draft 月報'], []])
   const [r] = (await links('maker')).requests
-  expect(r).toMatchObject({ byAi: true, days: 30, tables: [{ table: '測試', fields: ['編號'] }] })
+  expect(r).toMatchObject({ byAi: true, days: 30, tables: [{ table: '規格', fields: ['料號'] }] })
   expect(draft.link).toContain(`?links=${r!.id}`)
   // 本人在網頁送出，負責的人核可；AI 只拿得到領金鑰的連結。
   const { kind, system, purpose, days, tables, create, remove, access } = r!
@@ -247,17 +255,49 @@ test('AI 說明怎麼接、準備申請；送出、核可與金鑰都只在網�
   expect((await send('GET', '/api/v1/connect?way=read', undefined, mine)).body.ways).toHaveLength(1)
 })
 
-test('查詢金鑰用到重要的表：管理者和那張表的負責人都要同意；只改到一般的表不必再問他', async () => {
+test('查一般的表馬上能用，但永遠不超過申請的人現在看得到的；他離開就停，接手後不用改', async () => {
+  const both = [{ table: '規格', match: [], fields: ['料號', '上限', '成本'] }, { table: '測試', match: [], fields: ['編號'] }]
+  const { made } = await request(ask('read', { system: '月報', tables: both }), 'viewer')
+  expect([made === null, await news()]).toEqual([false, []])
+  const { token } = await ok('POST', url('links', 'read', made!, 'token'), { keep: false }, 'viewer'), see = async (table = '規格') => { const r = await query(token, table); return [r.status, ...['P1', 'Q1', '成本', '上限'].filter((x) => r.text.includes(x))] }
+  expect(await see()).toEqual([200, 'P1', 'Q1', '成本', '上限'])
+  const limit = (columns: object, filters: object[] = [], hidden = false) => ok('PUT', url('members', ids.viewer!, 'limits', '規格'), { match: 'all', filters, columns, ...(hidden && { hidden }) })
+  await limit({ 成本: 'hide' })
+  expect(await see()).toEqual([200, 'P1', 'Q1', '上限'])
+  await limit({ 成本: 'hide' }, [{ field: '料號', op: 'contains', value: 'P' }])
+  expect(await see()).toEqual([200, 'P1', '上限'])
+  // 他看得到的變多了，金鑰不會自己變多。
+  await limit({})
+  expect(await see()).toEqual([200, 'P1', '上限'])
+  await limit({}, [], true)
+  expect([(await see())[0], (await see('測試'))[0]]).toEqual([404, 200])
+  await ok('DELETE', url('members', ids.viewer!))
+  const gone = await query(token, '測試')
+  expect([gone.status, gone.body.error]).toEqual([401, expect.stringContaining('接手')])
+  await act({ kind: 'read', id: made! }, 'take', 'owner')
+  expect((await see('測試'))[0]).toBe(200)
+})
+
+test.each(['read', 'write'] as const)('%s：用到的表後來變成重要的，先照常能用，請負責的人決定留不留；決定以前不能延長', async (kind) => {
+  const spec = { table: '規格', match: kind === 'write' ? ['料號'] : [], fields: ['料號', '上限'] }
   await ok('POST', url('tables', '規格', 'rules'), { kind: 'unique', fields: ['料號'] })
-  await ok('PUT', url('tables', '規格', 'gate'), { fields: 'all', add: true, del: true, only: null, people: [ids.keeper] })
-  const spec = { table: '規格', match: [], fields: ['料號'] }, test = { table: '測試', match: [], fields: ['編號'] }
-  const { id } = await request(ask('read', { system: '月報', tables: [spec] }))
-  expect([await news('keeper'), await news()]).toEqual([['decide 月報'], ['decide 月報']])
-  expect((await ok('POST', url('integrations', id, 'approve'))).made).toBeNull()
-  const made = (await ok('POST', url('integrations', id, 'approve'), undefined, 'keeper')).made as string
-  expect(made).not.toBeNull()
-  await ok('POST', url('links', 'read', made, 'token'), { keep: false }, 'maker')
-  await act({ kind: 'read', id: made }, 'got', 'maker')
-  await request(ask('read', { system: '月報', tables: [spec, test] }), 'maker', made)
-  expect([await news('keeper'), await news()]).toEqual([[], ['decide 月報']])
+  await ok('POST', url('tables', '測試', 'rules'), { kind: 'unique', fields: ['編號'] })
+  const { link, token } = await open(ask(kind, { system: '月報', tables: [spec] })), other = await open(ask(kind, { system: '別的', tables: [kind === 'write' ? WRITE : { table: '測試', match: [], fields: ['編號'] }] }))
+  const mine = async (as: string) => (await links(as)).links.find((l) => l.id === link.id)
+  const extend = async (l: Link = link) => (await ok('POST', url('links', kind, l.id, 'extend'), { days: 30 }, 'maker')).waiting as boolean
+  expect([await mine('keeper'), await extend()]).toEqual([undefined, false])
+  await gate(ids.keeper!)
+  // 沒有用到的不受影響，也不會多出提醒。
+  expect([await news('keeper'), await extend(other.link), (await query(token, '規格')).status]).toEqual([['review 月報'], false, 200])
+  expect(await mine('maker')).toMatchObject({ unkept: [{ table: '規格' }], state: 'active' })
+  expect((await mine('keeper'))!.acts).toEqual(['keep', 'pause'])
+  expect([(await act(link, 'keep', 'maker')).status, (await act(link, 'keep', 'viewer')).status, await extend()]).toEqual([409, 404, true])
+  expect((await act(link, 'keep', 'keeper')).status).toBe(200)
+  await send('DELETE', url('integrations', (await links('maker')).requests[0]!.id), undefined, 'maker')
+  expect([await news('keeper'), await extend(), (await mine('maker'))!.unkept]).toEqual([[], false, []])
+  // 拿掉又設回來，算新的一次。停掉的，本人不能自己恢復。
+  await ungate(); await gate(ids.keeper!)
+  expect(await news('keeper')).toEqual(['review 月報'])
+  expect((await act(link, 'pause', 'keeper')).status).toBe(200)
+  expect([(await query(token, '規格')).status, (await act(link, 'resume', 'maker')).status, (await act(link, 'resume', 'owner')).status, (await act(link, 'resume', 'keeper')).status, (await query(token, '規格')).status]).toEqual([401, 409, 409, 200, 200])
 })

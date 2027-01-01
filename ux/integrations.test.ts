@@ -11,6 +11,8 @@ afterAll(async () => { await browser?.close() })
 test.each([['電腦', false], ['手機', true]] as const)('%s：申請、核可、拿金鑰、換、停用，一頁做完', { timeout: 90_000 }, async (device, phone) => {
   const world = await newWorld()
   await world.call('POST', '/tables', { name: '測試計畫', fields: [{ name: '計畫編號', kind: 'text' }, { name: '負責', kind: 'text' }, { name: '進度', kind: 'number' }] })
+  // 重要的表才要負責的人核可。
+  await world.call('PUT', '/tables/測試計畫/gate', { fields: 'all', add: true, del: true, only: null, people: [] })
   const mine = await world.open(browser, { phone, as: 'edit', email: 'rd@example.com' }), boss = await world.open(browser, { phone })
   for (const p of [mine, boss]) p.setDefaultTimeout(8000)
   const shot = async (p: typeof mine, n: string) => { if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-${device}-${n}.png` }) }
@@ -21,7 +23,7 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：申請、核可�
     await mine.getByRole('button', { name: '申請對接' }).click()
     await mine.getByLabel('哪個系統').fill('每月看板')
     await mine.getByLabel('要用來做什麼').fill('把計畫進度放到部門的看板')
-    await mine.getByLabel('測試計畫', { exact: true }).check()
+    await mine.getByRole('checkbox', { name: /^測試計畫/ }).check()
     await mine.getByRole('group', { name: '「測試計畫」看得到的欄位' }).getByLabel('負責').uncheck()
     await mine.getByText('核可，再由你來拿金鑰').waitFor()
     await shot(mine, '1-申請')
@@ -77,6 +79,28 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：申請、核可�
     expect((await query(first))[0]).toBe(401)
     for (const p of [mine, boss]) expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
   } catch (e) { await shot(mine, '失敗-本人'); await shot(boss, '失敗-負責'); throw e } finally { await mine.context().close(); await boss.context().close(); await world.close() }
+})
+
+test('一般的表送出就看到金鑰；後來變成重要，負責的人按一下就留著', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '測試計畫', fields: [{ name: '計畫編號', kind: 'text' }] })
+  const mine = await world.open(browser, { as: 'edit', email: 'rd@example.com' }), boss = await world.open(browser, { phone: true })
+  for (const p of [mine, boss]) p.setDefaultTimeout(8000)
+  try {
+    await mine.goto(`${world.origin}/#1?links=new`)
+    await mine.getByLabel('哪個系統').fill('每月看板')
+    await mine.getByLabel('要用來做什麼').fill('把計畫放到部門的看板')
+    await mine.getByRole('checkbox', { name: /^測試計畫/ }).check()
+    await mine.getByRole('button', { name: '送出' }).click()
+    await mine.getByRole('textbox', { name: '金鑰' }).waitFor()
+    await world.call('PUT', '/tables/測試計畫/gate', { fields: 'all', add: true, del: true, only: null, people: [] })
+    await boss.goto(`${world.origin}/#1?links=list`)
+    await boss.getByText('還要讓它用嗎？').waitFor()
+    if (process.env.SHOT) await boss.screenshot({ path: `${process.env.SHOT}-手機-7-變成重要.png` })
+    expect(await boss.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+    await boss.getByRole('button', { name: '留著「每月看板」' }).click()
+    await boss.getByText('還要讓它用嗎？').waitFor({ state: 'detached' })
+  } finally { await world.close() }
 })
 
 test('AI 準備好的申請：點連結看過、按送出，馬上看到金鑰', { timeout: 60_000 }, async () => {

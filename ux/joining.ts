@@ -6,11 +6,12 @@ import { launch, newWorld } from './world.ts'
 
 /**
  * node ux/joining.ts：系統對接有沒有達到指標，沒達到就以 1 結束。需要 UX_DATABASE_URL，以及裝了 requests 的 python3。
- * AI 準備申請，本人送出、管理者核可、本人領金鑰，再把複製到的內容原封不動拿去接；三種接法、電腦與手機各走一次。
+ * AI 準備申請，本人送出（重要的表與資料庫帳號要核可）、本人領金鑰，再把複製到的內容原封不動拿去接；四種情形、電腦與手機各走一次。
  */
 const MAX_TAKE = 2, run = promisify(execFile), browser = await launch()
 const ways = {
   read: { name: '查詢', args: { tables: [{ table: '測試計畫', fields: ['計畫編號', '進度'] }] } },
+  important: { name: '查詢重要的表', args: { tables: [{ table: '測試計畫', fields: ['計畫編號', '進度'] }] } },
   write: { name: '寫入', args: { tables: [{ table: '測試計畫', match: ['計畫編號'], fields: ['進度'] }] } },
   account: { name: '資料庫帳號', args: {} },
 } as const
@@ -18,12 +19,14 @@ const results: Record<string, string | number>[] = [], leaks: string[] = []
 const logged: string[] = []
 for (const k of ['log', 'info', 'warn', 'error'] as const) { const was = console[k].bind(console); console[k] = (...a: unknown[]) => { logged.push(a.map(String).join(' ')); was(...a) } }
 
-for (const phone of [false, true]) for (const [way, { name, args }] of Object.entries(ways)) {
+for (const phone of [false, true]) for (const [kind, { name, args }] of Object.entries(ways)) {
+  const way = kind === 'important' ? 'read' : kind as 'read' | 'write' | 'account', approve = kind === 'important' || way === 'account'
   const world = await newWorld(), seen: { where: string; text: string }[] = []
   let error = '', clicks = 0, take = 0, ask = 0, stop = ''
   try {
     await world.call('POST', '/tables', { name: '測試計畫', fields: [{ name: '計畫編號', kind: 'text' }, { name: '進度', kind: 'number' }] })
     await world.call('POST', '/tables/測試計畫/rules', { kind: 'unique', fields: ['計畫編號'] })
+    if (kind === 'important') await world.call('PUT', '/tables/測試計畫/gate', { fields: 'all', add: true, del: true, only: null, people: [] })
     const mine = await world.open(browser, { phone, as: 'edit', email: 'rd@example.com' }), boss = await world.open(browser, { phone })
     for (const p of [mine, boss]) { p.setDefaultTimeout(8000); p.on('request', (r) => seen.push({ where: '網址', text: r.url() })); p.on('framenavigated', (f) => seen.push({ where: '網址', text: f.url() })) }
     const api = (p: Page, method: string, path: string, body?: object) => p.evaluate(async ([m, u, b]) => { const r = await fetch(u!, { method: m!, headers: { 'content-type': 'application/json' }, ...(b && { body: b }) }); const t = await r.text(); if (!r.ok) throw new Error(t); return t }, [method, `/api/databases/1${path}`, body ? JSON.stringify(body) : ''])
@@ -43,7 +46,7 @@ for (const phone of [false, true]) for (const [way, { name, args }] of Object.en
     await mine.goto(link.replace(/^http:\/\/[^/]+/, world.origin)); clicks++
     await press(mine, '送出')
     ask = clicks
-    if (way !== 'write') {
+    if (approve) {
       await mine.getByText('等 me 核可').waitFor()
       await boss.goto(`${world.origin}/#1?links=list`)
       await boss.getByRole('button', { name: '核可', exact: true }).click()

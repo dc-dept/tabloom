@@ -3377,3 +3377,4 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 @media (max-width: 699px) { .joined-list > li { grid-template-columns: minmax(0, 1fr) auto; } .joined-who, .joined-use { grid-column: 1; } .joined-list > li > :is(.todo-fix, .joined-more, .hint:last-child) { grid-column: 2; } .joined-list > li > .todo-fix { grid-row: 1; } }
 .joined-form label.toggle { display: flex; gap: 8px; margin: 0; } .joined-form .toggle input { flex: none; width: auto; margin-top: 4px; } .joined-form .toggle .hint { display: block; color: var(--muted); } .joined-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; } .joined-form legend { padding: 0 0 6px; color: var(--muted); }
 .joined .todo-body h2 .hint { font-size: 15px; }
+.joined-review { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; color: var(--muted); }

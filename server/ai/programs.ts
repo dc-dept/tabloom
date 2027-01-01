@@ -82,8 +82,8 @@ export class Programs {
     checkSettings(s, days)
     const token = newToken()
     return transaction(this.#db, async (tx) => {
-      const { rows: [p] } = await tx.query<{ id: string }>(`insert into tabloom.programs (database_id, user_id, name, token_hash, can_create, can_delete, expires_at)
-        values ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $7)) returning id::text`, [database, user, s.name.trim(), hash(token), s.create, s.remove, days])
+      const { rows: [p] } = await tx.query<{ id: string }>(`insert into tabloom.programs (database_id, user_id, name, token_hash, can_create, can_delete, expires_at, kept)
+        values ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $7), (select coalesce(array_agg(uid), '{}') from tabloom.gates where database_id = $1)) returning id::text`, [database, user, s.name.trim(), hash(token), s.create, s.remove, days])
       await this.#grant(tx, database, p!.id, s.tables)
       return { id: p!.id, token }
     })

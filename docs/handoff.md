@@ -9,7 +9,7 @@
 
 - 整個網站換新設計（[design.md](design.md)），四批都已進 `main`，視覺檢查與第二輪試用找到的版面問題也改了；手機的甘特圖改成先點選一條才拖得動。接著用[驗收清單](acceptance.md)再完整驗收一次，然後才請真人試用。
 - 和其他系統的介面約定在 [contract.md](contract.md)（使用者決定，2026-12-31：放在 GitHub 管，是兩邊唯一的依據）。改 `/api/v1` 的回應、連結格式或遮罩時要一起改這一頁。還沒做：契約測試（`contract/v1/` 與 `test/contract.test.ts`）、專用的 view。
-- 系統對接（[notes/ai.md](notes/ai.md)）：指標與成績在 [scores.md](scores.md#系統對接)。申請、核可、換、停用在同一頁，AI 能說明與準備申請，都已完成。誰要核可是**暫定**的，等使用者回答：查詢金鑰由管理者，用到重要的表再加那張表的負責人；寫入的只有重要的表才要。平台會轉送金鑰以後，把 `integrations.ts` 的 `kinds` 放寬。
+- 系統對接（[notes/ai.md](notes/ai.md)）：指標與成績在 [scores.md](scores.md#系統對接)。申請、核可、換、停用在同一頁，AI 能說明與準備申請，都已完成。核可分三級，**暫定**：一般的表馬上能用、重要的表由負責人、整個資料庫的帳號由管理者。平台會轉送金鑰以後，把 `integrations.ts` 的 `kinds` 放寬。
 - 一格多值（[notes/view.md](notes/view.md)）還沒做：上面放兩層分類、圖表直接選一組。
 - 2026-12-31 以前開的分支：檔案已依功能分資料夾，API 從 `server/app.ts` 搬到各功能的 `*Routes.ts`，這一頁的做法搬到 `docs/notes`。合併 `main` 時要把改到的地方搬過去，搜尋網址或原文就找得到。
 - 遊戲感（使用者選了示意圖的兩樣，2026-12-31）：做完一件事時絨絨獸有反應，和同事一起補資料的團隊任務，都已完成。做法在 [notes/care.md](notes/care.md) 與 [notes/learn.md](notes/learn.md)。
