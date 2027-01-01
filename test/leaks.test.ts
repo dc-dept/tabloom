@@ -1,3 +1,4 @@
+import '../ux/part.ts'
 import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import type { Database, DatabaseContents, Row, WideConfig } from '../shared/types.ts'
