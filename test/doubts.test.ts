@@ -18,6 +18,17 @@ test('貼了兩次的只留一筆；編號一樣但內容不同的都保留', ()
   expect(settle(rows, found, ['twice', '地點\n三樓'])).toEqual(rows)
 })
 
-test('沒有編號的清單，一樣的兩筆可能真的是兩筆，不去掉', () => {
-  expect(findDoubts(['品名', '數量'], ['text', 'number'], [['螺絲', '5'], ['螺絲', '5']])).toEqual({ spelled: [], twice: null, clash: null })
+test('沒有編號的清單，一樣的兩筆只指出來，勾了才去掉', () => {
+  const rows = [['螺絲', '5'], ['螺絲', '5'], ['螺帽', '5'], ['', '5'], ['', '5']]
+  const found = findDoubts(['品名', '數量'], ['text', 'number'], rows)
+  expect(found).toEqual({ spelled: [], twice: null, clash: null, same: { names: ['螺絲'], rows: new Set([1]) } })
+  expect(settle(rows, found, ['same'])).toEqual(rows)
+  expect(settle(rows, found, [])).toHaveLength(4)
+  // 大多重複的是流水帳。
+  expect(findDoubts(['品名', '數量'], ['text', 'number'], Array.from({ length: 6 }, () => ['螺絲', '5'])).same).toBeNull()
+})
+
+test('筆數少、還看不出是分類的文字欄，也指出同一個東西的兩種寫法；編號與長的說明不算', () => {
+  const rows = [['投影機', '3樓', 'A 1', '放在門口'], ['螢幕', '三樓', 'A1', '放在門口'], ['白板', '二樓', 'B1', '借用前請先打電話給總務，用完要放回原本的位置']]
+  expect(findDoubts(['品名', '地點', '編號', '說明'], ['text', 'text', 'text', 'text'], rows).spelled).toMatchObject([{ field: '地點', count: 1 }])
 })

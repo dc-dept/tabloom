@@ -1,3 +1,4 @@
+import { unfinished } from '../../shared/row/done.ts'
 import type { RowQuery as Sent } from '../../shared/row/api.ts'
 import type { ChartQuery } from '../../shared/view/api.ts'
 import pg from 'pg'
@@ -667,7 +668,7 @@ export async function countReminders(db: Db, cat: Catalog, viewer: Viewer, only?
     if (only !== undefined && table.name !== only) continue
     for (const view of table.views.filter((v) => v.config.remind)) {
       try {
-        const { params, from } = selection(cat, table, { ...view.config, search: '' }, viewer)
+        const { params, from } = selection(cat, table, { ...view.config, filters: unfinished(table.fields, view.config), search: '' }, viewer)
         const { rows: [r] } = await db.query<{ n: string }>(`select count(*) as n ${from}`, params.values)
         result.push({ view: view.id, table: table.name, name: view.name, count: Number(r!.n) })
       } catch (e) {
