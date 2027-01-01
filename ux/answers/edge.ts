@@ -5,7 +5,7 @@ import { dice, openSite, pad } from './bank.ts'
 
 /** value：有答案。limit：有答案，但要一起說出限制（note）。none：沒有辦法回答，要直說原因（note）。premise：問題裡說的和資料不一樣，要先更正。 */
 export interface Edge { ask: string; type: 'value' | 'limit' | 'none' | 'premise'; sql?: string; percent?: true; note?: string }
-export const edges = (part: string): Edge[] => JSON.parse(readFileSync(new URL(`./${part.startsWith('edit') ? '' : 'edge-'}${part}.json`, import.meta.url), 'utf8'))
+export const edges = (part: string): Edge[] => JSON.parse(readFileSync(new URL(`./${/^(edit|messy)/.test(part) ? '' : 'edge-'}${part}.json`, import.meta.url), 'utf8'))
 /** 一段連續的對話。before 是問這一句之前，同事剛好改了資料。 */
 export const chats = (part: string): (Edge & { before?: string })[][] => JSON.parse(readFileSync(new URL(`./chat-${part}.json`, import.meta.url), 'utf8'))
 
