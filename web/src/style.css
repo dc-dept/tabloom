@@ -2370,6 +2370,7 @@ th:has(+ .add) > .resizer { right: 0; }
 .invite-links { display: grid; gap: 2px; max-height: 132px; margin: 8px 0; padding: 0; overflow-y: auto; list-style: none; } .invite-links li { display: flex; justify-content: space-between; gap: 12px; } .invite-links .hint { flex: none; }
 
 /* 欄位的選單項目多時排成兩欄，不必捲就看得到全部。 */
+.sealed { flex: none; margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--muted); }
 .gated { flex: none; width: 12px; height: 13px; margin-left: 5px; background: currentColor; opacity: .55; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='13' fill='none' stroke='%23000' stroke-width='1.4'%3E%3Crect x='1.7' y='5.7' width='8.6' height='6' rx='1.2'/%3E%3Cpath d='M3.5 5.5V3.8a2.5 2.5 0 0 1 5 0v1.7'/%3E%3C/svg%3E") center / contain no-repeat; }
 .popover.at-pointer .menu-group { border-top: 0; }
 @media (min-width: 900px) {
@@ -3392,6 +3393,7 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .joined-more::details-content { grid-column: 1 / -1; }
 .joined-more p { margin: 8px 0; }
 .joined-scope { display: grid; gap: 4px; margin: 8px 0; font-size: 13px; } .joined-scope div { display: flex; gap: 12px; } .joined-scope dt { flex: none; max-width: 40%; font-weight: 600; } .joined-scope dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.joined-took { margin: 8px 0; border-collapse: collapse; font-size: 13px; } .joined-took caption { padding: 4px 0; text-align: left; font-weight: 600; } .joined-took :is(th, td) { padding: 4px 24px 4px 0; border-top: 1px solid var(--line); text-align: left; font-weight: 400; overflow-wrap: anywhere; } .joined-took td { text-align: right; font-variant-numeric: tabular-nums; } .joined-took thead th { color: var(--muted); border: 0; } .joined-took thead th + th { text-align: right; }
 .joined-term { display: inline-flex; align-items: center; gap: 4px; } .joined-term select { width: auto; margin: 0; }
 .joined .todo-acts { gap: 6px 16px; }
 .joined-form { max-width: 640px; } .joined-form > h2 { margin: 0; }
@@ -3401,6 +3403,7 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .joined-form label.toggle { display: flex; gap: 8px; margin: 0; } .joined-form .toggle input { flex: none; width: auto; margin-top: 4px; } .joined-form .toggle .hint { display: block; color: var(--muted); } .joined-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; } .joined-form legend { padding: 0 0 6px; color: var(--muted); }
 .joined .todo-body h2 .hint { font-size: 15px; }
 .joined-review { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; color: var(--muted); }
+.joined-review:has(.warn-text) { padding: 8px 12px; border-radius: 9px; background: var(--warn-soft); color: var(--text); } .joined-review .warn-text { margin: 0; padding: 0; list-style: none; }
 
 /* 傳上來的檔案：一份一行，內容點開才看。 */
 .originals { display: grid; margin: 0; padding: 0; list-style: none; } .originals > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); } .originals > li > :is(p, .original-inside) { flex: 1 1 100%; margin: 0; }
@@ -3443,6 +3446,10 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .piece[data-changed] { border-color: var(--text); } .piece mark { background: none; color: var(--text); font-size: 12px; font-weight: 600; }
 .measure-tests { display: grid; gap: 8px; } .measure-tests > p { margin: 0; } .measure-tests [data-worse] { color: var(--danger); }
 .measure-said { display: flex; align-items: center; gap: 12px; margin: 0 var(--edge) 12px; padding: 4px 8px 4px 16px; border-radius: 5px; background: var(--text); color: var(--bg); } .measure-said .link { color: inherit; text-decoration: underline; } .measure-said .icon { margin-left: auto; color: inherit; }
+.skill-ask { display: grid; gap: 16px; padding-bottom: 24px; border-bottom: 1px solid var(--line); } .skill-ask h2, .skill-text h2 { margin: 0; font-size: 18px; } .skill-ask p .hint { display: block; }
+.skill-text { display: grid; gap: 8px; overflow-wrap: anywhere; white-space: pre-wrap; } .skill-text > div { max-width: 42em; line-height: 1.7; }
+.skill-changes { gap: 0; } .skill-changes :is(del, ins) { max-width: 42em; padding: 0 8px; line-height: 1.7; text-decoration: none; } .skill-changes del { color: var(--muted); text-decoration: line-through; } .skill-changes ins { background: var(--panel); font-weight: 600; }
+.skills .people { margin: 0; }
 .measure-none { display: grid; justify-items: start; gap: 12px; padding: 24px var(--edge); } .measure-none > * { margin: 0; }
 .measure-form .piece-inputs { display: grid; justify-items: stretch; gap: 12px; margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); } .piece-inputs legend { float: left; padding: 0; font-weight: 600; } .piece-inputs legend + * { clear: both; }
 .piece-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 12px; } .piece-filters { display: grid; justify-items: start; gap: 8px; } .piece-filters .condition { width: 100%; }

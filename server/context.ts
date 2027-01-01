@@ -16,6 +16,8 @@ import { closeLapsed } from './ai/integrations.ts'
 import { MemberKeys } from './ai/assistant.ts'
 import { Auth } from './account/auth.ts'
 import { Idle } from './care/idle.ts'
+import { Handouts } from './ai/handouts.ts'
+import { SpotChecks } from './ai/spotChecks.ts'
 import * as gone from './table/gone.ts'
 import { Plans } from './table/plans.ts'
 import { TidyWide } from './table/tidyWide.ts'
@@ -50,6 +52,7 @@ import { Pictures } from './row/pictures.ts'
 import { Comments } from './notify/comments.ts'
 import { MissingData } from './ai/missing.ts'
 import { Measures } from './measure/store.ts'
+import { Skills } from './ai/skills.ts'
 import { canSee } from './measure/work.ts'
 import { Reports } from './care/reports.ts'
 import { Orders } from './database/orders.ts'
@@ -190,7 +193,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
     const sees = await Promise.all(users.map((u) => openAs(database, u).then(({ cat }) => canSee(cat, measure.recipe), () => false)))
     return (await tellPeople(database, users.filter((_, i) => sees[i]), { title, lines: lines.map((text) => ({ text })), more: '這封信由 tabloom 自動寄出。', link: { text: '看算法', url: `${url.replace(/\/+$/, '')}/#${database}?measure=${measure.id}` } })).length
   } : null)
-  const comments = new Comments(pool, secret)
+  const comments = new Comments(pool, secret), skills = new Skills(pool)
   const requests = new Requests(pool)
   const orders = new Orders(pool)
   const groups = new Groups(pool)
@@ -203,6 +206,8 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   const sorting = new Sorting(pool, platform !== null)
   const registrar = new Registrar(pool, databases)
   const handoff = new Handoff(pool, prefs)
+  const spots = new SpotChecks(pool)
+  const handouts = new Handouts(pool)
   const idle = new Idle(pool, managed, () => registrar.policy(), sender.mails ? async (user, db, message) => {
     const { rows: [u] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1 and active', [user])
     if (u) await sender.email(u.email, message(`${url.replace(/\/+$/, '')}/#${db}`), [2_000, 10_000])
@@ -229,7 +234,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   if (platform) await markBefore(pool)
   const programs = new Programs(pool)
   const advice = new AdviceBook(pool, secret)
-  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await projections.purge(); await trash.purge(); await history.purge(); await comments.purge(); await watches.purge(); await usage.purge(); await feedback.purge(); await registrar.purge(); await proposals.purge(); await automations.purge(); await sprouts.purge(); await plans.purge(); await reports.purge(); await missing.purge(); await missions.purge(); await org.purge() }
+  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await projections.purge(); await trash.purge(); await history.purge(); await comments.purge(); await watches.purge(); await usage.purge(); await feedback.purge(); await registrar.purge(); await proposals.purge(); await automations.purge(); await sprouts.purge(); await plans.purge(); await reports.purge(); await missing.purge(); await missions.purge(); await org.purge(); await handouts.purge(); await spots.purge() }
   await purgeAll()
   /** 刪除超過 7 天的表格這時才真的刪除；連不上、還有別的程式用到的，下次再試。 */
   const purgeTables = async () => {
@@ -257,7 +262,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   // 期限到了、公司帳號太久沒登入的，一小時整理一次；能不能用不必等整理。
   const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).then(() => reviews.mail()).catch(() => {}); purgeAll().catch(() => {}); purgeTables().catch(() => {}); purgePractice().catch(() => {}); closeLapsed(pool, databases).catch(() => {}); measures.tidy().catch(() => {}) }, 3_600_000).unref()
   const flush = setInterval(() => { usage.flush().catch(() => {}) }, 60_000).unref()
-  const beat = setInterval(() => { registrar.beat().then(() => registrar.flush()).then(() => idle.flush()).catch(() => {}) }, 60_000).unref()
+  const beat = setInterval(() => { registrar.beat().then(() => registrar.flush()).then(() => idle.flush()).catch(() => {}); handouts.flush().catch((e: Error) => console.error(`給出去的紀錄還沒寫進去：${e.message}`)) }, 60_000).unref()
   /** 負責的人離開了，寄信給能決定的人；沒有郵件伺服器時只在畫面上提醒。 */
   const remindLeft = async () => { if (sender.mails) await handoff.remind((email, db, message) => sender.email(email, message(`${url.replace(/\/+$/, '')}/#${db}`), [2_000, 10_000])) }
   /** 草稿放了一陣子，寄信問負責的人；沒有郵件伺服器時只在畫面上問。連結打開就是那張草稿。 */
@@ -292,7 +297,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
 
   const playground = playgroundUrl ? new Playground({ app, auth }, pool, url, playgroundUrl, databases, registrar, (db) => { fresh.touch(db, true); fresh.forget(db) }) : null
   const daily = playground && playgroundDaily && setInterval(() => { void playground.tick() }, 60_000).unref()
-  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); if (daily) clearInterval(daily); clearInterval(notify); clearInterval(keepFiles); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); clearInterval(sweepWide); await tidyingWide; sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await sprouts.settled(); await tidying; await originals.settled(); await registrar.flush().catch(() => {}); await idle.flush().catch(() => {}); await databases.close() })
+  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); if (daily) clearInterval(daily); clearInterval(notify); clearInterval(keepFiles); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); clearInterval(sweepWide); await tidyingWide; sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await sprouts.settled(); await tidying; await originals.settled(); await registrar.flush().catch(() => {}); await idle.flush().catch(() => {}); await handouts.flush().catch(() => {}); await databases.close() })
 
   const readCookie = (req: FastifyRequest, name: string) =>
     req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1)
@@ -321,8 +326,8 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   }
 
   return {
-    platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld, projections, prefs,
-    suspects, missions, advice, missing, measures, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
+    platform, auth, memberKeys, registrar, databases, idle, handouts, spots, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld, projections, prefs,
+    suspects, missions, advice, missing, measures, skills, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
     voice, wishes, siteName, assistant, backup, restart, staff, handoff, groups, org, reviews, usage, hostFile, version, feedback, sorting, ideas, playground, playgroundDaily,
     provisioner, orders, requests, automations, hooks, plans, comments, proposals, pictures, files, originals, presence, watches, openAs, ai, deliveries, teams, pins,
     publicHost, dist, tidyWide, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, keepersShare, logger,

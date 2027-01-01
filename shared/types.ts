@@ -49,6 +49,8 @@ export interface Field {
   look?: Look
   /** 內容由 AI 看 from 那一欄產生（project.ts）；人還是可以改。 */
   ai?: { id: string; from: string }
+  /** 機密：不給其他系統與 AI。own 是標在這一欄，made 是用到機密的欄位算出來或帶出來的。 */
+  sealed?: 'own' | 'made'
 }
 
 export type DayPoint = { field: string } | { at: string }
@@ -283,6 +285,8 @@ export interface ViewConfig extends Arrangement {
   relaid?: [number, number][]
   /** 看不到這張表的程式帳號；只存在設定裡。 */
   closed?: string[]
+  /** 只存在「全部資料」：哪幾欄是機密，不給其他系統與 AI。 */
+  sealed?: string[]
   /** 7 天內刪除的畫面；只存在設定裡。 */
   goneViews?: GoneViewSaved[]
 }
@@ -606,6 +610,8 @@ export interface Table {
   partial?: true
   /** 代表每一筆的那一欄看不到，所以連過來的只顯示編號。 */
   unnamed?: true
+  /** 標成機密，所以沒有給其他系統與 AI 的欄位；只有從外面來查時才有。 */
+  withheld?: string[]
   /** 遮住的欄位不在 fields 裡，所以篩選、排序、統計等都用不到；只在顯示時補上。 */
   masked?: MaskedField[]
   /** 單一欄位的主鍵；沒有的話整張表唯讀。 */
@@ -1584,7 +1590,9 @@ export interface ColumnNews { how: 'added' | 'deleted' | 'changed'; name: string
 /** 能用來判斷「變成」的欄位：內容存在這張表，由人填的。 */
 export const canTrigger = (f: Field) => !f.readonly && !f.primaryKey && !isBorrowed(f) && !f.via && !f.formula && OPS[f.kind].length > 0 && f.kind !== 'other' && f.kind !== 'masked'
 /** 能送給其他系統的欄位。 */
-export const canSend = (f: Field) => f.kind !== 'other' && f.kind !== 'masked'
+export const canSend = (f: Field) => f.kind !== 'other' && f.kind !== 'masked' && !f.sealed
+/** 能標成機密的欄位。算出來與帶出來的跟著原本的那一欄；編號用來分辨每一筆，沒有它對方什麼都對不起來。 */
+export const canSeal = (f: Field) => !f.primaryKey && !isBorrowed(f) && !f.cell
 /** 每天都會變的，沒有人修改就不會觸發；那種用提醒。 */
 export const TRIGGER_OPS = (kind: FieldKind) => OPS[kind].filter((op) => !['within', 'past', 'during', 'notDuring', 'isMe'].includes(op))
 /** 自動新增時填得進去的欄位。 */

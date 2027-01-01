@@ -1,0 +1,36 @@
+{
+  "about": "給名單外的人看了一次，也還存著機密的欄位",
+  "key": "lists",
+  "request": {
+    "method": "POST",
+    "path": "/access/report",
+    "body": {
+      "day": "2027-01-01",
+      "tables": [
+        {
+          "name": "報價",
+          "people": 2,
+          "rows": 2,
+          "fields": [
+            "單號",
+            "底價"
+          ]
+        }
+      ],
+      "outside": [
+        {
+          "name": "報價",
+          "count": 1
+        }
+      ]
+    }
+  },
+  "status": 200,
+  "body": {
+    "ok": false,
+    "problems": [
+      "「報價」有 1 次給不在名單上的人看，請照名單擋下。",
+      "「報價」還存著機密的「底價」，請刪掉。"
+    ]
+  }
+}

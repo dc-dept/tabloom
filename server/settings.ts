@@ -6,7 +6,10 @@ import { ORIGINALS } from './row/originals.ts'
 import { MEASURES } from './measure/sql.ts'
 import { GRADES } from './access/grades.ts'
 import { TRAIL } from './access/trail.ts'
+import { HANDOUTS } from './ai/handouts.ts'
+import { SPOT_CHECKS } from './ai/spotChecks.ts'
 import { INTEGRATIONS } from './ai/integrations.ts'
+import { SKILLS } from './ai/skills.ts'
 
 /** 目前所有規定的樣子。還沒有 applied 的舊版會把規定改回去，樣子就會和最後一次執行完不同。 */
 const SHAPE = `(select md5(coalesce(string_agg(t.relname || c.conname || pg_get_constraintdef(c.oid), ',' order by t.relname, c.conname), ''))
@@ -954,4 +957,7 @@ export async function ensureSettings(db: Db) {
   await applyOnce(db, PEOPLE)
   await applyOnce(db, ORIGINALS)
   await applyOnce(db, MEASURES)
+  await applyOnce(db, HANDOUTS)
+  await applyOnce(db, SPOT_CHECKS)
+  await applyOnce(db, SKILLS)
 }

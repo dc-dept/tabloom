@@ -1,3 +1,4 @@
+import type { Readership } from '../access/audience.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type { Credentials, Target } from '../../shared/database/api.ts'
 export type { Credentials, Target }
@@ -12,6 +13,7 @@ import { explainConnectError, UserError } from '../errors.ts'
 import { settle } from '../access/drafts.ts'
 import { cover, coveredIn } from '../access/grades.ts'
 import { applyLimit, detached, dropLimits, hiddenTables, limitedTables, openColumns, type Managed } from '../access/limits.ts'
+import { sealAccounts } from '../access/sealing.ts'
 import { Catalog } from '../table/catalog.ts'
 import { ACCOUNT, GROUP, KEY, Meta } from '../table/meta.ts'
 import { changeAccess, changePassword, createReader, createRole, dropRole, grant, myRole, readableBy, setExpiry, setLogin, setReadable, takeOver, useSchema } from '../access/roles.ts'
@@ -94,23 +96,24 @@ const keepDuties = (where: string) => `insert into tabloom.checks (database_id, 
 interface MemberRow extends Omit<Database, 'owner'> { owner: boolean; password_encrypted: Buffer | null; /** 透過群組進來的，用群組的帳號。 */ grouped: boolean }
 
 // 人員異動或期限到了，下一個請求就要擋下，所以每次都重新判斷，不靠事後的清理。
+const FROM = `
+    from tabloom.databases d join tabloom.members m on m.database_id = d.id left join tabloom.shares s on s.id = m.share_id
+   where case when s.id is null then d.owner_id = m.user_id or ((m.until is null or m.until > now()) and (m.asked_at is null or m.asked_at > ${OVERDUE}))
+              else exists (select from tabloom.group_people p where p.group_id = s.group_id and p.user_id = m.user_id)
+                and not exists (select from tabloom.blocked b where b.database_id = d.id and b.user_id = m.user_id) end`
 const SELECT = `
   select d.id::text, d.name, d.host, d.port, d.database, d.schema_name as schema, d.ssl,
          d.owner_id = m.user_id as owner, (select email from tabloom.users where id = d.owner_id) as manager, coalesce(s.username, m.username) as username, coalesce(s.access, m.access) as access,
          coalesce(s.password_encrypted, m.password_encrypted) as password_encrypted, s.id is not null as grouped, to_json(least(m.until, m.asked_at + interval '${GRACE} days')) #>> '{}' as until,
          (select count(*)::int from (${WAITING}) w where w.database_id = d.id and d.owner_id = m.user_id) as asking, d.state,
-         exists (select from tabloom.orders o where o.database_id = d.id) as given
-    from tabloom.databases d join tabloom.members m on m.database_id = d.id left join tabloom.shares s on s.id = m.share_id
-   where case when s.id is null then d.owner_id = m.user_id or ((m.until is null or m.until > now()) and (m.asked_at is null or m.asked_at > ${OVERDUE}))
-              else exists (select from tabloom.group_people p where p.group_id = s.group_id and p.user_id = m.user_id)
-                and not exists (select from tabloom.blocked b where b.database_id = d.id and b.user_id = m.user_id) end`
+         exists (select from tabloom.orders o where o.database_id = d.id) as given${FROM}`
 
 /** 測試區重建時，新的先在 NEXT 開頭的 schema 準備好；換下來的放在 BEFORE 開頭的，只留最近一次。 */
 const NEXT = 'tabloom_next_', BEFORE = 'tabloom_before_'
 /** 資料庫伺服器上同一個資料庫裡、由重建留下的。 */
 const BESIDE = `select b.id::text, b.owner_id::text as owner, b.schema_name as schema from tabloom.databases b join tabloom.databases d using (host, port, database) where d.id = $1 and starts_with(b.schema_name, $2)`
 /** 重建時照舊的：誰能用、申請與紀錄。 */
-const KEPT = ['databases', 'orders', 'members', 'shares', 'accounts', 'blocked', 'requests', 'events', 'objections', 'exports']
+const KEPT = ['databases', 'orders', 'members', 'shares', 'accounts', 'blocked', 'requests', 'events', 'objections', 'exports', 'handouts']
 /** 重建時跟著表格走的：欄位的設定、畫面、圖片與分組。其他有 database_id 的都清掉。 */
 const CARRIED = ['fields', 'views', 'images', 'files', 'uploads', 'table_groups']
 
@@ -272,6 +275,14 @@ export class Databases {
   /** 能改的同事也能建立新表，但不擁有表格，由 tabloom 用管理者的帳號代為執行；其他人是 null。呼叫的人要自己檢查他能不能做。 */
   async asManager(id: string, userId: string) {
     return (await this.#get(id, userId)).access === 'edit' ? this.manager(id) : null
+  }
+
+  /** 現在能用這個資料庫的人，依資料庫帳號分組；沒有用公司帳號登入過的認不出來，不列。 */
+  async readers(id: string): Promise<Readership[]> {
+    return (await this.#db.query<Readership>(
+      `select x.role, min(x.user_id)::text as user, json_agg(json_build_object('issuer', u.oidc_issuer, 'sub', u.oidc_subject) order by u.oidc_issuer, u.oidc_subject) as people
+         from (select m.user_id, coalesce(s.username, m.username) as role${FROM} and d.id = $1) x join tabloom.users u on u.id = x.user_id
+        where x.role is not null and u.active and u.oidc_issuer is not null and u.oidc_subject is not null group by x.role`, [id])).rows
   }
 
   /** 管理者的連線。看得到全部，所以呼叫的人不能把內容交給別人。 */
@@ -439,6 +450,8 @@ export class Databases {
   async #changeAccess(id: string, pool: pg.Pool, schema: string, { username, user }: { username: string; user: string | null }, access: Access) {
     return changeAccess(pool, schema, username, access, await this.#hidden(id, username), await this.#pairings(id), async (tx) => {
       const meta = new Meta(this.#db, id, await this.owner(id))
+      // 給其他程式的帳號，不給的是標成機密的欄位。
+      user ??= (await meta.roles()).find((r) => r.username === username)?.user ?? null
       if (!user || !(await meta.limitsOf(user)).some((l) => Object.keys(l.columns).length)) return
       const cat = await Catalog.load(tx, schema, meta, null, true)
       for (const table of cat.tables) {
@@ -456,7 +469,7 @@ export class Databases {
                        union select t.key from tabloom.shares s, jsonb_each(s.limits) t where s.database_id = $1 and s.username = $2 and t.value ->> 'hidden' = 'true')
        select name from hidden union select f.options ->> 'table' from tabloom.fields f join hidden h on h.name = f.table_name where f.database_id = $1 and f.kind = 'cell'`, [id, username])
     const meta = new Meta(this.#db, id, await this.owner(id)), who = (await meta.roles()).find((r) => r.username === username)?.user
-    const closed = who?.startsWith(ACCOUNT) ? (await meta.savedLimitsOf(who)).map((l) => l.name) : []
+    const closed = who?.startsWith(ACCOUNT) ? (await meta.savedLimitsOf(who)).filter((l) => l.hidden).map((l) => l.name) : []
     const details = closed.length ? [...await meta.fields()].flatMap(([table, fields]) => (closed.includes(table) ? [...fields.values()].flatMap((f) => (f.kind === 'cell' ? [f.options.table] : [])) : [])) : []
     const drafts = (await meta.drafts()).filter((d) => who === undefined || !d.open.includes(who)).map((d) => d.name)
     return [...new Set([...rows.map((r) => r.name), ...closed, ...details, ...drafts, ...await this.#gone(id, who ?? null)])]
@@ -545,6 +558,11 @@ export class Databases {
         [id, name, credentials.username, access, asked?.user ?? null, asked?.days ?? null])
       made = a!.id
       if (a!.until) await setExpiry(pool, credentials.username, a!.until)
+      const meta = new Meta(this.#db, id, await this.owner(id)), sealed = (await meta.savedLimitsOf(ACCOUNT + made)).filter((l) => !l.hidden).map((l) => l.name)
+      if (sealed.length) await transaction(pool, async (tx) => {
+        const cat = await Catalog.load(tx, schema, meta)
+        for (const table of cat.tables) if (sealed.includes(table.name)) await sealAccounts(tx, cat, table, ACCOUNT + made)
+      })
     } catch (e) {
       await this.#db.query('delete from tabloom.accounts where username = $1 and database_id = $2', [credentials.username, id])
       await dropRole(pool, credentials.username).catch(() => {})
@@ -584,12 +602,12 @@ export class Databases {
       inUse(row)
       const { pool, schema } = await this.#admin(id, userId), user = ACCOUNT + accountId, everything: RowLimit = { match: 'all', filters: [] }
       await transaction(this.#db, (settings) => transaction(pool, async (tx) => {
-        const meta = new Meta(settings, id, userId), cat = await Catalog.load(tx, schema, meta), closed = (await meta.savedLimitsOf(user)).map((l) => l.name)
+        const meta = new Meta(settings, id, userId), cat = await Catalog.load(tx, schema, meta), closed = (await meta.savedLimitsOf(user)).filter((l) => l.hidden).map((l) => l.name)
         for (const table of new Set(open)) {
           const at = cat.table(table)
           if (!closed.includes(table)) continue
           await meta.saveLimit(table, user, everything)
-          await applyLimit(tx, cat, at, everything, { user, username: account.username, email: `帳號「${name}」`, access })
+          await applyLimit(tx, cat, at, { ...everything, columns: (await meta.savedLimitsOf(user)).find((l) => l.name === table)?.columns }, { user, username: account.username, email: `帳號「${name}」`, access })
         }
       }))
     }
@@ -703,7 +721,7 @@ export class Databases {
   async appsOf(db: Db, cat: Catalog, table: string) {
     const draft = (await cat.meta.drafts()).find((d) => d.name === table)
     const saved = await cat.meta.savedLimits(table)
-    const accounts = (await cat.meta.roles()).filter((r) => r.user.startsWith(ACCOUNT) && !saved.some((l) => l.user === r.user)).map((r) => r.email)
+    const accounts = (await cat.meta.roles()).filter((r) => r.user.startsWith(ACCOUNT) && !saved.some((l) => l.user === r.user && l.limit.hidden)).map((r) => r.email)
     return [...accounts, ...(await this.#keysOf(this.#db, db, cat)).filter((k) => (draft ? draft.keys.includes(k.id) : k.tables.includes(table))).map((k) => `金鑰「${k.name}」`)]
   }
 

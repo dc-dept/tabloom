@@ -4,6 +4,7 @@ import { canSplit, canSplitBy, ruleFields, ruleText, type Field, type Split, typ
 import { labelFieldOf } from '../../shared/import/csv.ts'
 import { Catalog } from './catalog.ts'
 import { limitsOn } from '../access/limits.ts'
+import { checkUnsealed } from '../access/sealing.ts'
 import { quote, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { disconnectField } from './connect.ts'
@@ -106,6 +107,7 @@ export async function previewSplit(db: Db, cat: Catalog, table: Table, split: Sp
 /** 搬走之後會壞掉的東西，先請使用者處理。 */
 async function checkMovable(tx: Db, cat: Catalog, table: Table, by: Field, link: Field, moving: Field[]) {
   const names = moving.map((f) => f.name)
+  checkUnsealed('搬到別張表', ...moving)
   for (const f of moving) {
     checkUnused(table, f.name)
     checkNoCells(cat, table, f)
