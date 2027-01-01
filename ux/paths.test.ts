@@ -4178,6 +4178,7 @@ test('甘特圖：里程碑、大項底下分小項、和原定計畫比；拖�
     const from = await mid(bar('準備')), day = (await bar('準備').boundingBox())!.width / 8
     await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x + day, from.y); await page.mouse.move(from.x + day * 2 + 2, from.y); await page.mouse.up()
     await expect.poll(rows).toEqual({ 準備: ' ', 找廠商: '12-23 12-26', 簽約: '12-27 12-30', 搬家具: '12-29 01-02', 驗收: '01-06 01-06' })
+    await page.getByText('比原定：2 件晚了').click()
     await expect.poll(() => page.getByRole('status', { name: '和原定計畫比' }).innerText()).toMatch(/2 件晚了[^]*晚最多：「找廠商、簽約」2 天[^]*全部做完的日子不變/)
     await shot('late')
     // 打天數時，寫清楚底下哪幾件會一起動。
