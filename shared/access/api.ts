@@ -1,11 +1,13 @@
 import type { AccessEvent, AccessTodo, Review, ReviewAnswer, Whom } from '../account/org.ts'
-import type { Access, AccessRequest, Awaiting, CellValue, Decided, GateConfig, GateSetup, Members, MyRequest, RowLimit, Shared, StaleDraft, TableStage } from '../types.ts'
+import type { Access, AccessRequest, Awaiting, CellValue, Decided, Deputy, GateConfig, GateSetup, Members, MyRequest, RowLimit, Shared, StaleDraft, TableStage } from '../types.ts'
 
 export type Terms = { access: Access; hidden?: string[]; until?: string | null }
 
 export interface AccessApi {
   'GET /databases/:db/tables/:table/gate': { gives: GateSetup }
   'PUT /databases/:db/tables/:table/gate': { sends: GateConfig }
+  'GET /databases/:db/tables/:table/deputies': { gives: Deputy[] }
+  'PUT /databases/:db/tables/:table/deputies': { sends: { people: string[] } }
   'GET /databases/:db/proposals': { gives: { list: Awaiting[]; more: boolean } }
   'DELETE /databases/:db/proposals/:id': {}
   'POST /databases/:db/proposals/decide': { sends: { items: { id: string; version: string; seen?: Record<string, CellValue> }[]; ok: boolean; reason?: string }; gives: Decided }

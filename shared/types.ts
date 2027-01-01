@@ -513,9 +513,11 @@ export interface Mention { id: string; table: string; row: string; label: string
 /** 哪些修改要負責人同意。only 是 null 表示每個人改都要，否則只有這些人；people 是管理者與建立這張表的人以外，可以同意的人。 */
 export interface GateConfig { fields: 'all' | string[]; add: boolean; del: boolean; only: string[] | null; people: string[] }
 /** 對目前這個人來說：holds 表示他改的要先經過同意，approve 表示他可以同意別人改的。who 是可以同意的人。 */
-export interface Gate { fields: string[]; add: boolean; del: boolean; holds: boolean; approve: boolean; who: string[] }
+export interface Gate { fields: string[]; add: boolean; del: boolean; holds: boolean; approve: boolean; /** 我是負責人或管理者，可以指定誰代我同意。 */ lead?: true; who: string[] }
 /** why 是不能同意的原因；always 是一定可以同意的人。 */
 export interface GateMember { id: string; email: string; always: boolean; why: string | null }
+/** 能代負責人同意的人選；on 是現在就是代理人。 */
+export interface Deputy { id: string; email: string; on: boolean }
 export interface GateSetup { config: GateConfig | null; members: GateMember[]; /** 給其他程式用、能修改的帳號有幾個。 */ accounts: number }
 /** 送出、等負責人同意的修改。不是我送的、我也不能同意的，只看得到是哪幾格，不列出內容（open 是 false）。 */
 export interface Awaiting {

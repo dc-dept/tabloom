@@ -7776,6 +7776,37 @@ test('自己選顯示方式，換一台電腦也一樣；管理員設定的公�
   }
 })
 
+test('這張表有多重要：管理者按四下設好，負責人自己指定代理人', async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '料號', fields: [{ name: '料號', kind: 'text' }] })
+  const keeper = await world.open(browser, { as: 'edit' })
+  await world.open(browser, { as: 'edit', email: 'mei@example.com' })
+  await world.call('PUT', '/tables/料號/check', { every: 90, who: 'reader@example.com' })
+  try {
+    const owner = await world.open(browser), me = new Person(owner)
+    await owner.locator('.sidebar').getByText('料號', { exact: true }).click()
+    await owner.getByLabel('表格選項').waitFor()
+    const from = me.steps
+    await me.click(owner.getByLabel('表格選項'))
+    await me.click(owner.getByRole('button', { name: /^這張表有多重要/ }))
+    await me.click(owner.getByRole('radio', { name: /^重要/ }))
+    await me.click(owner.getByRole('dialog').getByRole('button', { name: '儲存' }))
+    await owner.getByText('要先經過同意', { exact: false }).first().waitFor()
+    expect(me.steps - from).toBe(4)
+    await keeper.reload()
+    await keeper.locator('.sidebar').getByText('料號', { exact: true }).click()
+    await keeper.getByText('你改的直接生效', { exact: false }).waitFor()
+    await keeper.getByLabel('表格選項').click()
+    await keeper.getByRole('button', { name: /^誰能代我同意/ }).click()
+    const dialog = keeper.getByRole('dialog')
+    await dialog.waitFor()
+    await dialog.getByLabel('mei@example.com').check()
+    if (process.env.SHOT) await keeper.screenshot({ path: `${process.env.SHOT}-deputy.png` })
+    await dialog.getByRole('button', { name: '儲存' }).click()
+    await keeper.getByText('mei 也能同意「料號」的修改了').waitFor()
+  } finally { await world.close() }
+})
+
 test('修改要先經過同意：設定、送出、同意、退回、一次處理好幾件；同意之前表上維持原本的內容', { timeout: 90_000 }, async () => {
   const world = await newWorld()
   await world.call('POST', '/tables', { name: '料號', fields: [{ name: '料號', kind: 'text' }, { name: '韌體版本', kind: 'text' }, { name: '單價', kind: 'number' }, { name: '備註', kind: 'text' }] })

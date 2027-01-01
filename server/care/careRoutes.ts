@@ -6,6 +6,7 @@ import { UserError } from '../errors.ts'
 import { lastWeek, weekRange } from '../row/history.ts'
 import { suggestSplits } from '../table/split.ts'
 import { suggestSpread } from '../table/spread.ts'
+import { readGates } from '../access/gates.ts'
 import { careOf, keepers, quietOf } from './care.ts'
 import { tableOid } from '../row/trash.ts'
 import { object, list, name, clock, checkClock, answered, proposed, id } from '../formats.ts'
@@ -112,7 +113,11 @@ export const careRoutes = ({
       const who = (await meta.checkers(table)).find((p) => p.email === req.body.who)
       if (!who) throw new UserError('負責的人要能修改這張表，也要看得到全部的資料。')
       const oid = await tableOid(target, cat, table), was = (await keepers(pool, req.params.db)).of(table, oid)
+      // 負責人能同意重要的表怎麼改，所以只有他和管理者能換人，不然誰都能先把自己設成負責人。
+      const gate = who.id === was.id ? null : (await readGates(pool, req.params.db)).find((g) => g.table === table)
+      if (gate && !gate.approvers.some((a) => a.keeper && a.user === req.me!.id)) throw new UserError(`「${table}」是重要的表，只有負責人 ${was.email} 和資料庫的管理者能換人負責。`, 403)
       await meta.saveCheck(table, req.body.every, who.id)
+      if (gate) await databases.managersChanged(req.params.db)
       if (who.id !== was.id && who.id !== req.me!.id) await handoff.tell(req.params.db, oid, who.id, was.email)
       return {}
     })
