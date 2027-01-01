@@ -32,3 +32,23 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：新客戶和他�
     await expect.poll(count).toEqual({ c: 0, o: 0 })
   } finally { await page.context().close(); await w.close() }
 })
+
+test('會議紀錄的時程：誰要等誰和工作一起看、按一次就連好', { timeout: 60_000 }, async () => {
+  const w = await newWorld({ demo: false })
+  await w.call('POST', '/tables', { name: '時程', fields: [{ name: '工作', kind: 'text' }, { name: '要等哪幾件', kind: 'links', linkTable: '時程' }] })
+  const { token } = await w.call('POST', '/my-keys', { name: '我的助理', tables: ['時程'], write: true, create: false, days: 30 }) as { token: string }
+  const v = (values: Record<string, string>) => ({ values: Object.entries(values).map(([field, value]) => ({ field, value })) })
+  const { link } = await w.call('POST', '/tables/時程/rows', { rows: [v({ 工作: '談規格' }), v({ 工作: '畫電路圖', 要等哪幾件: '談規格' }), v({ 工作: '打樣', 要等哪幾件: '談規格、畫電路圖' })] }, token) as { link: string }
+  const page = await w.open(browser, { home: true }), dialog = page.getByRole('dialog')
+  page.setDefaultTimeout(12_000)
+  try {
+    await page.evaluate((to) => { location.hash = to! }, link.split('#')[1]!)
+    await dialog.getByText('談規格、畫電路圖').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/together-peers.png` })
+    // 連在一起的要一起決定，所以只有一個「對」。
+    expect(await dialog.getByRole('button', { name: /^對/ }).count()).toBe(1)
+    await dialog.getByRole('button', { name: '對', exact: true }).click()
+    await page.getByText('新增了 3 筆').waitFor()
+    await page.getByRole('row').filter({ hasText: '打樣' }).getByText('畫電路圖').waitFor()
+  } finally { await page.context().close(); await w.close() }
+})

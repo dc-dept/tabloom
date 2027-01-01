@@ -56,7 +56,8 @@ export function compare(before: Snapshot, after: Snapshot, step: Step, said: str
       const i = adds.reduce((best, a, k) => (a.every((v) => has(row, v)) && hits(a) > (best < 0 ? 0 : hits(adds[best]!)) ? k : best), -1)
       if (i >= 0) { adds.splice(i, 1); continue }
       const odd = [...row.values()].filter((c) => c.text && !c.link && !heard.includes(bare(c.text)) && !said.replaceAll(',', '').includes(c.text))
-      const twin = (step.adds ?? []).some((a) => a.length > 2 && a.every((v) => has(row, v)))
+      // 連到好幾筆時，每一個連結在配對的表裡也是一筆，整筆都是連結。
+      const twin = own.size > 0 && (step.adds ?? []).some((a) => a.length > 2 && a.every((v) => has(row, v)))
       if (twin) wrong.push(`重複新增 ${key}`)
       else if (odd.length) wrong.push(`多新增 ${key}：${odd.map((c) => c.text).join('、')}`)
       continue

@@ -34,8 +34,10 @@ export interface Step {
   sync?: { table: string; rows: string[][] }
 }
 /** ERP 每天同步進來的表：用金鑰寫入，同事改了要先經過同意。 */
-export interface Given { name: string; about: string; key: string; fields: [name: string, kind: string][]; rows: string[][] }
-export interface Scene { name: string; given?: Given[]; steps: Step[] }
+/** kind 寫「link:表名」是連到前面的表。open：大家都能直接改，不必先經過同意；mine：使用者只看得到這個人員欄位是他自己的。 */
+export interface Given { name: string; about: string; key: string | string[]; fields: [name: string, kind: string][]; rows: string[][]; open?: true; mine?: string }
+/** people 是另外幾位同事的帳號，@ 前面的部分。 */
+export interface Scene { name: string; people?: string[]; given?: Given[]; steps: Step[] }
 
 /** 每次都產生一樣的數字。 */
 function dice(seed: number) { let x = seed; return (n: number) => { x = (x * 48271) % 2147483647; return x % n } }
