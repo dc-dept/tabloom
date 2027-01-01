@@ -1,0 +1,30 @@
+{
+  "about": "沒有貼告示的表沒有 notices",
+  "request": {
+    "method": "POST",
+    "path": "/tables/地點/query",
+    "body": {}
+  },
+  "status": 200,
+  "body": {
+    "total": 2,
+    "rows": [
+      {
+        "id": "1",
+        "link": "https://tabloom.example.com/#3/%E5%9C%B0%E9%BB%9E?row=1",
+        "values": {
+          "id": 1,
+          "名稱": "一號實驗室"
+        }
+      },
+      {
+        "id": "2",
+        "link": "https://tabloom.example.com/#3/%E5%9C%B0%E9%BB%9E?row=2",
+        "values": {
+          "id": 2,
+          "名稱": "二號實驗室"
+        }
+      }
+    ]
+  }
+}

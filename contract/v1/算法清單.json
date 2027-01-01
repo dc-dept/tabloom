@@ -1,0 +1,28 @@
+{
+  "about": "有設定時才有 alsoCalled、unit、note",
+  "request": {
+    "method": "GET",
+    "path": "/measures"
+  },
+  "status": 200,
+  "body": {
+    "measures": [
+      {
+        "name": "平均工時",
+        "how": "「工時紀錄」「工時」的合計，除以「工時紀錄」的筆數",
+        "unit": "小時",
+        "version": 1
+      },
+      {
+        "name": "有效工時",
+        "alsoCalled": [
+          "實際工時"
+        ],
+        "how": "「工時紀錄」「工時」的合計",
+        "unit": "小時",
+        "note": "不含請假",
+        "version": 1
+      }
+    ]
+  }
+}

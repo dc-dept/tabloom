@@ -338,7 +338,7 @@ export const databaseApi = (db: string) => {
     decideGrades: (table: string, levels: Sends<'PUT /databases/:db/tables/:table/grades'>['levels']) => changed(request('PUT /databases/:db/tables/:table/grades', { db, table }, { levels })),
     setStage: (table: string, to: { draft: boolean; guests?: string[]; also?: string[]; agreed?: boolean }) => request('PUT /databases/:db/tables/:table/stage', { db, table }, to),
     staleDrafts: () => request('GET /databases/:db/drafts', { db }),
-    waitDraft: (table: string) => changed(request('POST /databases/:db/tables/:table/stage/wait', { db, table })),
+    waitDraft: (table: string, alone = false) => changed(request('POST /databases/:db/tables/:table/stage/wait', { db, table }, { alone })),
     useTemplate: (template: string, stage: { draft?: boolean; hiddenFrom: string[] }) => changed(request('POST /databases/:db/templates', { db }, { template, clock: clock(), ...stage })),
     practice: () => request('GET /databases/:db/practice', { db }),
     startPractice: (level: number) => request('POST /databases/:db/practice', { db }, { level, clock: clock() }),

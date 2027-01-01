@@ -140,7 +140,7 @@ export function FromFiles({ table, row }: { table: string; row: string }) {
   return (
     <section className="from-files">
       <h3>從這些檔案來的</h3>
-      <ul className="originals">{all.map((b) => <li key={b.id}><span>{b.name}</span> <span className="hint">{when.format(new Date(b.at))}{b.cleared && '・原檔清掉了'}</span> {b.whole && <Download id={b.id} name={b.name} />}{b.quote && <p className="quote">{b.quote}</p>}</li>)}</ul>
+      <ul className="originals">{all.map((b) => <li key={b.id}>{b.picture && <Small id={b.id} name={b.name} />}<span>{b.name}</span> <span className="hint">{when.format(new Date(b.at))}{b.cleared && '・原檔清掉了'}</span> {b.whole && <Download id={b.id} name={b.name} />}{b.quote && <p className="quote">{b.quote}</p>}</li>)}</ul>
     </section>
   )
 }

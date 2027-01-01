@@ -1,0 +1,32 @@
+{
+  "about": "than 寫另一欄的名稱：最大超過規格上限的",
+  "request": {
+    "method": "POST",
+    "path": "/tables/規格/query",
+    "body": {
+      "fields": [
+        "型號"
+      ],
+      "filters": [
+        {
+          "field": "最大",
+          "op": "gt",
+          "than": "規格上限"
+        }
+      ]
+    }
+  },
+  "status": 200,
+  "body": {
+    "total": 1,
+    "rows": [
+      {
+        "id": "1",
+        "link": "https://tabloom.example.com/#3/%E8%A6%8F%E6%A0%BC?row=1",
+        "values": {
+          "型號": "A-100"
+        }
+      }
+    ]
+  }
+}

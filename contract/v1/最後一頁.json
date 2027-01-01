@@ -1,0 +1,34 @@
+{
+  "about": "從 nextOffset 接著讀，讀完就沒有 nextOffset",
+  "request": {
+    "method": "POST",
+    "path": "/tables/設備/query",
+    "body": {
+      "limit": 2,
+      "offset": 2,
+      "fields": [
+        "名稱"
+      ]
+    }
+  },
+  "status": 200,
+  "body": {
+    "notices": [
+      {
+        "table": "設備",
+        "text": "盤點中",
+        "until": "2027-01-31"
+      }
+    ],
+    "total": 3,
+    "rows": [
+      {
+        "id": "3",
+        "link": "https://tabloom.example.com/#3/%E8%A8%AD%E5%82%99?row=3",
+        "values": {
+          "名稱": "電源供應器"
+        }
+      }
+    ]
+  }
+}

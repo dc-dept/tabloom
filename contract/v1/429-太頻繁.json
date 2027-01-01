@@ -1,0 +1,15 @@
+{
+  "about": "照 Retry-After（秒）等",
+  "key": "busy",
+  "request": {
+    "method": "GET",
+    "path": "/tables"
+  },
+  "status": 429,
+  "headers": {
+    "retry-after": "60"
+  },
+  "body": {
+    "error": "查詢太頻繁，每分鐘最多 300 次，請稍後再試。"
+  }
+}

@@ -11,9 +11,9 @@ export const stageRoutes = ({ pool, app, stager, setStage, load, owner, own }: C
   /** 放了一陣子、該由他決定的草稿。 */
   app.get('/api/databases/:db/drafts', async (req) => { const { cat } = await load(req); return staleDrafts(pool, cat, owner(req)) })
   /** 還在準備，過一陣子再問。 */
-  app.post('/api/databases/:db/tables/:table/stage/wait', async (req) => {
+  app.post('/api/databases/:db/tables/:table/stage/wait', { schema: { body: { ...object({ alone: { type: 'boolean' } }), type: ['object', 'null'] } } }, async (req) => {
     const { cat } = await load(req)
-    await waitDraft(pool, req.params.db, own(req, cat).name)
+    await waitDraft(pool, req.params.db, own(req, cat).name, !!req.body?.alone)
     return {}
   })
 }

@@ -1,0 +1,32 @@
+{
+  "about": "連到別張表的欄位，條件寫對方的編號也找得到；值仍然是對方的名稱",
+  "request": {
+    "method": "POST",
+    "path": "/tables/用料表/query",
+    "body": {
+      "filters": [
+        {
+          "field": "用料",
+          "op": "is",
+          "value": "L-3"
+        }
+      ]
+    }
+  },
+  "status": 200,
+  "body": {
+    "total": 1,
+    "rows": [
+      {
+        "id": "2",
+        "link": "https://tabloom.example.com/#3/%E7%94%A8%E6%96%99%E8%A1%A8?row=2",
+        "values": {
+          "id": 2,
+          "上層": "檯燈",
+          "用料": "燈座",
+          "用量": 1
+        }
+      }
+    ]
+  }
+}
