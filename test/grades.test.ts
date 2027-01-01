@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import type { GradeAsks, Graded } from '../shared/access/grades.ts'
+import type { WhySees } from '../shared/access/why.ts'
 import type { Database, DatabaseContents } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
@@ -161,4 +162,30 @@ test('同時在兩個群組的人照比較嚴的那一組，管理者與負責�
   expect(await tables('dan')).toEqual(['公告'])
   await ok('PUT', url('members', ids.dan!, 'limits', T), { match: 'all', filters: [] })
   expect(await tables('dan')).toEqual([T, '公告'].toSorted())
+})
+
+test('為什麼他看不到：照實際的判斷說出是哪一條，負責人問不到帳號的事', async () => {
+  const ask = async (by: string, name: string) => (await send('POST', url('tables', T, 'why'), { who: `${name}@example.com` }, who[by] ?? owner)).body as WhySees
+  expect((await send('POST', url('tables', T, 'why'), { who: 'dan@example.com' }, who.ben)).status).toBe(403)
+  expect(await ask('amy', 'owner')).toMatchObject({ sees: 'all', lines: ['他是這個資料庫的管理者，看得到全部。'] })
+  expect(await ask('amy', 'ben')).toMatchObject({ who: 'ben@example.com', sees: 'all', lines: ['這張表沒有對他收起任何東西，他應該看得到全部。', '他是個別邀請進來的，照他自己的設定，不照群組。'] })
+  // 不在這個資料庫：管理者看得到原因，負責人只知道要找管理者。
+  expect((await ask('owner', 'nobody')).lines[0]).toContain('找不到 nobody@example.com 這個帳號')
+  expect(await ask('amy', 'nobody')).toEqual({ who: 'nobody@example.com', sees: 'none', lines: ['他還不能用這個資料庫。'], fix: '請資料庫的管理者邀請他。' })
+  // 移除過的人。
+  await ok('DELETE', url('members', ids.cat!))
+  expect((await ask('owner', 'cat')).lines[0]).toContain('以前被移除過')
+  expect(await ask('amy', 'cat')).toEqual(await ask('amy', 'nobody').then((x) => ({ ...x, who: 'cat@example.com' })))
+  // 透過群組進來，負責人把幾欄收起來。
+  await group('業務部', 'dan')
+  await decide('amy', { 客戶名稱: 'mask', 身分證字號: 'hide' })
+  expect(await ask('amy', 'dan')).toMatchObject({ sees: 'part', lines: ['群組「業務部」看這張表時，看不到「身分證字號」，「客戶名稱」遮住一部分。', '他是透過群組「業務部」進來的。'] })
+  // 同時在兩個群組：照比較嚴的，而且說得出來。
+  const { id } = await ok('POST', '/api/groups', { name: '外包組' })
+  await ok('POST', `/api/groups/${id}/people`, { emails: ['dan@example.com'] })
+  await ok('POST', url('groups'), { group: id, access: 'view', hidden: [T] })
+  expect(await ask('amy', 'dan')).toMatchObject({ sees: 'none', lines: ['這張表對群組「外包組」設成整張看不到。', '他是透過群組「外包組」進來的。', '他也在「業務部」，同時在兩個群組時照比較嚴的「外包組」。'], fix: '要只讓他多看，個別邀請他，再改他看得到的。' })
+  // 草稿：沒有受邀的人看不到。
+  await ok('PUT', url('tables', T, 'stage'), { draft: true, guests: [], agreed: true }, who.amy)
+  expect(await ask('amy', 'ben')).toMatchObject({ sees: 'none', lines: ['這張表還是草稿，只有建立的人、受邀的人與管理者看得到。', '他是個別邀請進來的，照他自己的設定，不照群組。'] })
 })

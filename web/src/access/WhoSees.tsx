@@ -9,7 +9,7 @@ import { closable, LimitDialog, savedLimit } from './LimitDialog.tsx'
 import { Eye, SeenAs } from '../account/SeenAs.tsx'
 import { asMember } from './Sharing.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
-import { GradedNote, GradePicks, useGrades } from './Grades.tsx'
+import { GradedNote, GradePicks, useGrades, WhyNot } from './Grades.tsx'
 
 /** 打開「誰看得到這一欄」；不是管理者、也不負責這張表時是 null。沒有指定哪一欄時先挑。 */
 const Ask = createContext<((field?: string) => void) | null>(null)
@@ -86,6 +86,7 @@ function WhoSeesDialog({ db, table, start, given, owner, onInvite, onClose }: { 
 <>
                   <div className="field-choices"><button type="button" onClick={() => setName(WHOLE)}><Eye as="show" /> <strong>整張表</strong></button>{fields.map((f) => <button type="button" key={f.name} onClick={() => setName(f.name)}><Eye as="show" /> {f.name}</button>)}</div>
           <GradeAsk table={table.name} />
+          <WhyNot table={table.name} />
         </>
       ) : error ? <p className="error" role="alert">{error}</p> : !members ? <p className="hint">正在讀取誰看得到…</p> : !members.length ? (
         <>

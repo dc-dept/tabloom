@@ -335,6 +335,7 @@ export const databaseApi = (db: string) => {
     /** 是草稿還是正式、換過去會影響誰。 */
     stage: (table: string) => request('GET /databases/:db/tables/:table/stage', { db, table }),
     grades: (table: string) => request('GET /databases/:db/tables/:table/grades', { db, table }),
+    whySees: (table: string, who: string) => request('POST /databases/:db/tables/:table/why', { db, table }, { who }),
     decideGrades: (table: string, levels: Sends<'PUT /databases/:db/tables/:table/grades'>['levels']) => changed(request('PUT /databases/:db/tables/:table/grades', { db, table }, { levels })),
     setStage: (table: string, to: { draft: boolean; guests?: string[]; also?: string[]; agreed?: boolean }) => request('PUT /databases/:db/tables/:table/stage', { db, table }, to),
     staleDrafts: () => request('GET /databases/:db/drafts', { db }),

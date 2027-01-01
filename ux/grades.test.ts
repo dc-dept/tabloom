@@ -46,6 +46,14 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：草稿變成正�
     await dialog.getByText('已經生效，1 個群組看到的變了').waitFor()
     await shot('who')
     expect(await limit()).toEqual([{ 客戶名稱: 'mask', 身分證字號: 'hide', 電話: 'mask' }])
+
+    // 有人說看不到：同一個地方打 email 就說出原因和該怎麼做。
+    await dialog.getByLabel(/有人說看不到/).fill('nobody@example.com')
+    await dialog.getByRole('button', { name: '查原因' }).click()
+    await dialog.getByText('nobody@example.com：看不到').waitFor()
+    await dialog.getByText(/找不到 nobody@example.com 這個帳號/).waitFor()
+    await dialog.getByText(/邀請他，或分享給他在的群組/).waitFor()
+    await shot('why')
   } finally { await world.close() }
 })
 

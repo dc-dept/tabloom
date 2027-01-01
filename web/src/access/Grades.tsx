@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { GradeAsk, GradeAsks, Graded, Level } from '../../../shared/access/grades.ts'
+import type { WhySees } from '../../../shared/access/why.ts'
 import { Eye } from '../account/SeenAs.tsx'
 import { TOPICS, type GradePolicy, type Topic } from '../../../shared/database/grade.ts'
 import { account, useApi } from '../api.ts'
@@ -96,5 +97,28 @@ export function GradePolicyDialog({ onClose }: { onClose: () => void }) {
         <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={save.busy}>{save.busy ? '儲存中…' : '儲存'}</button></div>
       </form>
     </Dialog>
+  )
+}
+
+const SEES: Record<WhySees['sees'], string> = { all: '看得到全部', part: '只看得到一部分', none: '看不到', unknown: '不確定' }
+
+/** 有人說看不到：打他的 email，照實際判斷的順序說出是哪一條。 */
+export function WhyNot({ table }: { table: string }) {
+  const api = useApi(), [who, setWho] = useState(''), [found, setFound] = useState<WhySees | null>(null)
+  const ask = useAction(async () => { setFound(null); setFound(await api.whySees(table, who.trim())) }, () => {})
+  return (
+    <form className="grade-ask why-not" onSubmit={(e) => { e.preventDefault(); ask.run() }}>
+      <label>有人說看不到？打他的 email 查原因
+        <span className="inline grades"><input type="email" value={who} placeholder="name@example.com" onChange={(e) => setWho(e.target.value)} /><button disabled={ask.busy || !who.trim()}>{ask.busy ? '查詢中…' : '查原因'}</button></span>
+      </label>
+      {ask.error && <p className="error" role="alert">{ask.error}</p>}
+      {found && (
+        <div className="why-found" role="status" data-sees={found.sees}>
+          <strong>{found.who}：{SEES[found.sees]}</strong>
+          {found.lines.map((l) => <p key={l}>{l}</p>)}
+          {found.fix && <p className="hint">{found.fix}</p>}
+        </div>
+      )}
+    </form>
   )
 }

@@ -562,6 +562,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/tables/:table/people': () => each(TABLES, (t) => [[[t]]]),
   // 敏感欄位的建議與決定：只有負責那張表的人做得到；看不到的欄位不能拿來問。
   'GET /api/databases/:db/tables/:table/grades': () => each(TABLES, (t) => [[[t]]]),
+  'POST /api/databases/:db/tables/:table/why': () => each(TABLES, (t): Attempt[] => [[[t], { who: 'owner@example.com' }], [[t], { who: 'nobody@example.com' }]]),
   'PUT /api/databases/:db/tables/:table/grades': () => each(TABLES, (t): Attempt[] => [[[t], { levels: { 名稱: 'open' } }], [[t], { levels: { 薪等: 'hide' } }], [[t], { levels: { 密備註: 'mask' } }]]),
   'GET /api/databases/:db/sees': () => [[[]]],
   // 申請看一張表、替別人同意、說某個人還要留著：只有負責那張表的人做得到，做的事也不能透露內容。

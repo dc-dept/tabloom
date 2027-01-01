@@ -77,7 +77,7 @@ interface Aside { database: string; who: string; /** 哪一次離開記下的。
 export const GRACE = 14
 export const OVERDUE = `now() - interval '${GRACE} days'`
 /**
- * 每個人照哪一個群組的分享；$3 是正要停止的那一個。同時在兩個群組時照比較嚴的：只能看的先於能改的，限制多的先於限制少的，
+ * 每個人照哪一個群組的分享；$3 是正要停止的那一個。同時在兩個群組時照比較嚴的：只能看的先於能改的，整張看不到的表多的先，再來是有限制的表多的，
  * 所以擋住一個部門時，另外也在別的部門的人一樣擋得住（擋下優先，2027-01-01）。要讓某一位多看一點，個別邀請他。
  * 「全公司」排最後：它是大家的底線，另外在別的群組時照那個群組。
  */
@@ -85,7 +85,7 @@ export const BEST = `best as (select distinct on (s.database_id, p.user_id) s.da
     from tabloom.shares s join tabloom.group_people p on p.group_id = s.group_id join tabloom.databases d on d.id = s.database_id
    where ($1::bigint is null or s.database_id = $1) and ($2::bigint is null or p.user_id = $2) and ($3::bigint is null or s.id <> $3) and d.owner_id <> p.user_id
      and not exists (select from tabloom.blocked b where b.database_id = s.database_id and b.user_id = p.user_id)
-   order by s.database_id, p.user_id, exists (select from tabloom.groups g where g.id = s.group_id and g.claim = '*'), s.access = 'edit', (select count(*) from jsonb_object_keys(s.limits)) desc, s.id)`
+   order by s.database_id, p.user_id, exists (select from tabloom.groups g where g.id = s.group_id and g.claim = '*'), s.access = 'edit', (select count(*) from jsonb_each(s.limits) t where t.value ->> 'hidden' = 'true') desc, (select count(*) from jsonb_object_keys(s.limits)) desc, s.id)`
 
 /** 人離開或不能再改時，他負責的表會跟著從 managers 消失。先留在 checks，才知道要請管理者找誰接手；g 是 managers。 */
 const keepDuties = (where: string) => `insert into tabloom.checks (database_id, table_name, every, user_id) select g.database_id, g.table_name, ${NEVER}, g.user_id from tabloom.managers g where ${where}

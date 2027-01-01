@@ -1,6 +1,7 @@
 import type { AccessEvent, AccessTodo, Review, ReviewAnswer, Whom } from '../account/org.ts'
 import type { GradeAsks, Graded, GradePolicy, Level } from './grades.ts'
 import type { Sees } from './sharing.ts'
+import type { WhySees } from './why.ts'
 import type { Access, AccessRequest, Awaiting, CellValue, Decided, GateConfig, GateSetup, Member, Members, MyRequest, RowLimit, Shared, StaleDraft, TableStage } from '../types.ts'
 
 export type Terms = { access: Access; hidden?: string[]; until?: string | null }
@@ -34,6 +35,7 @@ export interface AccessApi {
   'GET /grade-policy': { gives: GradePolicy }
   'PUT /grade-policy': { sends: GradePolicy; gives: GradePolicy }
   'GET /databases/:db/tables/:table/grades': { gives: GradeAsks }
+  'POST /databases/:db/tables/:table/why': { sends: { who: string }; gives: WhySees }
   'PUT /databases/:db/tables/:table/grades': { sends: { levels: Record<string, Level> }; gives: Graded }
   'GET /databases/:db/sees': { gives: Sees }
   'POST /databases/:db/sees': { sends: { table: string; note: string } }
