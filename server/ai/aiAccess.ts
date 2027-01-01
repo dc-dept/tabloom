@@ -28,6 +28,16 @@ export const markBefore = (db: Db) => db.query(`update tabloom.users u set displ
 /** 第一次用到時記下來，之後才不會和以前開放過的人分不清楚。同時按了關閉的，以關閉為準。 */
 export const startAi = (db: Db, user: string) => db.query(`update tabloom.users set display = display || '{"ai":"same"}' where id = $1 and not display ? 'ai'`, [user])
 
+/** 讓哪些 AI 直接寫入：記的是金鑰的編號，platform 是平台的 AI。和上面放在一起，不必改設定資料庫的結構；沒有寫就是關著。 */
+export const isAuto = async (db: Db, user: string, which: string) => (await autoOf(db, user)).includes(which)
+export async function autoOf(db: Db, user: string): Promise<string[]> {
+  const { rows: [r] } = await db.query<{ on: string[] | null }>(`select display -> 'aiAuto' as on from tabloom.users where id = $1`, [user])
+  return r?.on ?? []
+}
+export const setAuto = (db: Db, user: string, which: string, on: boolean) =>
+  db.query(`update tabloom.users set display = display || jsonb_build_object('aiAuto', (coalesce(display -> 'aiAuto', '[]') - $2) || case when $3 then jsonb_build_array($2::text) else '[]' end)
+    where id = $1 and (coalesce(display -> 'aiAuto', '[]') ? $2) <> $3`, [user, which, on])
+
 /** 這次會用到哪幾張表。 */
 export function tablesIn(input: unknown): string[] {
   const { table, numbers, answer } = (input ?? {}) as { table?: unknown; numbers?: { table?: unknown }[]; answer?: unknown }

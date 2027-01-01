@@ -294,7 +294,9 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
     if (!outside && !lent) return
     account.openForm(place.db, place.view).then((form) => setGuest({ at: here, form }), (e: Error) => { if (stranger) setNotForm({ at: here, why: e.message }); else setError(e.message) })
   }, [outside, lent, here])
-  const { waiting, used: aiUsed, advised } = useAiChanges(api)
+  const { waiting, written, used: aiUsed, advised } = useAiChanges(api)
+  /** 要我看的：等我決定的，和 AI 直接寫入、我還沒看過的。 */
+  const toSee = useMemo(() => [...waiting, ...written], [waiting, written])
   // AI 建了新表時，左邊的清單也要跟著出現。
   useAiChanged((all) => { if (all.some((c) => c.action === 'create')) void reload() })
 
@@ -339,7 +341,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const handoff = useHandoff(api, current?.tables, !!database?.owner, { onHeirs: () => { setListOpen(false); setModal('heirs') }, onHanded: () => { setListOpen(false); setModal('handed') }, onTable: (t) => { setListOpen(false); go(id, t) } })
   // 接手時會一起確認，同一張表不列兩件。
   const stopped = quiet.filter((q) => !handoff.handed.some((h) => h.table === q.table))
-  const others = useDuties(api, current, waiting, stopped, handoff.handed, (c) => { setListOpen(false); setReviewing(c.id) }, (r) => { setListOpen(false); go(id, r.table, r.view) },
+  const others = useDuties(api, current, toSee, stopped, handoff.handed, (c) => { setListOpen(false); setReviewing(c.id) }, (r) => { setListOpen(false); go(id, r.table, r.view) },
     (t, row) => { setListOpen(false); location.hash = new URL(linkTo(id!, t, row)).hash }, (n) => { setListOpen(false); setWatched(n) })
   const programs = useProgramDuties(api, () => { setListOpen(false); setModal('programs') })
   const drafts = useStaleDrafts(api, current?.tables)
@@ -623,11 +625,11 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onMap={() => startMap(true)} onAsk={EXPERT ? null : (text) => { setQuestion({ text }); startAsk() }} />}
           {together && <Together key={`${id} ${together.name}`} db={id!} tables={listed} tops={topsOf(listed, together.name)} top={together} chosen={place.row} manager={database!.owner ? null : database!.manager} />}
           {place.together !== undefined && current && !together && !greeting && !pasting && !asking && !relating && <p className="error" role="alert">這張表已經改名、刪除，或是你沒有權限看。</p>}
-          {doing && <Todo outcome={outcome} duties={duties} quiet={stopped} waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={listed} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
+          {doing && <Todo outcome={outcome} duties={duties} quiet={stopped} waiting={toSee} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={listed} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => { setPicked(null); setModal('import') }} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }} onPractice={practice && !practicing ? openPractice : undefined}
             onSkip={listed.length ? () => go(id, listed[0]!.name) : null} />}
           <WhoSees db={id!} owner={!!database?.owner} table={table} onInvite={() => { setInviting(undefined); setModal('members') }}>
-          {seeing && <At table={table.name}><TableView elsewhere={(databases ?? []).filter((d) => d.id !== id && d.state === 'active' && d.username !== null && d.access !== 'view' && !d.playground)} onMap={() => setRelating(table.name)} handed={handoff.handed.find((h) => h.table === table.name)} onSaw={() => handoff.saw(table.name)} stale={drafts.find((d) => d.table === table.name)} staging={place.stage !== undefined} quiet={quiet.find((q) => q.table === table.name)} onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}/${place.answer ?? ''}/${asked?.at ?? ''}`} answer={place.answer} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, how) => startPaste(table.name, text, how)} /></At>}
+          {seeing && <At table={table.name}><TableView elsewhere={(databases ?? []).filter((d) => d.id !== id && d.state === 'active' && d.username !== null && d.access !== 'view' && !d.playground)} onMap={() => setRelating(table.name)} handed={handoff.handed.find((h) => h.table === table.name)} onSaw={() => handoff.saw(table.name)} stale={drafts.find((d) => d.table === table.name)} staging={place.stage !== undefined} quiet={quiet.find((q) => q.table === table.name)} onMyAi={() => setModal('myKeys')} waiting={toSee.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}/${place.answer ?? ''}/${asked?.at ?? ''}`} answer={place.answer} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, how) => startPaste(table.name, text, how)} /></At>}
           </WhoSees>
           {!overall && current?.tables.length === 0 && !current.canCreateTables && !pasting && (
             <div className="empty">

@@ -8,6 +8,8 @@ import { addMatch, findKeys, grantOf, isProgramToken, MAX_ROWS, ProblemsError, p
 import { isMemberToken, repeated, unusedLines, suspicious, readItems, type RowInput, type UsedKey } from './assistant.ts'
 import { PLAIN } from '../../shared/account/theme.ts'
 import { isEmail } from '../../shared/account/people.ts'
+import { writer } from './writing.ts'
+import { importantTables } from '../access/gates.ts'
 import { readAsks } from './asks.ts'
 import { aiState, everywhere, startAi } from './aiAccess.ts'
 import { applyChange } from '../row/changes.ts'
@@ -32,11 +34,13 @@ import type { Context } from '../editing.ts'
 /** 每把金鑰每分鐘最多查詢幾次。 */
 const KEY_LIMIT = 300
 
-export const outsideRoutes = ({
+export const outsideRoutes = (context: Context) => {
+  const perform = writer(context)
+  const {
   pool, url, platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
   projections, prefs, suspects, advice, missing, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
   automate, changed, propose, setStage, linkTo, canCreate, newTable, makes,
-}: Context) => {
+  } = context
   /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
   const used = new Map<string, { minute: number; count: number }>()
 
@@ -400,6 +404,17 @@ export const outsideRoutes = ({
     const again = twins ? `其中 ${twins} 筆和表裡原本就有的一樣，可能是重複送出，請告訴本人。` : ''
     const open = items.filter((i) => i.doubt || odd.has(i)).length
     const why = open ? `，其中 ${open} 筆有疑問${odd.size ? `（${[...new Set(odd.values())].slice(0, 3).join('、')}）` : ''}` : ''
+    // 一般的表、沒有疑問的，本人打開了直接寫入才不等；其他的照舊先給他看。
+    if (!open && !twins && !missed.length && (!platform || platform.autoWrite) && !(await importantTables(pool, database)).has(name) && await memberKeys.goAhead(key, id, items.length)) {
+      try {
+        const done = await perform(database, me, id, name, items, key.name, sources), skipped = items.length - done.rows.length
+        if (done.proposed) return { state: 'waiting', message: `已經送出，要等負責人同意才會生效，請告訴本人。不需要再送一次。`, link: linkTo(database, name) }
+        return { state: 'done', message: `已經寫入「${name}」${done.rows.length} 筆${skipped > 0 ? `，另外 ${skipped} 筆剛才有人改過，所以沒有動` : ''}。請告訴本人改了哪些，並把 link 給他：打開看得到改前改後，不對就按「改回去」。`, link: linkTo(database, name, { ai: id }), rows: [] }
+      } catch (e) {
+        await memberKeys.forget(id)
+        throw e
+      }
+    }
     return { state: 'waiting', message: `還沒有寫入。這次要${action === 'insert' ? '新增' : '修改'} ${items.length} 筆「${name}」${why}，要請本人在 tabloom 打開 link 看過並確認。不需要再送一次。${again}${rest}`, link: linkTo(database, name, { ai: id }) }
   }
 

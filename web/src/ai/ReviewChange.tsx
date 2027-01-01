@@ -149,7 +149,9 @@ export function ReviewDialog({ db, id, tables, onDone, onRefused, onJump, onClos
     } catch (e) { setError((e as Error).message) }
   }
 
-  const failed = error || decide.error || back.error, past = shown?.change.state === 'done', adding = shown?.change.action === 'insert'
+  const right = useAction(async () => { await api.sawAiChange(id); onClose(false) }, () => {})
+
+  const failed = error || right.error || decide.error || back.error, past = shown?.change.state === 'done', adding = shown?.change.action === 'insert'
   const moved = items.some((i) => i.state !== (past ? 'yes' : 'open')), close = () => onClose(moved)
   if (!shown || !table) return <Dialog title="AI 想改資料" onClose={close}>{failed ? <p className="error" role="alert">{failed}</p> : <p className="hint">讀取中…</p>}<div className="actions"><button onClick={close}>關閉</button></div></Dialog>
   const { change } = shown, busy = decide.busy || back.busy
@@ -196,7 +198,7 @@ export function ReviewDialog({ db, id, tables, onDone, onRefused, onJump, onClos
       {!items.length && <Hint>那幾筆已經刪除，或你看不到了。</Hint>}
       {failed && <p className="error" role="alert">{failed}</p>}
       <div className="actions">{past
-        ? <><button disabled={busy || !undoing.length} onClick={() => back.run(undoing)}>{one ? '改回去' : '全部改回去'}</button><button className="primary" onClick={close}>對</button></>
+        ? <><button disabled={busy || !undoing.length} onClick={() => back.run(undoing)}>{one ? '改回去' : '全部改回去'}</button><button className="primary" disabled={busy || right.busy} onClick={moved ? close : right.run}>對</button></>
         : <><button onClick={close}>晚點再看</button><button disabled={busy || !waiting.length} onClick={() => decide.run(waiting, false)}>{one ? no : '全部不要'}</button>
           {all.length > 0 && <button className="primary" disabled={busy} onClick={() => decide.run(all, true)}>{one ? '對' : `${all.length < items.length ? '其他 ' : ''}${all.length} 筆都對`}</button>}</>}</div>
     </Dialog>

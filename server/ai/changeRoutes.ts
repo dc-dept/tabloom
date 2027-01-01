@@ -1,7 +1,8 @@
 // AI 要改的內容：先列出來，本人確認之後才寫入。
 import { ownsTable, type AiNews, type Change, type Me } from '../../shared/types.ts'
+import { writer } from './writing.ts'
 import type { Ask } from '../../shared/ai/ask.ts'
-import { preview, previewDone, unusedLines, tableNames, writeItems, type Item } from './assistant.ts'
+import { preview, previewDone, unusedLines, tableNames, UNSEEN_DAYS } from './assistant.ts'
 import { applyChange } from '../row/changes.ts'
 import { isPgError, UserError } from '../errors.ts'
 import type { Entry } from '../row/history.ts'
@@ -11,14 +12,9 @@ import { checkRefs } from '../access/seen.ts'
 import { object, accountParams, list, values, name } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
-export const changeRoutes = ({ pool, platform, memberKeys, app, databases, CONFLICTS, history, trash, writeLogged, load, owner, checkRemoval, guard, follow }: Context) => {
-  /** 本人同意後，寫入一次 AI 送來的內容，並留下怎麼復原。 */
-  const perform = async (db: string, me: Me, id: string, table: string, items: Item[], via: string, sources?: string[]) => {
-    const done = await writeLogged({ params: { db, table }, me }, (tx, cat, t, log) => { cat.held = []; return writeItems(tx, cat, t, items, log) }, via)
-    // 已經寫入了，只差不能一次復原，所以不當作失敗。
-    await memberKeys.saveUndo(id, { database: db, user: me.id }, done.undo, sources, done.rows.length).catch((e: unknown) => console.error(e))
-    return done
-  }
+export const changeRoutes = (context: Context) => {
+  const { pool, platform, memberKeys, app, databases, CONFLICTS, history, trash, load, owner, checkRemoval, guard, follow } = context
+  const perform = writer(context)
 
   /** 只看得到、也只能處理自己的金鑰送來的。 */
   const proposal = async (req: { params: unknown; me: Me | null }) => {
@@ -29,13 +25,13 @@ export const changeRoutes = ({ pool, platform, memberKeys, app, databases, CONFL
   }
   app.get('/api/databases/:db/ai-changes', { schema: { querystring: object({ after: { type: 'string', pattern: '^\\d{1,18}$' } }) } }, async (req): Promise<AiNews> => {
     await databases.connect(req.params.db, req.me!.id)
-    const { active, used, waiting, latest, advised } = await memberKeys.pulse(owner(req), !!platform?.sameAccess)
+    const { active, used, waiting, unseen, latest, advised } = await memberKeys.pulse(owner(req), !!platform?.sameAccess)
     const after = BigInt(req.query.after ?? latest)
     // 每個畫面都會定時來問，大多是沒有，就不必讀整個結構。
-    if (!waiting && BigInt(latest) <= after) return { active, used, latest, advised, waiting: [], fresh: [] }
+    if (!waiting && !unseen && BigInt(latest) <= after) return { active, used, latest, advised, waiting: [], written: [], fresh: [] }
     const { target, cat } = await load(req)
     const all = (await memberKeys.changes(owner(req), await tableNames(target, cat))).map(({ payload: _, ...c }) => c).filter((c) => c.table)
-    return { active, used, latest, advised, waiting: all.filter((c) => c.state === 'waiting'), fresh: all.filter((c) => c.state === 'done' && !c.confirmed && BigInt(c.id) > after && BigInt(c.id) <= BigInt(latest)) }
+    return { active, used, latest, advised, waiting: all.filter((c) => c.state === 'waiting'), written: all.filter((c) => c.undoable && !c.confirmed && Date.parse(c.at) > Date.now() - UNSEEN_DAYS * 86_400_000), fresh: all.filter((c) => c.state === 'done' && !c.confirmed && BigInt(c.id) > after && BigInt(c.id) <= BigInt(latest)) }
   })
   /** AI 給的連結裡是一份加密的提議；看得到那張表、自己也能做的人才打得開。真的要做時，畫面呼叫平常動手時的那個功能。 */
   app.post('/api/databases/:db/ai-asks/open', { schema: { body: object({ ask: { type: 'string', pattern: '^[\\w-]{40,100000}$' } }, ['ask']) } }, async (req): Promise<Ask> => {
@@ -46,6 +42,8 @@ export const changeRoutes = ({ pool, platform, memberKeys, app, databases, CONFL
     if (asked.about !== 'fields' && !table.can.delete) throw new UserError('你不能刪除或救回這張表的資料。', 403)
     return asked
   })
+  /** AI 直接寫入的，本人看過說對，就不再提。 */
+  app.post('/api/databases/:db/ai-changes/:id/seen', accountParams, async (req) => { await load(req); await memberKeys.sawDone(owner(req), req.params.id); return {} })
   app.get('/api/databases/:db/ai-changes/:id', accountParams, async (req) => {
     const { target, cat, change, table, payload } = await proposal(req)
     if (change.state === 'done' && payload && 'undo' in payload) return previewDone(target, cat, table, payload.undo, change)

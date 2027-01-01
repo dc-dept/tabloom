@@ -3,7 +3,7 @@ import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
 import { isBorrowed, KEY_DAYS, type CellValue, type Change, type Field, type FieldEdit, type KeyChange, type KeyPreview, type KeySettings, type Me, type MemberKey, type Row, type Table } from '../../shared/types.ts'
 import { ASK_DAYS, type Ask, type AskBody } from '../../shared/ai/ask.ts'
-import { saveAi } from './aiAccess.ts'
+import { isAuto, saveAi, setAuto } from './aiAccess.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { updateRows } from '../row/changes.ts'
 import { quote, transaction, type Db } from '../db.ts'
@@ -57,28 +57,30 @@ export class MemberKeys {
   /** names 是呼叫的人看得到的表格，編號對應名稱；看不到的不列出來。user 是 null 時列出這個資料庫每個人的。 */
   async list(database: string, user: string | null, names: ReadonlyMap<string, string>): Promise<MemberKey[]> {
     const { rows } = await this.#db.query<Omit<MemberKey, 'tables'> & { oids: string[] }>(
-      `select k.id::text, k.name, k.tables::text[] as oids, k.can_write as write, k.can_create as create, to_json(k.used_at) #>> '{}' as "usedAt", to_json(k.expires_at) #>> '{}' as "expiresAt", u.email as who
+      `select k.id::text, k.name, k.tables::text[] as oids, k.can_write as write, k.can_create as create, coalesce(u.display -> 'aiAuto', '[]') ? k.id::text as auto, to_json(k.used_at) #>> '{}' as "usedAt", to_json(k.expires_at) #>> '{}' as "expiresAt", u.email as who
          from tabloom.member_keys k join tabloom.users u on u.id = k.user_id
         where k.database_id = $1 and ($2::bigint is null or k.user_id = $2) order by k.id`, [database, user])
     return rows.map(({ oids, who, ...k }) => ({ ...k, tables: oids.flatMap((o) => names.get(o) ?? []), ...(user === null && { who }) }))
   }
 
   /** 金鑰只在建立或更換時出現一次。confirm_writes 現在不看，寫 true 是換回上一版時仍然先確認。 */
-  async add({ database, user }: Owner, { name, write, create }: KeySettings, oids: string[], days: number): Promise<{ token: string }> {
+  async add({ database, user }: Owner, { name, write, create, auto = false }: KeySettings, oids: string[], days: number): Promise<{ token: string }> {
     checkSettings(name, oids, create)
     if (!KEY_DAYS.includes(days)) throw new UserError('請選擇可以用多久。')
     const token = newToken()
-    await this.#db.query(`insert into tabloom.member_keys (database_id, user_id, name, token_hash, tables, can_write, can_create, expires_at, confirm_writes)
-      values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $8), true)`, [database, user, name.trim(), hash(token), oids, write, create, days])
+    const { rows: [made] } = await this.#db.query<{ id: string }>(`insert into tabloom.member_keys (database_id, user_id, name, token_hash, tables, can_write, can_create, expires_at, confirm_writes)
+      values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $8), true) returning id::text`, [database, user, name.trim(), hash(token), oids, write, create, days])
     await saveAi(this.#db, user, 'before')
+    await setAuto(this.#db, user, made!.id, write && auto)
     return { token }
   }
 
-  async change({ database, user }: Owner, id: string, { name, write, create }: KeySettings, oids: string[]) {
+  async change({ database, user }: Owner, id: string, { name, write, create, auto = false }: KeySettings, oids: string[]) {
     checkSettings(name, oids, create)
     const { rowCount } = await this.#db.query('update tabloom.member_keys set name = $4, tables = $5, can_write = $6, can_create = $7, confirm_writes = true where id = $1 and database_id = $2 and user_id = $3',
       [id, database, user, name.trim(), oids, write, create])
     if (!rowCount) throw new UserError(GONE, 404)
+    await setAuto(this.#db, user, id, write && auto)
     // 收回修改的權限時，還沒確認的也不再等。
     if (!write) await this.#db.query(`delete from tabloom.key_changes where key_id = $1 and state = 'waiting'`, [id])
   }
@@ -130,7 +132,7 @@ export class MemberKeys {
 
   // ---- 修改 ----
 
-  /** AI 在背後改的，一筆也先等本人看過；這裡沒有關掉的設定（docs/principles.md 第 5 條）。同一個人的要求在這裡排隊。 */
+  /** AI 在背後改的，先等本人看過；他讓這個 AI 直接寫入時，再用 goAhead 往下做（docs/principles.md 第 5 條）。同一個人的要求在這裡排隊。 */
   async reserve(key: UsedKey, table: string, action: 'insert' | 'update', items: Item[], basis: Basis = {}): Promise<string> {
     return transaction(this.#db, async (tx) => {
       await this.#lock(tx, key, 'can_write')
@@ -231,11 +233,11 @@ export class MemberKeys {
 
   /** 有沒有還能用的金鑰、有沒有等確認的，以及 AI 直接做完的最後一件；還沒寫完的不算。 */
   async pulse({ database, user }: Owner, /** 平台的 AI 不必有金鑰；沒有關掉就要一直問。 */ platform = false) {
-    const { rows: [r] } = await this.#db.query<{ active: boolean; used: boolean; waiting: boolean; latest: string; advised: string | null }>(
-      `select exists (select from tabloom.member_keys where database_id = $1 and user_id = $2 and expires_at > now()) or ($3 and exists (select from tabloom.users where id = $2 and display ->> 'ai' is distinct from 'off')) as active, coalesce(bool_or(state <> 'refused'), false) as used, coalesce(bool_or(state = 'waiting'), false) as waiting,
+    const { rows: [r] } = await this.#db.query<{ active: boolean; used: boolean; waiting: boolean; unseen: boolean; latest: string; advised: string | null }>(
+      `select exists (select from tabloom.member_keys where database_id = $1 and user_id = $2 and expires_at > now()) or ($3 and exists (select from tabloom.users where id = $2 and display ->> 'ai' is distinct from 'off')) as active, coalesce(bool_or(state <> 'refused'), false) as used, coalesce(bool_or(state = 'waiting'), false) as waiting, coalesce(bool_or(state = 'done' and not confirmed and payload is not null and at > now() - make_interval(days => $4)), false) as unseen,
               (select max(id)::text from tabloom.advice where database_id = $1 and user_id = $2) as advised,
               coalesce(max(id) filter (where state = 'done' and not confirmed and (payload is not null or (action = 'create' and table_oid <> 0))), 0)::text as latest
-         from tabloom.key_changes where database_id = $1 and user_id = $2`, [database, user, platform])
+         from tabloom.key_changes where database_id = $1 and user_id = $2`, [database, user, platform, UNSEEN_DAYS])
     return r!
   }
 
@@ -264,6 +266,26 @@ export class MemberKeys {
     if (!rowCount) throw new UserError('這次的修改已經處理過了。', 409)
   }
 
+  /**
+   * 本人讓這個 AI 直接寫入時，不等他就開始寫；confirmed 留著是假的，他看過才算。false 是這次要先等他：
+   * 他沒有打開、剛才關掉了，或寫得太多。調用前先確定是一般的表、沒有疑問。
+   */
+  async goAhead(key: UsedKey, id: string, rows: number): Promise<boolean> {
+    if (rows > AUTO_AT_ONCE) return false
+    return transaction(this.#db, async (tx) => {
+      await this.#lock(tx, key, 'can_write')
+      if (!await isAuto(tx, key.me.id, key.platform ? 'platform' : key.id)) return false
+      const { rows: [n] } = await tx.query<{ rows: number }>(`select coalesce(sum(rows), 0)::int as rows from tabloom.key_changes where user_id = $1 and action <> 'create' and state in ('done', 'undone') and not confirmed and at > now() - interval '1 hour'`, [key.me.id])
+      if (n!.rows + rows > AUTO_AN_HOUR) return false
+      const { rowCount } = await tx.query(`update tabloom.key_changes set state = 'done' where id = $1 and state = 'waiting'`, [id])
+      return rowCount === 1
+    })
+  }
+
+  async sawDone({ database, user }: Owner, id: string) {
+    await this.#db.query(`update tabloom.key_changes set confirmed = true where id = $3 and database_id = $1 and user_id = $2 and state = 'done'`, [database, user, id])
+  }
+
   /** 還沒決定時換掉內容；已經同意或退回的不能再改。 */
   async revise({ database, user }: Owner, id: string, items: Item[], { letter, sources }: Basis) {
     const { rowCount } = await this.#db.query(`update tabloom.key_changes set payload = $4 where id = $3 and database_id = $1 and user_id = $2 and state = 'waiting'`,
@@ -281,6 +303,11 @@ function checkSettings(name: string, oids: string[], create: boolean) {
   if (!name.trim()) throw new UserError('請輸入給哪個 AI 用，例如「我的助理」。')
   if (!oids.length && !create) throw new UserError('請至少選一張表格。')
 }
+
+/** AI 直接寫入的，本人沒說對也沒改回去時，提醒幾天。 */
+export const UNSEEN_DAYS = 7
+/** 一次、一小時最多直接寫入幾筆；超過的先等本人看過，免得寫錯時改了一大片。 */
+const AUTO_AT_ONCE = 50, AUTO_AN_HOUR = 300
 
 /** 編號對應名稱。 */
 export async function tableNames(db: Db, cat: Catalog): Promise<Map<string, string>> {

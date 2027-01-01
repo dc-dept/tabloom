@@ -11,13 +11,16 @@ import { AiWork } from './AiWork.tsx'
 const when = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 const day = (at: string) => new Date(at).toLocaleDateString('zh-TW')
 const lasts = (days: number) => (days === 365 ? '一年' : `${days} 天`)
-export const canText = (k: Pick<MemberKey, 'write' | 'create'>) => ['查', ...(k.write ? ['新增與修改'] : []), ...(k.create ? ['建表'] : [])].join('、')
+export const canText = (k: Pick<MemberKey, 'write' | 'create' | 'auto'>) => ['查', ...(k.write ? [k.auto ? '新增與修改（一般的表直接寫入）' : '新增與修改'] : []), ...(k.create ? ['建表'] : [])].join('、')
 export const untilText = (k: MemberKey) => (new Date(k.expiresAt) < new Date() ? '已經到期' : `${day(k.expiresAt)} 到期`)
+/** 預設關著；平台的 AI 也用同一句。 */
+export const AUTO = '一般的表直接寫入，不用等我按'
+export const AUTO_HINT = '寫好會告訴你，不對就按「改回去」。重要的表、有疑問的、一次很多筆的，還是先等你按「對」。'
 const EMPTY: KeySettings = { name: '', tables: [], write: false, create: false }
 
 /** 每個人都能開自己的金鑰，讓 AI 用自己的權限做事；能做什麼由本人勾選。 */
 export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }: { database: Database; tables: Table[]; onReview: (c: KeyChange) => void; onChanged: (table: string | null) => Promise<void>; onClose: () => void }) {
-  const [data, setData] = useState<{ keys: MemberKey[]; changes: KeyChange[]; canCreate: boolean } | null>(null)
+  const [data, setData] = useState<{ keys: MemberKey[]; changes: KeyChange[]; canCreate: boolean; canAuto: boolean } | null>(null)
   const [form, setForm] = useState<KeySettings>(EMPTY)
   const [days, setDays] = useState(90)
   const [editing, setEditing] = useState<MemberKey | null>(null)
@@ -51,8 +54,10 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
           <fieldset className="rule-kinds">
             <legend>它可以做什麼？</legend>
             <label className="toggle"><input type="checkbox" checked disabled /><span>查資料</span></label>
-            <label className="toggle"><input type="checkbox" checked={form.write} disabled={!writable && !form.write} onChange={(e) => setForm({ ...form, write: e.target.checked })} />
+            <label className="toggle"><input type="checkbox" checked={form.write} disabled={!writable && !form.write} onChange={(e) => setForm({ ...form, write: e.target.checked, auto: false })} />
               <span>新增與修改資料<span className="hint">{writable ? '先列出要改什麼，你按「對」才會改；也能提議調整欄位' : '你自己只能檢視，所以它也不能修改'}</span></span></label>
+            {form.write && data?.canAuto && <label className="toggle"><input type="checkbox" checked={!!form.auto} onChange={(e) => setForm({ ...form, auto: e.target.checked })} />
+              <span>{AUTO}<span className="hint">{AUTO_HINT}</span></span></label>}
             <label className="toggle"><input type="checkbox" checked={form.create} disabled={!data?.canCreate && !form.create} onChange={(e) => setForm({ ...form, create: e.target.checked })} />
               <span>建立新表<span className="hint">{data && !data.canCreate ? '你自己不能建立新表，所以它也不能' : '新表先是草稿，只有你看得到；你看過再變成正式'}</span></span></label>
             <Hint>不管怎麼勾，它都不能刪除欄位或改同事看得到什麼。刪除資料、改欄位、分享，一律要你看過再按。</Hint>
@@ -77,7 +82,7 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
         {data?.keys.map((k) => (
           <li key={k.id}>
             <span className="what">{k.name}<span className="hint">可以{canText(k)}：{k.tables.length ? k.tables.join('、') : '還沒有表格'}<br />{untilText(k)}　{k.usedAt ? `上次使用 ${when.format(new Date(k.usedAt))}` : '還沒用過'}</span></span>
-            <button className="link" aria-label={`更改「${k.name}」可以做什麼`} title={k.tables.join('、')} onClick={() => { setShown(null); setMessage(''); setForm({ name: k.name, tables: k.tables, write: k.write, create: k.create }); setEditing(k) }}>更改</button>
+            <button className="link" aria-label={`更改「${k.name}」可以做什麼`} title={k.tables.join('、')} onClick={() => { setShown(null); setMessage(''); setForm({ name: k.name, tables: k.tables, write: k.write, create: k.create, auto: !!k.auto }); setEditing(k) }}>更改</button>
             <RemoveButton label={`更換「${k.name}」的金鑰`} text={hosted ? '延長' : '換新金鑰'} confirm={hosted ? `從今天起再用${lasts(days)}，確定？` : `舊的馬上失效，新的可以用${lasts(days)}，確定？`} action={async () => {
               const { token } = await account.renewMyKey(database.id, k.id, days)
               stop(); setMessage(hosted ? `「${k.name}」可以繼續用${lasts(days)}。` : ''); if (!hosted) setShown({ key: k, token })
