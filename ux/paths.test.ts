@@ -3382,6 +3382,32 @@ test('手機上色：好幾個條件都符合才上色，接著先備好快到�
   } finally { await page.context().close(); await world.close() }
 })
 
+test('打了字沒勾就按「選好了」：剛好有就選起來，沒有就留著字說還沒挑', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('專案', { exact: true }).click()
+    await page.getByRole('button', { name: '篩選', exact: true }).click()
+    await page.locator('.field-choices').getByRole('button', { name: '狀態' }).click()
+    const typed = page.locator('.popover').getByRole('combobox').last(), list = page.locator('.choices'), done = list.getByRole('button', { name: '選好了' })
+    await typed.click()
+    // 只打一部分、或根本沒有的，字都留著，不會當成沒選。
+    await typed.fill('中'); await done.click()
+    await list.getByText('「中」還沒挑好，請點下面一個').waitFor()
+    await typed.fill('沒有這種'); await done.click()
+    await list.getByRole('alert').getByText('「沒有這種」').waitFor()
+    expect(await typed.inputValue()).toBe('沒有這種')
+    await typed.fill('進行中'); await done.click()
+    await list.waitFor({ state: 'detached' })
+    await page.getByText('共 3 筆').waitFor()
+    // 已經選的再打一次，不會變成取消；接著多選一個，兩個都在。
+    await typed.click(); await typed.fill('進行中'); await done.click(); await list.waitFor({ state: 'detached' })
+    await typed.click(); await typed.fill('暫停'); await done.click(); await list.waitFor({ state: 'detached' })
+    await page.getByText('共 4 筆').waitFor()
+  } finally { await page.context().close(); await world.close() }
+})
+
 test('手機整理清單：篩選直接勾好幾個，點條件的文字是打開來改，數字先排大的', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機整理清單：各部門還沒到貨多少錢')!.before!(world.call, world.pool)
