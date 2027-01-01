@@ -1,0 +1,64 @@
+// AI 想做的事：先列出來給本人看，本人按「對」以後，畫面呼叫的就是他自己動手時用的那些功能。
+import type { EditableKind, FieldKind } from '../table/kinds.ts'
+
+export type FieldAsk =
+  | { do: 'add'; field: string; kind: EditableKind; options?: string[]; linkTable?: string }
+  | { do: 'rename'; field: string; to: string }
+  | { do: 'kind'; field: string; kind: EditableKind }
+  /** 只加選項、改選項的名稱；拿掉選項會動到已填的資料，由本人在畫面上做。 */
+  | { do: 'options'; field: string; add?: string[]; rename?: { from: string; to: string }[] }
+
+/** rows 是最近刪除的資料的編號。 */
+export type AskBody = ({ table: string } & ({ about: 'fields'; changes: FieldAsk[] } | { about: 'restore'; rows: string[] })) | ShareBody
+/** 分享給誰：填好邀請的畫面，由本人按。tables 是只給看這幾張，沒有寫就是全部；day 是可以用到哪一天。 */
+export interface ShareBody { about: 'share'; people: string[]; access: 'view' | 'edit'; tables?: string[]; day?: string }
+/** key 是哪一個 AI；until 是連結到什麼時候有效。 */
+export type Ask = AskBody & { key: string; until: string }
+export type FieldAsks = Extract<Ask, { about: 'fields' }>
+export type RestoreAsk = Extract<Ask, { about: 'restore' }>
+export type ShareAsk = Extract<Ask, { about: 'share' }>
+
+export const ASK_DAYS = 7
+export const MAX_ASKS = 20
+
+interface Known { name: string; kind: FieldKind; options?: string[] | null }
+
+/**
+ * 連結可能過幾天才打開，也可能打開兩次：照現在的欄位，看這一項是還沒做、已經是這樣，還是做不了了。
+ * 依序看，前面改過的名稱後面認得。
+ */
+export function standing(changes: FieldAsk[], fields: Known[]): ('open' | 'done' | 'gone')[] {
+  const now = new Map(fields.map((f) => [f.name, f]))
+  return changes.map((c) => {
+    const f = now.get(c.field)
+    if (c.do === 'add') {
+      if (f) return f.kind === c.kind ? 'done' : 'gone'
+      now.set(c.field, { name: c.field, kind: c.kind, options: c.options ?? [] })
+      return 'open'
+    }
+    if (c.do === 'rename') {
+      if (!f) return now.has(c.to) ? 'done' : 'gone'
+      if (now.has(c.to)) return 'gone'
+      now.delete(c.field); now.set(c.to, { ...f, name: c.to })
+      return 'open'
+    }
+    if (!f) return 'gone'
+    if (c.do === 'kind') {
+      if (f.kind === c.kind) return 'done'
+      now.set(c.field, { ...f, kind: c.kind })
+      return 'open'
+    }
+    if (f.kind !== 'select' && f.kind !== 'multi') return 'gone'
+    const had = f.options ?? [], next = optionsAfter(c, had)
+    if (next.length === had.length && next.every((o) => o.was === o.name)) return 'done'
+    now.set(c.field, { ...f, options: next.map((o) => o.name) })
+    return 'open'
+  })
+}
+
+/** 改完以後全部的選項；已經改過名稱、已經有的不重複。 */
+export function optionsAfter({ add = [], rename = [] }: Extract<FieldAsk, { do: 'options' }>, had: string[]): { name: string; was?: string }[] {
+  const to = new Map(rename.filter((r) => had.includes(r.from) && !had.includes(r.to)).map((r) => [r.from, r.to]))
+  const kept = had.map((o) => ({ name: to.get(o) ?? o, was: o }))
+  return [...kept, ...[...new Set(add)].filter((a) => !kept.some((k) => k.name === a)).map((name) => ({ name }))]
+}

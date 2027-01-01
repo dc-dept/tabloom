@@ -62,6 +62,7 @@ import { AutomatedNote, AutomationDialog } from './notify/AutomationDialog.tsx'
 import { AccountsDialog } from './ai/AccountsDialog.tsx'
 import { ProgramsDialog, useProgramDuties } from './ai/ProgramsDialog.tsx'
 import { MyKeysDialog } from './ai/MyKeysDialog.tsx'
+import { AskDialog } from './ai/Ask.tsx'
 import { ReviewDialog } from './ai/ReviewChange.tsx'
 import { AiCells } from './ai/AiCells.tsx'
 import { AcceptInvite, Login } from './account/SignIn.tsx'
@@ -321,7 +322,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   // 提醒從左上角打開；記住它的話，處理完再按表格名稱會看到一張空的表。
   useEffect(() => { if (id && table && place.table === table.name && !view?.config.remind && !touring) rememberView(table.name, view?.id) }, [id, table?.name, place.table, view?.id])
   // 從 AI 給的連結來確認時，先收起開著的視窗，寫入後直接看得到結果。
-  useEffect(() => { if (reviewing ?? place.ai) setModal(null) }, [reviewing, place.ai])
+  useEffect(() => { if (reviewing ?? place.ai ?? place.change) setModal(null) }, [reviewing, place.ai, place.change])
   // 能建立表格的人第一次進來，先看能得到什麼；從連結打開某張表的人直接看那張表。
   const [skipped, setSkipped] = useState(() => welcomed() || !!place.table)
   const greeting = !!current?.canCreateTables && (!current.tables.length || !skipped) && !pasting && !asking && !relating && !away
@@ -406,7 +407,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   /** 導讀走到哪裡；全部走完就沒有了。 */
   const tourAt = useRef<TourAt | null>(null)
   // 從連結來看某一筆、某個畫面的人，先讓他把事情做完；之後回到首頁才帶。
-  const [fetched] = useState(() => !!place.view || place.row !== undefined || place.answer !== undefined || away || !!place.ai)
+  const [fetched] = useState(() => !!place.view || place.row !== undefined || place.answer !== undefined || away || !!place.ai || !!place.change)
   const seeing = !!table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && place.together === undefined
   /** 導讀換畫面時不另外留紀錄，按一次「上一頁」就回到原本的地方。 */
   const jump = (hash: string) => { history.replaceState({ tour: true }, '', hash || '#'); dispatchEvent(new HashChangeEvent('hashchange')) }
@@ -686,6 +687,8 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           onClose={(changed) => { setReviewing(null); if (changed) setImported((n) => n + 1); if (place.ai) go(id, place.table) }}
           onRefused={(done) => { if (doing) setOutcome({ text: done }); else if (table) arrive(id!, table.name, null, done); setImported((n) => n + 1) }}
           onDone={async (name, undo, done) => { arrive(id!, name, undo, done); await reload(); setImported((n) => n + 1); go(id, name) }} />}
+        {current && place.change && <AskDialog key={place.change} ask={place.change} tables={current.tables} onPart={reload} onShare={({ people, access, tables: see, day, key: by }) => { go(id, place.table); setInviting({ emails: people, access, by, ...(see && { see }), ...(day && { day }) }); setModal('members') }} onClose={() => go(id, place.table)}
+          onDone={(name, undo, done) => { arrive(id!, name, undo, done); go(id, name); void reload(); setImported((n) => n + 1) }} />}
         {modal === 'credentials' && (
           <Dialog title="更換我的資料庫帳號" onClose={close}>
             <CredentialsForm database={database!} onSaved={async () => { close(); await reloadDatabases(); await reload() }} />

@@ -187,7 +187,7 @@ test('平台的 AI 只能用本人勾選過的表格與動作', async () => {
   // 沒有勾選的不能做；平台不帶使用者來看時，列出全部的工具。
   const names = async (headers = {}) => (await rpc('tools/list', {}, headers)).json().result.tools.map((t: { name: string }) => t.name)
   const can = ['list_tables', 'query_table', 'get_row', 'list_changes', 'check_answer', 'tell_keeper']
-  const more = ['add_rows', 'update_rows', 'create_table', 'list_doubts', 'suggest_fixes']
+  const more = ['add_rows', 'update_rows', 'create_table', 'change_fields', 'restore_rows', 'share_with', 'list_doubts', 'suggest_fixes']
   expect([(await names()).toSorted(), await names({ 'x-person': 'amy' })]).toEqual([[...can, ...more].toSorted(), can])
   const count = async () => (await pool.query(`select (select count(*)::int from ${SCHEMA}.open) as rows, (select count(*)::int from tabloom.key_changes) as changes`)).rows[0]
   const was = await count()

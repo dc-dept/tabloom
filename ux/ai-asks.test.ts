@@ -1,0 +1,85 @@
+import type { Browser } from 'playwright-core'
+import { afterAll, beforeAll, expect, test } from 'vitest'
+import { launch, newWorld } from './world.ts'
+
+// AI 提議調整欄位：打開連結就看得到每一項與影響到誰，按一下「對」才改；和自己動手改的結果一樣。
+let browser: Browser
+beforeAll(async () => { browser = await launch() }, 60_000)
+afterAll(() => browser?.close())
+
+test.each([['電腦', false], ['手機', true]] as const)('%s：看過影響、按一下就改好，原文留著；再打開說已經改好了', { timeout: 60_000 }, async (device, phone) => {
+  const w = await newWorld({ demo: false })
+  await w.call('POST', '/tables', { name: '零件', fields: [{ name: '品名', kind: 'text' }, { name: '單價', kind: 'text' }, { name: '狀態', kind: 'select', options: ['使用中', '停用'] }] })
+  for (const [品名, 單價] of [['馬達', '1200'], ['齒輪', '再議']]) await w.call('POST', '/tables/零件/rows', { values: { 品名, 單價, 狀態: '停用' } })
+  const { token } = await w.call('POST', '/my-keys', { name: '我的助理', tables: ['零件'], write: true, create: false, days: 30 }) as { token: string }
+  const { link } = await w.call('POST', '/tables/零件/fields', { changes: [{ do: 'add', field: '安全庫存', kind: 'number' }, { do: 'rename', field: '品名', to: '零件名稱' }, { do: 'kind', field: '單價', kind: 'number' },
+    { do: 'options', field: '狀態', options: ['打樣'], rename: [{ from: '停用', to: '停產' }] }] }, token) as { link: string }
+  const page = await w.open(browser, { home: true, phone })
+  page.setDefaultTimeout(12_000)
+  const columns = async () => (await w.pool.query(`select column_name as n from information_schema.columns where table_name = '零件' and table_schema = current_schema() order by 1`)).rows.map((r) => r.n as string)
+  const before = await columns()
+  try {
+    const visit = () => page.evaluate((to) => { location.hash = to }, link.split('#')[1]!)
+    await visit()
+    const dialog = page.locator('dialog', { hasText: '「我的助理」想調整「零件」的欄位' })
+    await dialog.getByText('有 1 筆看不懂，例如「再議」').waitFor()
+    await expect.poll(() => dialog.getByText('正在找誰在用這一欄').count()).toBe(0)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/asks-${device}.png` })
+    expect(await columns()).toEqual(before)
+    await dialog.getByRole('button', { name: '4 項都對' }).click()
+    await page.getByText('「零件」的欄位改好了 4 項').waitFor()
+    expect((await w.pool.query('select 零件名稱, 單價::int as 單價, 狀態, 安全庫存, "單價（原文）" from 零件 order by id')).rows).toEqual([
+      { 零件名稱: '馬達', 單價: 1200, 狀態: '停產', 安全庫存: null, '單價（原文）': null }, { 零件名稱: '齒輪', 單價: null, 狀態: '停產', 安全庫存: null, '單價（原文）': '再議' }])
+    await visit()
+    await dialog.getByText('都已經改好了').waitFor()
+    expect(await dialog.getByRole('button', { name: /對$/ }).count()).toBe(0)
+  } finally { await page.context().close(); await w.close() }
+})
+
+test.each([['電腦', false], ['手機', true]] as const)('%s：AI 找到刪掉的資料，按一下就救回，可以復原；再打開說已經救回', { timeout: 60_000 }, async (device, phone) => {
+  const w = await newWorld({ demo: false })
+  await w.call('POST', '/tables', { name: '客戶', fields: [{ name: '名稱', kind: 'text' }] })
+  const ids: string[] = []
+  for (const 名稱 of ['大成', '永新', '宏達']) ids.push((await w.call('POST', '/tables/客戶/rows', { values: { 名稱 } }) as { id: string }).id)
+  await w.call('POST', '/tables/客戶/changes', { remove: ids.slice(0, 2) })
+  const { token } = await w.call('POST', '/my-keys', { name: '我的助理', tables: ['客戶'], write: true, create: false, days: 30 }) as { token: string }
+  const { link } = await w.call('POST', '/tables/客戶/restore', { ids: ids.slice(0, 2) }, token) as { link: string }
+  const page = await w.open(browser, { home: true, phone })
+  page.setDefaultTimeout(12_000)
+  const names = async () => (await w.pool.query('select 名稱 as n from 客戶 order by id')).rows.map((r) => r.n as string)
+  try {
+    const visit = () => page.evaluate((to) => { location.hash = to }, link.split('#')[1]!)
+    await visit()
+    const dialog = page.locator('dialog', { hasText: '「我的助理」想救回「客戶」刪掉的資料' })
+    await dialog.getByText('大成').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/rescue-${device}.png` })
+    expect(await names()).toEqual(['宏達'])
+    await dialog.getByRole('button', { name: '2 筆都對' }).click()
+    await page.getByText('2 筆已經救回來了').waitFor()
+    expect(await names()).toEqual(['大成', '永新', '宏達'])
+    await visit()
+    await dialog.getByText('已經救回，或超過 7 天了。').waitFor()
+    await dialog.getByRole('button', { name: '關閉' }).click()
+    await page.getByRole('button', { name: '復原', exact: true }).click()
+    await expect.poll(names).toEqual(['宏達'])
+  } finally { await page.context().close(); await w.close() }
+})
+
+test.each([['電腦', false], ['手機', true]] as const)('%s：AI 填好邀請的畫面，按之前誰都看不到；只給看選好的那張', { timeout: 60_000 }, async (device, phone) => {
+  const w = await newWorld({ demo: false })
+  for (const name of ['零件', '薪資']) await w.call('POST', '/tables', { name, fields: [{ name: '名稱', kind: 'text' }] })
+  const { token } = await w.call('POST', '/my-keys', { name: '我的助理', tables: ['零件'], write: true, create: false, days: 30 }) as { token: string }
+  const { link } = await w.call('POST', '/share', { people: ['bob@example.com'], access: 'edit', tables: ['零件'], until: '2099-03-31' }, token) as { link: string }
+  const page = await w.open(browser, { home: true, phone })
+  page.setDefaultTimeout(12_000)
+  const people = async () => (await w.call('GET', '/members') as { members: { email: string; access: string; until: string | null; limits: { table: string; hidden?: boolean }[] }[] }).members.filter((m) => m.email === 'bob@example.com')
+  try {
+    await page.evaluate((to) => { location.hash = to }, link.split('#')[1]!)
+    const dialog = page.locator('dialog', { hasText: '「我的助理」幫你填好了' })
+    await dialog.getByText('bob@example.com').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/share-${device}.png` })
+    expect(await people()).toEqual([])
+    await dialog.locator('button.primary').click()
+    await expect.poll(async () => (await people()).map((m) => [m.access, m.until?.slice(0, 7), m.limits.map((l) => [l.table, l.hidden])])).toEqual([['edit', '2099-03', [['薪資', true]]]])
+  } finally { await page.context().close(); await w.close() }
+})

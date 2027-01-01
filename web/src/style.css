@@ -192,6 +192,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .ai-list dd { margin: 0; min-width: 0; font-variant-numeric: tabular-nums; }
 .ai-list del, .ai-list p.quote, .ai-state { color: var(--muted); }
 .ai-gap { margin-left: 12px; font-size: 13px; white-space: nowrap; }
+.ask-option:not(:last-child) { margin-right: 16px; }
 .ai-list p { margin: 0; font-size: 13px; }
 .ai-list .quote mark { padding: 0 2px; border-radius: 3px; background: var(--accent-soft); color: var(--text); font-weight: 600; }
 .ai-list .edit-value { display: inline; width: auto; min-height: 0; padding: 0 4px; border: 0; border-bottom: 1px dashed var(--muted); border-radius: 0; background: var(--warn-soft); color: inherit; font: inherit; font-weight: 600; text-align: left; white-space: pre-line; }

@@ -7,10 +7,12 @@ import { readAdvice, todoList, type AdviceInput } from './advice.ts'
 import { addMatch, findKeys, grantOf, isProgramToken, MAX_ROWS, ProblemsError, putRows, readBatch, type Sent, type UsedProgram } from './programs.ts'
 import { isMemberToken, repeated, unusedLines, suspicious, readItems, type RowInput, type UsedKey } from './assistant.ts'
 import { PLAIN } from '../../shared/account/theme.ts'
+import { isEmail } from '../../shared/account/people.ts'
+import { readAsks } from './asks.ts'
 import { aiState, everywhere, startAi } from './aiAccess.ts'
 import { applyChange } from '../row/changes.ts'
 import { Catalog, forMe } from '../table/catalog.ts'
-import { adviceInput, changesInput, find, getRecord, listTables, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, type Caller, type ChangesInput, type DataQuery, type TableInput, type TellInput } from './data.ts'
+import { adviceInput, changesInput, fieldsInput, find, isDate, rescueInput, shareInput, getRecord, listTables, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, type Caller, type ChangesInput, type DataQuery, type FieldInput, type ShareInput, type TableInput, type TellInput } from './data.ts'
 import { transaction, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
 import { listChanges } from './changed.ts'
@@ -23,7 +25,7 @@ import * as schemaOps from '../table/schema.ts'
 import { careOf } from '../care/care.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
 import { checkRefs, hasRefs } from '../access/seen.ts'
-import { tableOid } from '../row/trash.ts'
+import { DAYS, tableOid } from '../row/trash.ts'
 import { type Touched, object } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
@@ -88,7 +90,7 @@ export const outsideRoutes = ({
   const stranger = (reason: UserError): Caller => {
     const no = async (): Promise<never> => { throw reason }
     // 知道是誰、只是還沒開放，不算出錯：問有哪些表格時告訴他怎麼開放。
-    return { can: { write: true, create: true, history: true, tell: true }, platform: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), sort: no, read: no, save: no, create: no, doubts: no, advise: no, changes: no, tell: no }
+    return { can: { write: true, create: true, history: true, tell: true }, platform: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), sort: no, read: no, save: no, create: no, reshape: no, rescue: no, share: no, doubts: no, advise: no, changes: no, tell: no }
   }
   /** AI 與其他系統查過的表，也算有人用。 */
   const counted = (cat: Catalog, db: string, user: string | null) => { cat.used = (table) => idle.opened(db, table, user); return cat }
@@ -112,7 +114,7 @@ export const outsideRoutes = ({
     if (mine) return personal(mine)
     // 這種金鑰不屬於任何人，所以沒有個人的設定，也只能查。
     const { pool: target, schema, database, key } = shared!
-    return { can: { write: false, create: false, history: false, tell: false }, personal: false, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) },
+    return { can: { write: false, create: false, history: false, tell: false }, personal: false, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, reshape: refused, rescue: refused, share: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) },
       read: async (run) => {
         const cat = counted(forMe(await Catalog.load(target, schema, metaOf(pool, database, '0', key)), '0'), database, null)
         // 金鑰不是某個人，所以不給同事的 email。
@@ -150,7 +152,7 @@ export const outsideRoutes = ({
     return { can: { write: false, create: p.create, history: true, tell: false }, personal: false, program: true, read, names,
       changes: (name, q) => read(async (reader) => listChanges(reader, names(name), q, history, trash, { ...who, every: await databases.owner(database) === me.id }, me.email)),
       save: no('程式用的金鑰請改用 PUT /api/v1/tables/{表名}/rows：有就更新，沒有就新增，重送也不會變兩筆。'),
-      tell: no('程式用的金鑰不能回報問題，請本人在 tabloom 處理。'), doubts: no(NOT_ALLOWED), advise: no(NOT_ALLOWED),
+      tell: no('程式用的金鑰不能回報問題，請本人在 tabloom 處理。'), doubts: no(NOT_ALLOWED), advise: no(NOT_ALLOWED), reshape: no('程式不能調整欄位，請本人在 tabloom 的表格上做。'), rescue: no('程式不能救回刪掉的資料，請本人在 tabloom 那張表的「最近刪除的資料」救回。'), share: no('程式不能分享，請本人在 tabloom 的「邀請同事、設定權限」做。'),
       put: async (name, sent) => {
         const grant = grantOf(p, name), params = { db: database, table: grant.table }
         const batch = await read(async ({ db, cat }) => readBatch(db as pg.PoolClient, cat, at(cat, grant.table), grant, sent))
@@ -251,6 +253,9 @@ export const outsideRoutes = ({
       }),
       save: key.write ? (name, action, input, original) => checked(input, () => saveFor(key, name, action, input, original)) : refused,
       create: key.create ? (input) => checked(input, () => createFor(key, input)) : refused,
+      reshape: key.write ? (name, changes) => reshapeFor(key, read, name, changes) : refused,
+      rescue: key.write ? (name, ids) => rescueFor(key, read, name, ids) : refused,
+      share: key.write ? (input) => shareFor(key, read, input) : refused,
       doubts: key.write ? (name) => doubtsFor(key, read, name) : refused,
       advise: key.write ? (name, list) => checked(list, () => adviseFor(key, name, list)) : refused }
   }
@@ -279,6 +284,40 @@ export const outsideRoutes = ({
     const unseen = list.flatMap((x, i) => (x.saved.unseen || x.saved.stray ? [`第 ${i + 1} 項`] : []))
     return { message: `已經把 ${list.length} 項建議放到本人的「要處理的」，資料還沒有改，請本人打開 link 逐項決定。${unseen.length ? `${unseen.join('、')}的依據裡找不到你建議的內容，或寫的是別的編號，畫面上會提醒本人；抄錯了請重新提，沒有依據請改用 ask。` : ''}`, link: todoLink(database) }
   }
+
+  /** AI 想調整欄位：先確定做得到，再給本人一個連結；這裡什麼都不改，也不用另外存。 */
+  const reshapeFor = async (key: UsedKey, read: Caller['read'], name: string, input: FieldInput[]) => read(async ({ db, cat }) => {
+    const { changes, notes } = await readAsks(db, cat, name, input)
+    return { state: 'waiting', message: `還沒有改。請把 link 給本人，他打開會看到這 ${changes.length} 項與影響到哪些地方，按「對」才會改。不需要再送一次。${notes.join('')}`, link: linkTo(key.database, name, { change: memberKeys.sealAsk(key, { about: 'fields', table: name, changes }) }) }
+  })
+
+  /** AI 幫忙找刪掉的資料：看得到的和本人在「最近刪除的資料」一樣；要救哪幾筆由本人看過再按。 */
+  const rescueFor = async (key: UsedKey, read: Caller['read'], name: string, ids?: string[]) => read(async ({ db, cat }) => {
+    const { database, me } = key, table = find(cat, name)
+    if (!table.can.delete || !table.restorable) throw new UserError(`「${name}」刪掉的資料，本人在這裡救不回來。`, 403)
+    const kept = await trash.keeping(db, cat, table, { database, user: me.id, every: await databases.owner(database) === me.id }, me.email)
+    if (!ids) return { summary: kept.length ? `「${name}」最近 ${DAYS} 天刪掉、還救得回來的有 ${kept.length} 筆${kept.length >= 100 ? '以上，這裡列出最近的 100 筆' : ''}，最近刪的在前面。要救回時，把 id 寫在 ids 再叫一次。` : `「${name}」沒有本人救得回來的資料。只有 ${DAYS} 天內刪掉的救得回來；別人刪的，請問他或管理者。`,
+      rows: kept.map((k) => ({ id: k.row, name: k.name, deletedAt: k.deletedAt, ...(k.by && { by: k.by }) })) }
+    // 同一個編號刪過兩次時，救最近的那一次。
+    const found = [...new Set(ids)].map((id) => ({ id, kept: kept.find((k) => k.row === id) })), lost = found.filter((f) => !f.kept).map((f) => f.id)
+    if (lost.length) throw new UserError(`這幾個 id 不在「${name}」救得回來的清單裡：${lost.slice(0, 20).join('、')}。先不寫 ids 叫一次，照列出的 id 寫。`, 404)
+    return { state: 'waiting', message: `還沒有救回。請把 link 給本人，他打開會看到這 ${found.length} 筆，按「對」才會救回，當時一起刪掉的也會跟著回來。不需要再送一次。`, link: linkTo(database, name, { change: memberKeys.sealAsk(key, { about: 'restore', table: name, rows: found.map((f) => f.kept!.id) }) }) }
+  })
+
+  /** AI 想分享給同事：填好邀請的畫面，由本人看過再按。已經在用的人看得到什麼不從這裡改，免得少看到原本有的。 */
+  const shareFor = async (key: UsedKey, read: Caller['read'], { people, access, tables, until }: ShareInput) => read(async ({ cat }) => {
+    const { database, me } = key
+    if (await databases.owner(database) !== me.id) throw new UserError('只有這個資料庫的管理者能分享，本人不是。請本人告訴管理者。', 403)
+    const to = [...new Set(people.map((p) => p.trim().toLowerCase()))], wrong = to.filter((p) => !isEmail(p))
+    if (wrong.length) throw new UserError(`${wrong.map((w) => `「${w}」`).join('、')}不是 email。請先問對話的人是哪一位。`)
+    if (to.includes(me.email)) throw new UserError('不能分享給本人。')
+    for (const t of tables ?? []) find(cat, t)
+    if (until !== undefined && (!isDate(until) || until < new Date().toISOString().slice(0, 10))) throw new UserError('until 要寫今天以後的日期，例如 2027-03-31。')
+    const { members, groups } = await databases.members(database, me.id), using = new Set([...members.map((m) => m.email), ...groups.flatMap((g) => g.people.map((p) => p.email))]), had = to.filter((p) => using.has(p))
+    if (tables && had.length) throw new UserError(`${had.join('、')}已經在用了，要改他看得到哪些表，請本人在「邀請同事、設定權限」的「已經在用的人」改。`, 409)
+    return { state: 'waiting', message: `還沒有分享。請把 link 給本人，打開是填好的邀請畫面，他看過再按才會分享。${had.length ? `${had.join('、')}已經在用了，按了會改成「${access === 'edit' ? '可以改' : '可以看'}」。` : ''}不需要再送一次。`,
+      link: linkTo(database, '', { change: memberKeys.sealAsk(key, { about: 'share', people: to, access, ...(tables && { tables: [...new Set(tables)] }), ...(until && { day: until }) }) }) }
+  })
 
   /** AI 照題目填好的，先放著等維護的人確認；只收負責那張表的人的 AI 送來的。 */
   const receiveFor = async ({ database, me, tables }: UsedKey, { table: name, set, filled = [] }: TellInput) => {
@@ -420,6 +459,12 @@ export const outsideRoutes = ({
   app.get<{ Params: { table: string; id: string } }>('/api/v1/tables/:table/rows/:id', { config: open },
     async (req, reply) => { const c = await callerAt(req, reply), table = c.names?.(req.params.table) ?? req.params.table; return c.read((r) => getRecord(r, table, req.params.id)) })
 
+  app.post<{ Params: { table: string }; Body: { changes: FieldInput[] } }>('/api/v1/tables/:table/fields', { config: open, schema: { body: fieldsInput } },
+    async (req, reply) => (await callerAt(req, reply)).reshape(req.params.table, req.body.changes))
+  app.post<{ Params: { table: string }; Body: { ids?: string[] } | null }>('/api/v1/tables/:table/restore', { config: open, schema: { body: { ...rescueInput, type: ['object', 'null'] } } },
+    async (req, reply) => (await callerAt(req, reply)).rescue(req.params.table, req.body?.ids))
+  app.post<{ Body: ShareInput }>('/api/v1/share', { config: open, schema: { body: shareInput } },
+    async (req, reply) => (await callerAt(req, reply, { table: req.body.tables?.[0] })).share(req.body))
   app.post<{ Body: CheckRequest }>('/api/v1/answers/check', { config: open, schema: { body: checkInput(true) } },
     async (req, reply) => checkAnswer(await callerAt(req, reply, req.body), req.body))
   app.post<{ Body: TellInput }>('/api/v1/tell', { config: open, schema: { body: tellInput(true) } },

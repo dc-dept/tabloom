@@ -2,6 +2,7 @@ import { PLAIN } from '../../shared/account/theme.ts'
 import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
 import { isBorrowed, KEY_DAYS, type CellValue, type Change, type Field, type FieldEdit, type KeyChange, type KeyPreview, type KeySettings, type Me, type MemberKey, type Row, type Table } from '../../shared/types.ts'
+import { ASK_DAYS, type Ask, type AskBody } from '../../shared/ai/ask.ts'
 import { saveAi } from './aiAccess.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { updateRows } from '../row/changes.ts'
@@ -13,7 +14,7 @@ import { codeField, getRows, holdAdd, holdsAdd, insertRows, similarValues } from
 import { Secrets } from '../secrets.ts'
 
 // 個人金鑰：AI 助理用本人的資料庫帳號做事，能做的是本人當下的權限，再減去沒勾選的。
-// 只能查、新增、修改與建立新表。刪除、改欄位、改權限一律沒有對應的功能。
+// 只能查、新增、修改、建立新表，以及提議調整欄位、救回資料與分享（本人按了才做）。刪除、改每個人看得到什麼一律沒有對應的功能。
 
 const PREFIX = 'tabloom_me_'
 const newToken = () => PREFIX + randomBytes(32).toString('base64url')
@@ -191,6 +192,26 @@ export class MemberKeys {
   /** rows 是本人只同意其中幾筆時，實際寫入的筆數。 */
   async saveUndo(id: string, owner: Owner, undo: Change, sources: string[] | undefined, rows: number) {
     await this.#db.query('update tabloom.key_changes set payload = $2, rows = $3 where id = $1', [id, this.#seal({ undo, sources }, owner), rows])
+  }
+
+  /** 調整欄位、救回資料、分享這類提議不存進資料庫，整份加密放在連結裡：只有本人解得開，改過一個字就打不開。 */
+  sealAsk(key: UsedKey, body: AskBody): string {
+    const until = new Date(Date.now() + ASK_DAYS * 86_400_000).toISOString()
+    return this.#secrets.encrypt(JSON.stringify({ ...body, key: key.name, until, from: key.platform ? null : key.id }), `${key.database}/${key.me.id}/ask`).toString('base64url')
+  }
+
+  /** 送來之後金鑰停用、不能再改，或平台的 AI 關掉了，就不算數。 */
+  async openAsk({ database, user }: Owner, sealed: string): Promise<Ask> {
+    let asked: Ask & { from: string | null }
+    try { asked = JSON.parse(this.#secrets.decrypt(Buffer.from(sealed, 'base64url'), `${database}/${user}/ask`)) as typeof asked } catch {
+      throw new UserError('這個連結不完整，或不是給你的。請再跟 AI 說一次。', 404)
+    }
+    if (Date.parse(asked.until) < Date.now()) throw new UserError(`這個連結已經超過 ${ASK_DAYS} 天。請再跟 AI 說一次。`, 410)
+    const { from, ...rest } = asked
+    const { rowCount } = from === null ? await this.#db.query(`select from tabloom.users where id = $1 and display ->> 'ai' = 'same'`, [user])
+      : await this.#db.query('select from tabloom.member_keys where id = $1 and user_id = $2 and can_write and expires_at > now()', [from, user])
+    if (!rowCount) throw new UserError('送來這件事的 AI 已經關掉或不能再改了，所以沒有動。', 409)
+    return rest as Ask
   }
 
   #seal(payload: Payload, { database, user }: Owner) {

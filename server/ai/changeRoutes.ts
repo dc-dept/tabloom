@@ -1,5 +1,6 @@
 // AI 要改的內容：先列出來，本人確認之後才寫入。
-import type { AiNews, Change, Me } from '../../shared/types.ts'
+import { ownsTable, type AiNews, type Change, type Me } from '../../shared/types.ts'
+import type { Ask } from '../../shared/ai/ask.ts'
 import { preview, previewDone, unusedLines, tableNames, writeItems, type Item } from './assistant.ts'
 import { applyChange } from '../row/changes.ts'
 import { isPgError, UserError } from '../errors.ts'
@@ -35,6 +36,15 @@ export const changeRoutes = ({ pool, platform, memberKeys, app, databases, CONFL
     const { target, cat } = await load(req)
     const all = (await memberKeys.changes(owner(req), await tableNames(target, cat))).map(({ payload: _, ...c }) => c).filter((c) => c.table)
     return { active, used, latest, advised, waiting: all.filter((c) => c.state === 'waiting'), fresh: all.filter((c) => c.state === 'done' && !c.confirmed && BigInt(c.id) > after && BigInt(c.id) <= BigInt(latest)) }
+  })
+  /** AI 給的連結裡是一份加密的提議；看得到那張表、自己也能做的人才打得開。真的要做時，畫面呼叫平常動手時的那個功能。 */
+  app.post('/api/databases/:db/ai-asks/open', { schema: { body: object({ ask: { type: 'string', pattern: '^[\\w-]{40,100000}$' } }, ['ask']) } }, async (req): Promise<Ask> => {
+    const { cat } = await load(req), asked = await memberKeys.openAsk(owner(req), req.body.ask)
+    if (asked.about === 'share') { await databases.requireOwner(req.params.db, req.me!.id); return asked }
+    const table = cat.table(asked.table)
+    if (asked.about === 'fields' && !ownsTable(table)) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403)
+    if (asked.about === 'restore' && !table.can.delete) throw new UserError('你不能救回這張表的資料。', 403)
+    return asked
   })
   app.get('/api/databases/:db/ai-changes/:id', accountParams, async (req) => {
     const { target, cat, change, table, payload } = await proposal(req)
