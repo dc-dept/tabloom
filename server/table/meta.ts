@@ -1,5 +1,5 @@
 import type { SavedKind } from '../../shared/table/kinds.ts'
-import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type FieldSet, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind, NEVER, type ColumnLimit, type WideConfig } from '../../shared/types.ts'
+import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type GoneViewSaved, type FieldSet, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind, NEVER, type ColumnLimit, type WideConfig } from '../../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../../shared/view/across.ts'
 import { PRACTICE_GROUP } from '../../shared/learn/practice.ts'
 import { mergeRules, renameAnswers, renameRules, withRules } from '../../shared/view/formRules.ts'
@@ -18,6 +18,9 @@ import type { Projection } from '../../shared/table/project.ts'
 
 /** 從範本建立的表都這樣開頭，沒有另外分組時自動收在一起。 */
 const SAMPLE_PREFIX = '範本-', SAMPLE_GROUP = '範本'
+
+/** 刪掉的畫面留幾天、每張表最多留幾個。 */
+const GONE_DAYS = 7, GONE_VIEWS = 20
 
 /** 少了條件的提醒會把不相干的資料也算進來，所以不再提醒。 */
 const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig =>
@@ -84,7 +87,7 @@ const tileFields = (tables: Seen, t: Tile, keep: 'seen' | 'unseen') => {
 export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
   const seen = (name: string) => !unseen(name), shown = (name: string) => !absent(name)
-  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, sets, timeline, tiles, anyone, across, wide, search, ...rest } = config
+  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, sets, timeline, tiles, anyone, keeper: _keeper, across, wide, search, ...rest } = config
   const [outer, inner] = [group, subgroup].filter((name) => name !== undefined && seen(name))
   return {
     ...withFilters(rest, rest.filters.filter((f) => !blind(f))),
@@ -176,7 +179,7 @@ export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, ta
     fields: [...next.form.fields.filter((f) => !unseen(f)), ...(saved.form?.fields ?? []).filter(unseen)],
     required: [...next.form.required.filter((f) => !unseen(f)), ...(saved.form?.required ?? []).filter(unseen)] }
   const seen = { filters: next.filters.filter((f) => !uses(f, unseen)), sorts: next.sorts.filter((s) => !unseen(s.field)), hidden: next.hidden.filter((f) => !absent(f)) }
-  const { order: _, widths: __, totals: ___, anyone: ____, ...rest } = next
+  const { order: _, widths: __, totals: ___, anyone: ____, keeper: _____, ...rest } = next
   const filters = saved.filters.filter(blind)
   return {
     ...rest, ...keepUnseenLayout(table, saved, next),
@@ -190,7 +193,7 @@ export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, ta
       : next.group && next.group === saved.group && !next.subgroup && unseen(saved.subgroup) && { subgroup: saved.subgroup }),
     ...(form && { form }),
     // 要不要開放給每個人填，只有管理者能決定。
-    ...(saved.anyone && { anyone: saved.anyone }),
+    ...(saved.anyone && { anyone: saved.anyone }), ...(saved.keeper && { keeper: saved.keeper }),
     ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart, ...(saved.chart?.also?.some(unseen) && { also: [...next.chart.also ?? [], ...saved.chart.also.filter(unseen)] }) } }),
     ...((next.wide || saved.wide) && { wide: keepUnseenWide(saved.wide, next.wide, unseen) }),
     ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => unseen(f))), ...next.timeline } }),
@@ -894,7 +897,7 @@ export class Meta {
 
   async updateView(id: string, { name, config }: { name?: string; config?: ViewConfig }, /** 要不要開放照資料庫裡現在的，不照 config。 */ keepAnyone = false): Promise<View | undefined> {
     const { rows } = await this.#db.query<View>(
-      `update tabloom.views set name = coalesce($3, name), config = case when $5 and $4::jsonb is not null then ($4::jsonb - 'anyone') || case when config ? 'anyone' then jsonb_build_object('anyone', config -> 'anyone') else '{}' end else coalesce($4, config) end
+      `update tabloom.views set name = coalesce($3, name), config = case when $5 and $4::jsonb is not null then ($4::jsonb - 'anyone' - 'keeper') || jsonb_strip_nulls(jsonb_build_object('keeper', config -> 'keeper')) || case when config ? 'anyone' then jsonb_build_object('anyone', config -> 'anyone') else '{}' end else coalesce($4, config) end
         where id = $1 and database_id = $2 returning id::text, kind, name, config`, [id, this.#database, name ?? null, config ?? null, keepAnyone])
     return rows[0]
   }
@@ -905,6 +908,12 @@ export class Meta {
       where id = $1 and database_id = $2 and (not $4 or config ? 'anyone')`, [id, this.#database, agreed && JSON.stringify(agreed), onlyOpen])
   }
 
+  /** 記下這一樣是負責人還是管理者設定的。負責人設定的要在存之前先記，管理者的存好才拿掉，中間出錯時才會是比較嚴的那一種。 */
+  async setKeeper(id: string, what: 'anyone' | 'teams' | 'delivery', on: boolean) {
+    await this.#db.query(`update tabloom.views set config = case when $4 then jsonb_set(config, '{keeper}', coalesce(config -> 'keeper', '{}') || jsonb_build_object($3::text, true)) else config #- array['keeper', $3::text] end
+      where id = $1 and database_id = $2 and ($4 or config ? 'keeper')`, [id, this.#database, what, on])
+  }
+
   /** 每張表自己的設定（base）也存在一起，但不是檢視，不能當成檢視修改或刪除。 */
   async view(id: string) {
     const { rows } = await this.#db.query<{ table_name: string; kind: ViewKind; name: string; config: ViewConfig; mine: boolean }>(
@@ -912,7 +921,23 @@ export class Meta {
     return rows[0]
   }
 
+  /** 刪掉的先記在這張表的設定裡，7 天內能放回來；太久的、太多的順便清掉。開放給大家填的連結不留，放回來要重新開放。 */
   async deleteView(id: string) {
-    await this.#db.query('delete from tabloom.views where id = $1 and database_id = $2', [id, this.#database])
+    await this.#db.query(
+      `with gone as (delete from tabloom.views where id = $1::bigint and database_id = $2 and kind <> 'base' returning id, table_name, kind, name, config, owner),
+            item as (select table_name, jsonb_build_object('id', id::text, 'kind', kind, 'name', name, 'config', config - 'anyone', 'owner', owner::text, 'at', now()) as j from gone)
+       insert into tabloom.views as v (database_id, table_name, kind, name, config) select $2, table_name, 'base', '', $3::jsonb || jsonb_build_object('goneViews', jsonb_build_array(j)) from item
+       on conflict (database_id, table_name) where kind = 'base' do update set config = v.config || jsonb_build_object('goneViews', (excluded.config -> 'goneViews') || coalesce((
+         select jsonb_agg(g order by n) from jsonb_array_elements(v.config -> 'goneViews') with ordinality x(g, n) where n < $4 and g ->> 'id' <> $1::bigint::text and (g ->> 'at')::timestamptz > now() - make_interval(days => $5)), '[]'))`,
+      [id, this.#database, emptyConfig(), GONE_VIEWS, GONE_DAYS])
+  }
+
+  /** 7 天內刪除、還沒放回來的；別人只給自己看的不算。 */
+  async goneViews(table: string) {
+    const { rows } = await this.#db.query<{ g: GoneViewSaved }>(
+      `select g from tabloom.views v, jsonb_array_elements(v.config -> 'goneViews') g where v.database_id = $1 and v.table_name = $2 and v.kind = 'base'
+          and (g ->> 'at')::timestamptz > now() - make_interval(days => $4) and (g ->> 'owner' is null or g ->> 'owner' = $3)
+          and not exists (select from tabloom.views n where n.id = (g ->> 'id')::bigint) order by g ->> 'at' desc`, [this.#database, table, String(this.#user), GONE_DAYS])
+    return rows.map((r) => r.g)
   }
 }

@@ -2,6 +2,7 @@ import { WatchTable } from '../notify/Watches.tsx'
 import { Popover, MenuItem, MenuPart } from '../ui/ui.tsx'
 import { ruleText, canSplitBy } from '../../../shared/types.ts'
 import { hasLinks } from '../table/Relations.tsx'
+import { peopleIn } from '../care/HandWho.tsx'
 import type { TableParts } from './tableParts.ts'
 
 /** 表名旁邊「更多」裡的動作。 */
@@ -39,12 +40,14 @@ export function TableMenu({ parts }: { parts: TableParts }) {
               ? <MenuItem text="下次打開不用先看這個畫面" hint={`現在還沒看過的人，打開會先看到「${view.name}」`} onClick={() => { setMenu(false); showFirst(null).then(reload).then(() => say('打開這張表時，會停在各自上次看的地方', false), fail) }} />
               : <MenuItem text="讓大家下次打開先看到這個畫面" hint="不用自己找，看過一次以後就停在各自上次看的地方" onClick={() => { setMenu(false); showFirst(view).then(reload).then(() => say(`大家下次打開「${table.name}」，會先看到「${view.name}」`, false), fail) }} />)}
             {view && own && <MenuItem text="這個畫面改名" onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }} />}
-            {view && own && <MenuItem text="刪除這個畫面" hint="只刪除這個畫面，資料都還在" onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }} />}
+            {view && own && <MenuItem text="刪除這個畫面" hint="資料都還在，7 天內可以放回來" onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }} />}
+            <MenuItem text="最近刪除的畫面" hint="7 天內都能放回來" onClick={() => { setMenu(false); setModal({ type: 'goneViews' }) }} />
           </MenuPart>
           <MenuPart text="誰能看、誰能改">
             {whoSees && <MenuItem text="誰看得到" hint="整張表，或其中一欄，不給某些人看" onClick={() => { setMenu(false); if (table.draft) setModal({ type: 'stage' }); else whoSees() }} />}
             {gateable && <MenuItem text="這張表有多重要" hint={table.gate ? '現在是重要：負責人同意後才會改' : '現在是一般：直接改，改完通知負責人'} onClick={() => { setMenu(false); setModal({ type: 'gate' }) }} />}
             {table.can.alter && !table.draft?.of && <MenuItem text={table.draft ? '變成正式，給大家用' : '草稿或正式'} hint={table.draft ? '現在是草稿，只有你、邀請的人和管理者看得到' : '現在是正式；要大改時可以先改回草稿'} onClick={() => { setMenu(false); setModal({ type: 'stage' }) }} />}
+            {peopleIn(table).length > 0 && table.can.update && table.primaryKey && <MenuItem text="交接給別人" hint="把一個人負責的全部換給另一位" onClick={() => { setMenu(false); setModal({ type: 'handWho' }) }} />}
             {keeper && <MenuItem text="負責人與定期確認" hint="有問題要問誰、多久確認一次內容" onClick={() => { setMenu(false); setModal({ type: 'check' }) }} />}
             {keeper && <MenuItem text="大家在用你的資料" hint="每張表最近大概有多少人看、來自哪些部門" onClick={() => { setMenu(false); setModal({ type: 'readers' }) }} />}
           </MenuPart>
@@ -55,7 +58,7 @@ export function TableMenu({ parts }: { parts: TableParts }) {
             {keeper && <MenuItem text="在表上貼告示" hint={table.sign ? `現在貼著：${table.sign.text}` : '例如「盤點中，數量先別引用」，到期自動拿掉'} onClick={() => { setMenu(false); setModal({ type: 'sign' }) }} />}
           </MenuPart>
           <MenuPart text="說明">
-            {keeper && <MenuItem text="看懂這張表" hint="誰在用、固定要做的事、還沒處理的" onClick={() => { setMenu(false); setModal({ type: 'guide' }) }} />}
+            {keeper && <MenuItem text="看懂這張表" hint="剛接手先看這頁：誰在用、固定要做的事、還沒處理的" onClick={() => { setMenu(false); setModal({ type: 'guide' }) }} />}
             {table.can.alter && <MenuItem text="寫說明" hint="每一欄是什麼意思，讓同事與 AI 助理看得懂" onClick={() => { setMenu(false); setModal({ type: 'notes' }) }} />}
             {phone && (editable || own) && hasLinks(table.name, tables) && <MenuItem text="看關係圖" hint="這張表連到哪些表、哪些表連到這裡" onClick={() => { setMenu(false); onMap() }} />}
           </MenuPart>

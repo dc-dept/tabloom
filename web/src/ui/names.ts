@@ -40,8 +40,7 @@ export const dating = (name: string, fields: Field[]): Formula | undefined =>
   (/下次|下一次|下回|到期/.test(name) ? nextOf(fields)?.formula : undefined) ?? (/年資|年齡|幾歲|幾年/.test(name) ? yearsOf(fields)?.formula : undefined) ?? (SO_FAR.test(name) ? ageOf(fields) : undefined)
 /** 已經處理過的寫法：舊的到期日不必再標成紅字。 */
 export const SETTLED = /^(已?完成|已?結案|已?結束|已處理|已歸還|已關閉|已續約|已展延|已更新|已換發|不續約?|已?停用|已?取消|已?作廢|已?報廢)$/
-/** 狀態裡代表「不用再管」的那一種。 */
-export const DONE = /^(已?完成|已?結案|已?結束|已處理|已歸還|已修好|已付款|已關閉)$/
+export { DONE } from '../../../shared/row/done.ts'
 export { isMoney }
 /** 另外帶幾個人，不含本人；問的多半是一共幾個人。 */
 export const companions = (fields: Field[]) => (fields.some((f) => f.kind === 'number' && /總人數|總共|合計/.test(f.name)) ? undefined : fields.find((f) => f.kind === 'number' && !f.formula && !f.rollup && /攜眷|攜伴|眷屬|家人|家屬|同行|隨行/.test(f.name)))

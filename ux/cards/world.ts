@@ -77,6 +77,7 @@ export async function openCards(url: string, scene: Scene, photos: Record<string
     if (a.about === 'share') return void await send('POST', `/${id}/members`, { email: a.people[0], access: a.access })
     if (a.about === 'guests') { const { draft } = await send('GET', `/${id}/tables/${a.table}/stage`); return void await send('PUT', `/${id}/tables/${a.table}/stage`, { draft: true, guests: [...draft.guests, ...a.people.map((p) => p.user)] }) }
     const at = `/${id}/tables/${a.table}`
+    if (a.about === 'see') throw new Error('名片表還是草稿，不會走到「誰看得到」')
     if (a.about !== 'fields') return void await send('POST', `${at}/changes`, a.about === 'remove' ? { remove: a.rows } : { restore: a.rows, whole: true })
     for (const c of a.changes) if (c.do === 'add') await send('POST', `${at}/fields`, { name: c.field, kind: c.kind, ...(c.options && { options: c.options }), ...(c.linkTable && { linkTable: c.linkTable }) }); else if (c.do !== 'options') await send('PATCH', `${at}/fields/${c.field}`, c.do === 'rename' ? { name: c.to } : { kind: c.kind, keepOriginal: true, timeZone: 'Asia/Taipei' })
   }

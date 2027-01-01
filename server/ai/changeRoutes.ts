@@ -15,7 +15,7 @@ import type { Context } from '../editing.ts'
 const TOGETHER = '這幾筆是連在一起的，要一起決定。'
 
 export const changeRoutes = (context: Context) => {
-  const { pool, platform, memberKeys, app, databases, CONFLICTS, history, trash, load, owner, checkRemoval, guard, follow, originals } = context
+  const { pool, platform, sharing, memberKeys, app, databases, CONFLICTS, history, trash, load, owner, checkRemoval, guard, follow, originals } = context
   const perform = writer(context)
 
   /** 只看得到、也只能處理自己的金鑰送來的。 */
@@ -43,6 +43,7 @@ export const changeRoutes = (context: Context) => {
     const { cat } = await load(req), asked = await memberKeys.openAsk(owner(req), req.body.ask)
     if (asked.about === 'share') { await databases.requireOwner(req.params.db, req.me!.id); return asked }
     const table = cat.table(asked.table)
+    if (asked.about === 'see') { await sharing.people(req, table.name); return asked }
     if (asked.about === 'fields' && !ownsTable(table)) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403)
     if (asked.about === 'guests') {
       if (!table.draft || !ownsTable(table)) throw new UserError(`「${table.name}」已經不是你的草稿了。要改誰看得到，請到「邀請同事、設定權限」。`, 409)

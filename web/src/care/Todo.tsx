@@ -1,3 +1,5 @@
+import { finishOf, unfinished } from '../../../shared/row/done.ts'
+import { FinishButton } from './Today.tsx'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { canKeep, type AskedOf, type Attachment, type CellValue, type Change, type Field, type KeyChange, type News, type Reminder, type Row, type Suspect, type Suggestion, type SuspectItem, type Table, type View, type Quiet } from '../../../shared/types.ts'
 import { joins } from '../../../shared/care/missions.ts'
@@ -9,6 +11,7 @@ import { RemoveDialog } from '../row/RemoveDialog.tsx'
 import { namedLink, daysLeft, daysText, display, personName, rowTitle } from '../ui/format.ts'
 import { findGone, goneText, type Gone } from '../view/gone.ts'
 import { forgetChange, recordFor } from '../row/history.ts'
+import { SeesList, useSees } from '../access/Sees.tsx'
 import { ApproveList, SentList, sentText, toApprove, useWaiting } from '../access/Gate.tsx'
 import { doneText } from '../row/next.ts'
 import { NextDialog } from '../row/NextDialog.tsx'
@@ -49,7 +52,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
   const [asked, setAsked] = useState<AskedOf[]>([])
   const [fixes, setFixes] = useState<{ table: string; count: number }[]>([])
   const filled = useReady(), [checking, setChecking] = useState<{ table: string; id: string } | null>(null)
-  const lacking = useMissing(), said = toFix(useReports()), approving = toApprove(useWaiting().list).length
+  const lacking = useMissing(), said = toFix(useReports()), approving = toApprove(useWaiting().list).length, sees = useSees(), seeing = sees.asked.length + sees.still.length
   const [news, setNews] = useState<News | null>(null)
   const [found, setFound] = useState<{ table: string; suspects: Suspect[] }[]>([])
   const [looked, setLooked] = useState(0)
@@ -78,7 +81,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
     const all = await Promise.all(list.filter((r) => r.count > 0).map(async (reminder): Promise<Due[]> => {
       const table = tables.find((t) => t.name === reminder.table), view = table?.views.find((v) => v.id === reminder.view)
       if (!table || !view) return []
-      const { match, filters, sorts } = view.config
+      const { match, sorts } = view.config, filters = unfinished(table.fields, view.config)
       const field = table.fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && filters.some((x) => x.field === f.name)) ?? null
       const page = await api.query(table.name, { match, filters, sorts: field ? [{ field: field.name, desc: false }] : sorts, search: '', limit: FEW, offset: 0 })
       const days = field && page.rows[0] ? daysLeft(field, page.rows[0].values[field.name]) : null
@@ -176,7 +179,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
   // 提醒、請他確認的這幾種下面有更完整的寫法；其餘的是通知與換人負責的。
   const more = duties.filter((d) => !d.seen && !/^(ai|ask|check|quiet|view) /.test(d.key))
   const count = useWorkCount(duties), { shown: notices, tools } = useFewer(duties.filter((d) => d.seen))
-  const work = (dues ?? []).reduce((n, d) => n + d.total, 0) + asked.reduce((n, a) => n + a.rows.length, 0) + fixes.reduce((n, f) => n + f.count, 0) + said.length + lacking.length + filled.length + approving + toCheck.length + quiet.length + duties.filter((d) => d.seen).length + more.length + lost.length + waiting.length
+  const work = (dues ?? []).reduce((n, d) => n + d.total, 0) + asked.reduce((n, a) => n + a.rows.length, 0) + fixes.reduce((n, f) => n + f.count, 0) + said.length + lacking.length + filled.length + approving + seeing + toCheck.length + quiet.length + duties.filter((d) => d.seen).length + more.length + lost.length + waiting.length
   const ready = dues !== null && looked >= mine.length
   const body = useRef<HTMLDivElement>(null)
   useEffect(() => { if (ready && found.length) { const at = takeAim(); if (at) body.current?.querySelector(`[data-table="${CSS.escape(at)}"]`)?.scrollIntoView({ block: 'start' }) } }, [ready, found])
@@ -197,9 +200,10 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
             {sprout && done.size > 0 && gained.all > 0 && <p className="joy-sun">陽光 +{gained.all}</p>}
             <Hint>{tables.some((t) => t.views.some((v) => v.config.remind)) ? '目前都沒問題。' : '想在快到期時看到提醒：打開那張表，按「提醒」。'}</Hint></div>
         )}
+        <SeesList db={db} tables={tables} />
         <ApproveList db={db} tables={tables} />
         <SentList db={db} tables={tables} />
-        {work > approving + duties.filter((d) => d.seen).length && (
+        {work > approving + seeing + duties.filter((d) => d.seen).length && (
           <section aria-label="要做的事"><h2>要做的事</h2>
             {/* 有人在等的先，再來是到期的，最後是不急的。 */}
             <ReportLines db={db} tables={tables} reports={said} onOpen={(r) => { location.hash = new URL(linkTo(db, r.table, r.row)).hash }} onDone={(text, undo) => setLast({ text, undo: undo && (async () => { await undo(); setLast({ text: '已改回原本的內容', undo: null }) }) })} />
@@ -264,7 +268,9 @@ const Line = ({ text, action, onClick, more }: { text: ReactNode; action: string
 
 function DueCard({ db, reminder, table, view, field, rows, total, onOpen, onApply }: Due & { db: string; onOpen: (r: { table: string; view?: string }) => void; onApply: Apply }) {
   const [doing, setDoing] = useState<Row | null>(null)
-  const done = table.can.update ? doneText(table) : null
+  const [busy, setBusy] = useState(false)
+  const finish = finishOf(table.fields), quick = !!finish && !finish.field.readonly && table.can.update
+  const done = table.can.update && !quick ? doneText(table) : null
   return (
     <div className="todo-card">
       <h4><button className="link" title="打開這個清單" onClick={() => onOpen({ table: table.name, view: view.id })}>{reminder.name}</button> <span className="hint">{table.name}，{total.toLocaleString()} 筆</span></h4>
@@ -272,6 +278,7 @@ function DueCard({ db, reminder, table, view, field, rows, total, onOpen, onAppl
         const days = field && daysLeft(field, r.values[field.name])
         return (
           <li key={r.id}><div className="todo-body-of"><div className="todo-what"><Title db={db} table={table} row={r} field={field?.name} />{field && <b data-late={days !== null && days < 0 ? true : undefined}>{display(field, r)}{days !== null && `（${daysText(days)}）`}</b>}</div><Context table={table} row={r} not={[field?.name]} /></div>
+            {quick && field && <div className="todo-acts"><FinishButton table={table} row={r} disabled={busy} onFinish={(c, text) => { setBusy(true); void onApply(table, c, text).catch(() => {}).finally(() => setBusy(false)) }} /></div>}
             {done && field && <div className="todo-acts"><button onClick={() => setDoing(r)}>{done}</button></div>}</li>
         )
       })}</ul>

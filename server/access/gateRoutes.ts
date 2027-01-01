@@ -1,7 +1,9 @@
 // 要負責人同意的修改。
 import type pg from 'pg'
-import { type Access, type CellValue, type Change, AGREED, canGate, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup } from '../../shared/types.ts'
+import { type Access, type CellValue, type Change, AGREED, canGate, type Table, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup } from '../../shared/types.ts'
 import { applyChange } from '../row/changes.ts'
+import { agreedBy, type Agreed } from '../row/deep.ts'
+import { tableOid } from '../row/trash.ts'
 import { Catalog } from '../table/catalog.ts'
 import { isPgError, UserError } from '../errors.ts'
 import type { Entry } from '../row/history.ts'
@@ -20,19 +22,19 @@ export const gateRoutes = ({
 }: Context) => {
   /** 哪些修改要同意，由這張表的負責人或資料庫的管理者決定，不必等管理者。回傳他是不是管理者。 */
   const requireLead = async (db: string, table: string, me: string) => {
-    if (!(await approversOf(pool, db, table)).some((a) => a.keeper && a.user === me)) throw new UserError('只有這張表的負責人和資料庫的管理者能決定它有多重要。透過群組使用的人，請管理者個別邀請你。', 403)
+    if (!(await approversOf(pool, db, table)).some((a) => a.keeper && a.user === me)) throw new UserError('只有這張表的負責人和資料庫的管理者能決定它有多重要。', 403)
     return await databases.owner(db) === me
   }
   app.get('/api/databases/:db/tables/:table/gate', async (req): Promise<GateSetup> => {
     const { cat } = await load(req)
     const { name } = cat.table(req.params.table), whole = await requireLead(req.params.db, name, req.me!.id)
     const config = (await readGates(pool, req.params.db)).find((g) => g.table === name)?.config ?? null
-    // 透過群組進來的人共用一個帳號，所以列的是整個群組。
+    // 透過群組進來的人共用一個帳號，所以要先問的是整個群組；可以同意的仍然是一個一個人。
     const { rows: members } = await pool.query<GateMember>(
-      `select id, email, owner or keeper and why is null as always, why from (select u.id::text, u.email, u.id = d.owner_id as owner, ${isKeeper('$2')} as keeper,
-              case when m.access = 'view' then '他只能看，不能改這張表' when exists (select from tabloom.limits l where l.database_id = d.id and l.user_id = u.id and l.table_name = $2) then '他看不到這張表的全部內容' end as why
-         from tabloom.members m join tabloom.users u on u.id = m.user_id join tabloom.databases d on d.id = m.database_id where d.id = $1 and u.active and m.share_id is null
-       union all select '${TEAM}' || g.id, '群組「' || g.name || '」的每個人', false, false, '要讓群組裡的人同意，請先個別邀請他'
+      `select id, email, owner or keeper and why is null as always, why, team from (select u.id::text, u.email, u.id = d.owner_id as owner, ${isKeeper('$2')} as keeper, m.share_id is not null as team,
+              case when coalesce(s.access, m.access) = 'view' then '他只能看，不能改這張表' when exists (select from tabloom.limits l where l.database_id = d.id and l.user_id = u.id and l.table_name = $2) or coalesce(s.limits ? $2, false) then '他看不到這張表的全部內容' end as why
+         from tabloom.members m join tabloom.users u on u.id = m.user_id join tabloom.databases d on d.id = m.database_id left join tabloom.shares s on s.id = m.share_id where d.id = $1 and u.active
+       union all select '${TEAM}' || g.id, '群組「' || g.name || '」的每個人', false, false, true, '不能整組一起同意，請選裡面的人'
          from tabloom.groups g where exists (select from tabloom.shares s where s.database_id = $1 and s.group_id = g.id) or '${TEAM}' || g.id = any($3)) x order by always desc, starts_with(id, '${TEAM}') desc, email`, [req.params.db, name, config?.only ?? []])
     if (config?.only) {
       // 之前選的人後來改成透過群組使用，現在整個群組都要先問。
@@ -116,18 +118,33 @@ export const gateRoutes = ({
       return { done, left, ...(followed && { followed }), ...(automated.length && { automated }) }
     })
 
+  /** 透過群組進來的人同意時，代他寫入。proposals.take 已經確認過是他本人、也真的能同意。 */
+  const standIn = async (db: string, user: string, target: pg.Pool, cat: Catalog, table: Table): Promise<Agreed> => {
+    // 更新 tabloom 之前放上的觸發程序，還不認得這種同意。
+    await databases.managersChanged(db)
+    const manager = await databases.manager(db), role = await databases.username(db, user), root = cat.cellsIn(table.name)[0]?.table ?? table
+    const agreed = role === null ? null : await agreedBy(manager.pool, cat, role, db, String(await tableOid(target, cat, root)))
+    if (!agreed) throw new UserError('這個資料庫的管理者帳號不能代你寫入，所以這一件要請管理者同意。', 409)
+    return agreed
+  }
+  /** 這一件已經同意，寫入時不再收成等同意；連到的別張重要的表不算。 */
+  const passed = (cat: Catalog, name: string) => { const t = cat.table(name); t.gate = t.gate && { ...t.gate, holds: false } }
+
   /** 照送出的內容寫入，用同意的人的帳號；紀錄上寫的是送出的人，並寫著經過誰同意。 */
   const carryOut = async (req: DbRequest, target: pg.Pool, cat: Catalog, access: Access | null, asked: Asked, seen?: Record<string, CellValue>) => {
     const { db } = req.params as DatabaseParams
     const at = { params: { db, table: asked.table }, me: req.me }, table = cat.table(asked.table), via = `${req.me!.email}${AGREED}`
+    const agreed = table.gate?.holds ? await standIn(db, req.me!.id, target, cat, table) : null
+    if (agreed) passed(cat, table.name)
     const by = { database: db, user: asked.user ?? req.me!.id }
     if (asked.action === 'add') return writeLogged(at, async (tx, cat, table, log) => {
+      if (agreed) passed(cat, table.name)
       if (asked.number) await assignNumbers(tx, cat, table, asked.number, [asked.values])
       checkAsked(asked)
       const row = await rows.insertRow(tx, cat, table, asked.values)
       log.push({ id: row.id!, action: 'insert' })
       return row
-    }, via, undefined, undefined, by).then(async (row) => { await automations.made(asked.id, row.id!); return row })
+    }, via, undefined, undefined, by, agreed).then(async (row) => { await automations.made(asked.id, row.id!); return row })
     checkAsked(asked)
     const log: Entry[] = []
     if (asked.action === 'del') {
@@ -135,7 +152,7 @@ export const gateRoutes = ({
       await checkRemoval(at, target, access, table, [asked.row!])
     }
     const change: Change = asked.action === 'del' ? { remove: [asked.row!] } : { update: [{ id: asked.row!, values: asked.values, expect: seen ? Object.fromEntries(Object.keys(asked.values).map((n) => [n, seen[n] ?? null])) : asked.expect }] }
-    const { skipped } = await applyChange(target, trash, history, cat, table, change, by, log, (tx, t, entries) => guard(at, tx, cat, t, entries), [], via)
+    const { skipped } = await applyChange(target, trash, history, cat, table, change, by, log, (tx, t, entries) => guard(at, tx, cat, t, entries), [], via, undefined, agreed)
     if (skipped) throw new UserError('送出之後，這幾格又被別人改過。請再看一次現在的內容。', 409)
     return { ...await follow(at, cat, table, log), ...await automate(at, cat, [{ table: table.name, log }]) }
   }

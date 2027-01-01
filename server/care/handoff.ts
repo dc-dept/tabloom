@@ -161,7 +161,11 @@ export class Handoff {
     let changed = 0
     await transaction(this.#db, async (tx) => {
       for (const { table, oid, next, was } of plan) {
-        if (was?.id === next.id) { await tx.query(`insert into tabloom.prefs (database_id, user_id, key, value) values ($1, $2, $3, $4) on conflict (database_id, user_id, key) do update set value = excluded.value, at = now()`, [owner.database, owner.user, STAY + oid, JSON.stringify(next.id)]); continue }
+        if (was?.id === next.id) { await tx.query(`insert into tabloom.prefs (database_id, user_id, key, value) values ($1, $2, $3, $4) on conflict (database_id, user_id, key) do update set value = excluded.value, at = now()`, [owner.database, owner.user, STAY + oid, JSON.stringify(next.id)])
+          // 自己接下來照顧的，管理者選了他才算真的交給他，能決定給誰看（gates.ts 的 tableKeepers）。
+          if (next.id !== keeper.owner.id) await tx.query('insert into tabloom.managers values ($1, $2, $3, $4) on conflict (database_id, table_name) do update set user_id = excluded.user_id, table_oid = excluded.table_oid', [owner.database, next.id, table.name, oid])
+          continue
+        }
         changed++
         // 只是離開時留下的紀錄就拿掉；約定過多久確認一次的，換人繼續。
         await tx.query(`delete from tabloom.checks where database_id = $1 and table_name = $2 and every = ${NEVER}`, [owner.database, table.name])

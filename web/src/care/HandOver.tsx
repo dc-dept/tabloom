@@ -42,7 +42,7 @@ export const finished = (row: Row, table: Table) => table.fields.some((f) => f.k
 const keyOf = ({ table, field }: Place) => JSON.stringify([table.name, field.name])
 
 /** 一個人（或一個名稱）出現在好幾張表的欄位裡，一次全部換成另一個。 */
-export function HandOver({ name, tables, places, all = false, since = '', onClose, onDone }: { name: string; tables: Table[]; places: Place[]; /** 從找到的結果一次換；不是在某張表指定要換哪一欄。 */ all?: boolean; /** 只有一張表時，可以只換某一天以後的，例如換班。 */ since?: string; onClose: () => void; onDone: (text: string, undo: (() => Promise<void>) | null) => void }) {
+export function HandOver({ name, tables, places, all = false, others = [], since = '', onClose, onDone }: { name: string; tables: Table[]; places: Place[]; /** 從找到的結果一次換；不是在某張表指定要換哪一欄。 */ all?: boolean; /** 也在名單上的其他人，先列出來給他挑。 */ others?: string[]; /** 只有一張表時，可以只換某一天以後的，例如換班。 */ since?: string; onClose: () => void; onDone: (text: string, undo: (() => Promise<void>) | null) => void }) {
   const api = useApi()
   const [parts, setParts] = useState<Part[] | null>(null)
   const [failed, setFailed] = useState('')
@@ -88,7 +88,7 @@ export function HandOver({ name, tables, places, all = false, since = '', onClos
   /** 標題那一欄都還沒勾的表。 */
   const titled = parts?.filter((p) => title(p) && !picked(p).length) ?? []
   const total = parts?.reduce((n, p) => n + picked(p).length, 0) ?? 0
-  const known = [...new Set((parts ?? []).flatMap(({ field: f }) => (f.kind === 'person' ? f.options!.map((o) => personName(f, o)) : ['select', 'multi'].includes(f.kind) ? f.options! : [])))].filter((o) => o !== name)
+  const known = [...new Set([...(parts ?? []).flatMap(({ field: f }) => (f.kind === 'person' ? f.options!.map((o) => personName(f, o)) : ['select', 'multi'].includes(f.kind) ? f.options! : [])), ...others])].filter((o) => o !== name)
 
   const { error, busy, run } = useAction(async () => {
     const using = parts!.map((p) => ({ ...p, rows: picked(p) })).filter((p) => p.rows.length)

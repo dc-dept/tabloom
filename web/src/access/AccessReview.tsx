@@ -20,6 +20,9 @@ function whyText(p: ReviewPerson) {
   }
 }
 
+/** 幾張表由負責人決定，管理者只要看剩下的。 */
+const tablesText = ({ kept, asked, yours }: NonNullable<ReviewPerson['tables']>) => [asked > 0 && `${asked} 張表正在等負責人回答。`, kept > 0 && `${kept} 張負責人說要留。`, yours.length > 0 && `要你決定的是${yours.length > 3 ? `${teams(yours.slice(0, 3))}等 ${yours.length} 張` : teams(yours)}。`].filter(Boolean).join('')
+
 /** 看起來不該還有的權限，由管理者一次確認；沒有選的先不動。 */
 export function AccessReviewDialog({ database, onChanged, onClose }: { database: Database; onChanged: () => void; onClose: () => void }) {
   const [tab, setTab] = useState<'review' | 'log'>('review')
@@ -54,7 +57,7 @@ export function AccessReviewDialog({ database, onChanged, onClose }: { database:
           <ul className="people review-list">
             {people.map((p) => (
               <li key={p.id}>
-                <span className="what"><b>{p.email}</b>　{REACH[p.access]}<small className="hint">{whyText(p)}{p.until && `沒有確認的話，${untilText(p.until)}停用。`}</small></span>
+                <span className="what"><b>{p.email}</b>　{REACH[p.access]}<small className="hint">{whyText(p)}{p.until && `沒有確認的話，${untilText(p.until)}停用。`}{p.tables && tablesText(p.tables)}</small></span>
                 <select aria-label={`${p.email} 的權限要怎麼處理`} value={picked[p.id] ?? ''} onChange={(e) => pick(p.id, e.target.value)}>
                   <option value="">還沒決定</option>
                   {p.why !== 'gone' && <option value="keep">留著</option>}
