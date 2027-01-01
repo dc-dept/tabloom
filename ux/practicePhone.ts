@@ -54,7 +54,12 @@ export async function tapRings(p: Page, key: string, i: number, log: (what: stri
     times.set(what, count)
     if (count > 3) throw new Error(`一直圈「${at.name}」${text}`)
     if (at.tag === 'SELECT') await box.selectOption(await box.locator('option').evaluateAll((all, v) => (all as HTMLOptionElement[]).find((o) => o.textContent!.includes(v))?.value ?? `沒有「${v}」`, text))
-    else if (/^(INPUT|TEXTAREA)$/.test(at.tag) && !['checkbox', 'radio'].includes(at.type)) { await tap(p, at); await box.fill(text) }
+    else if (/^(INPUT|TEXTAREA)$/.test(at.tag) && !['checkbox', 'radio'].includes(at.type)) {
+      await tap(p, at)
+      // 選項剛好載入完，圈就從輸入的格子移到選項上：不打字，重新看圈在哪裡。
+      const typing = p.locator(':is(input, textarea)[data-next]').first()
+      if (await typing.count()) await typing.fill(text)
+    }
     else if (at.tag === 'TD') {
       await tap(p, at)
       // 要勾的按一下就好，再按會取消。

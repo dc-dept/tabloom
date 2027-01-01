@@ -1,0 +1,23 @@
+{
+  "about": "螺絲用在哪些成品",
+  "request": {
+    "method": "POST",
+    "path": "/tables/料件/query",
+    "body": {
+      "structure": {
+        "start": "螺絲",
+        "direction": "up"
+      }
+    }
+  },
+  "status": 200,
+  "body": {
+    "topmost": [
+      {
+        "id": "1",
+        "name": "檯燈",
+        "total": 6
+      }
+    ]
+  }
+}

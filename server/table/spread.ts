@@ -7,6 +7,7 @@ import { quote, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { saveFormula } from './formulas.ts'
 import { limitDetails } from '../access/limits.ts'
+import { checkUnsealed } from '../access/sealing.ts'
 import { shareCells } from '../access/roles.ts'
 import { valueExpr } from '../row/rows.ts'
 import { checkFree, checkName, createTable, lookupsOf, rollupsOf } from './schema.ts'
@@ -109,6 +110,7 @@ async function resolve(db: Db, cat: Catalog, table: Table, spread: Spread): Prom
   if (spread.columns.length < 2) throw new UserError('請至少選兩個欄位。')
   if (new Set(spread.columns.map((c) => c.field)).size !== spread.columns.length) throw new UserError('同一個欄位只能選一次。')
   const columns = spread.columns.map((c) => ({ ...c, at: c.at.trim(), f: cat.field(table, c.field) }))
+  checkUnsealed('改成一格存一筆', ...columns.map((c) => c.f))
   const wrong = columns.find((c) => !canSpread(c.f))
   if (wrong) throw new UserError(`「${wrong.field}」不能改成一格存一筆。`)
   if (columns.some((c) => !c.at || (spread.dated && !/^\d{4}-\d\d-\d\d$/.test(c.at)))) throw new UserError('有些欄位看不出是哪一個，請重新選擇。')

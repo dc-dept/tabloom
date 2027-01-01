@@ -131,6 +131,8 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
     if (!first) await context.addInitScript(() => localStorage.setItem('tabloom:welcomed', '1'))
     // 第一次用到某個功能時的提示，只有要測導讀時才出現，不然會擋住要測的畫面。
     if (!tour) await context.addInitScript(() => localStorage.setItem('tabloom:nudged', JSON.stringify({ told: ['find', 'edit', 'build', 'links', 'views', 'remind', 'share', 'out', 'admin'] })))
+    // 甘特圖旁邊的「能做的幾件事」也一樣。
+    if (!tour) await context.addInitScript(() => { if (!localStorage.getItem('tabloom:gantt-try')) localStorage.setItem('tabloom:gantt-try', '{"done":[],"shut":true}') })
     // 手機上有東西太寬時，整頁會被撐寬、往旁邊偏；自動操作照樣按得到，所以要另外看著。
     if (phone) await context.addInitScript(() => {
       // 只看整頁，不看裡面預覽紙張的那一格。
@@ -167,7 +169,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
     return page
   }
   const { hooks } = tabloom
-  return { hooks, tidyWide: tabloom.tidyWide, pool, origin, url: URL_, call, colleague, addMember, open, close: async () => {
+  return { hooks, app, tidyWide: tabloom.tidyWide, pool, origin, url: URL_, call, colleague, addMember, open, close: async () => {
     // 瀏覽器先連好、還沒用到的連線會讓伺服器等上 30 到 60 秒才關得掉。
     for (const c of contexts) await c.close().catch(() => {})
     await dropMembers(); await app.close(); await pool.end(); await mail.close()

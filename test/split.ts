@@ -1,11 +1,14 @@
 import { spawn } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 
-// 自動檢查把測試分給好幾台機器同時跑：node test/split.ts ux 1/4 5432 5433
-// 是四台中的第一台，每個連接埠各有一台 PostgreSQL，各跑一份。檔案從資料夾讀出來，所以新的測試一定會分到其中一份；
+// 自動檢查把測試分給好幾台機器同時跑：node test/split.ts paths 1/2 5432 5433
+// 是兩台中的第一台，每個連接埠各有一台 PostgreSQL，各跑一份。檔案從資料夾讀出來，所以新的測試一定會分到其中一份；
 // 秒數只用來分得平均，不準也不會漏掉，差很多時再照檢查紀錄更新。
 
 type Dir = 'test' | 'ux'
+/** paths 是 ux 裡最久的那個檔案；它兩份一起跑也穩，其他的畫面測試在忙的機器上會等不到，要自己一台。 */
+export type Suite = Dir | 'paths'
+const dirOf = (suite: Suite): Dir => (suite === 'paths' ? 'ux' : suite)
 export interface Unit { file: string; /** 太久的檔案依測試分成幾份，例如 2/6（ux/part.ts）。 */ part?: string; seconds: number }
 
 /** 自動檢查的時間，只寫比較久的。 */
@@ -19,7 +22,7 @@ export const SPLIT: Record<Dir, Record<string, number>> = { test: { leaks: 6 }, 
 export const ELSEWHERE: Record<Dir, string[]> = { test: [], ux: ['looks', 'sign-in'] }
 
 /** 會讀說明文件的測試；只改文件的 PR 只跑這些，不需要資料庫。 */
-export const DOCS = ['acceptance', 'layout']
+export const DOCS = ['acceptance', 'contractDoc', 'layout']
 
 /** vitest 用名稱的結尾找檔案，寫 layout 也會找到 relayout，所以要另外排除。 */
 export const alike = (dir: Dir, files: string[]) =>
@@ -38,9 +41,9 @@ export function share<T>(items: T[], parts: number, seconds: (item: T) => number
 
 export const testFiles = (dir: Dir) => readdirSync(new URL(`../${dir}/`, import.meta.url), { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.test.ts')).map((f) => f.slice(0, -8)).toSorted()
 
-export function plan(dir: Dir, parts: number): Unit[][] {
-  const { other, files } = TIMES[dir]
-  const units = testFiles(dir).filter((name) => !ELSEWHERE[dir].includes(name)).flatMap((name): Unit[] => {
+export function plan(suite: Suite, parts: number): Unit[][] {
+  const dir = dirOf(suite), { other, files } = TIMES[dir]
+  const units = testFiles(dir).filter((name) => !ELSEWHERE[dir].includes(name) && (dir !== 'ux' || (name === 'paths') === (suite === 'paths'))).flatMap((name): Unit[] => {
     const file = `${dir}/${name}.test.ts`, seconds = files[name] ?? other, n = SPLIT[dir][name]
     return n ? Array.from({ length: n }, (_, i) => ({ file, part: `${i + 1}/${n}`, seconds: seconds / n })) : [{ file, seconds }]
   })
@@ -48,8 +51,8 @@ export function plan(dir: Dir, parts: number): Unit[][] {
 }
 
 /** 第 machine 台要跑的幾份；最久的幾份分散在不同台。 */
-export const forMachine = (dir: Dir, machine: number, machines: number, each: number) =>
-  plan(dir, machines * each).filter((_, i) => i % machines === machine - 1)
+export const forMachine = (suite: Suite, machine: number, machines: number, each: number) =>
+  plan(suite, machines * each).filter((_, i) => i % machines === machine - 1)
 
 const run = (dir: Dir, files: string[], port: string, part?: string) => new Promise<boolean>((done) => {
   const database = `postgres://tabloom:tabloom@localhost:${port}/tabloom_${dir}`
@@ -66,13 +69,13 @@ const run = (dir: Dir, files: string[], port: string, part?: string) => new Prom
 if (import.meta.main && process.argv[2] === 'docs') {
   process.exitCode = await run('test', DOCS.map((f) => `test/${f}.test.ts`), '5432') ? 0 : 1
 } else if (import.meta.main) {
-  const [dir, which, ...ports] = process.argv.slice(2), [machine, machines] = (which ?? '').split('/').map(Number)
-  if ((dir !== 'test' && dir !== 'ux') || !machine || !machines || machine > machines || !ports.length) throw new Error('用法：node test/split.ts test|ux 第幾台/共幾台 連接埠…，或 node test/split.ts docs')
-  const results = await Promise.all(forMachine(dir, machine, machines, ports.length).map(async (units, i) => {
+  const [suite, which, ...ports] = process.argv.slice(2), [machine, machines] = (which ?? '').split('/').map(Number)
+  if ((suite !== 'test' && suite !== 'ux' && suite !== 'paths') || !machine || !machines || machine > machines || !ports.length) throw new Error('用法：node test/split.ts test|ux|paths 第幾台/共幾台 連接埠…，或 node test/split.ts docs')
+  const results = await Promise.all(forMachine(suite, machine, machines, ports.length).map(async (units, i) => {
     let ok = true
-    for (const u of units.filter((x) => x.part)) ok = await run(dir, [u.file], ports[i]!, u.part) && ok
+    for (const u of units.filter((x) => x.part)) ok = await run(dirOf(suite), [u.file], ports[i]!, u.part) && ok
     const whole = units.filter((x) => !x.part).map((x) => x.file)
-    if (whole.length) ok = await run(dir, whole, ports[i]!) && ok
+    if (whole.length) ok = await run(dirOf(suite), whole, ports[i]!) && ok
     return ok
   }))
   process.exitCode = results.every(Boolean) ? 0 : 1

@@ -1,0 +1,31 @@
+{
+  "about": "依小組分開，groups 每一組有 group 與 value",
+  "request": {
+    "method": "POST",
+    "path": "/measures/work",
+    "body": {
+      "name": "有效工時",
+      "from": "2026-12-01",
+      "to": "2026-12-31",
+      "by": {
+        "field": "小組"
+      }
+    }
+  },
+  "status": 200,
+  "body": {
+    "value": 9.5,
+    "version": 1,
+    "groupCount": 2,
+    "groups": [
+      {
+        "group": "北組",
+        "value": 6.5
+      },
+      {
+        "group": "南組",
+        "value": 3
+      }
+    ]
+  }
+}

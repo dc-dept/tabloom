@@ -5,7 +5,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import { ProblemsError } from './ai/programs.ts'
 import { withDoing } from './access/trail.ts'
-import { isPgError, UserError } from './errors.ts'
+import { explainConnectError, isPgError, UserError } from './errors.ts'
 import * as rows from './row/rows.ts'
 import { explainViolation } from './table/rules.ts'
 import { checkRefs, hasRefs } from './access/seen.ts'
@@ -60,8 +60,10 @@ import { signRoutes } from './row/signRoutes.ts'
 import { handoffRoutes } from './care/handoffRoutes.ts'
 import { confirmRoutes } from './notify/confirmRoutes.ts'
 import { gateRoutes } from './access/gateRoutes.ts'
+import { sealRoutes } from './access/sealRoutes.ts'
 import { missingRoutes } from './ai/missingRoutes.ts'
 import { measureRoutes } from './measure/measureRoutes.ts'
+import { skillRoutes } from './ai/skillRoutes.ts'
 import { commentRoutes } from './notify/commentRoutes.ts'
 import { formRoutes } from './view/formRoutes.ts'
 import { deliveryRoutes } from './notify/deliveryRoutes.ts'
@@ -77,8 +79,8 @@ const ROUTES = [
   outsideRoutes, signInRoutes, hostedRoutes, peopleRoutes, orgRoutes, reviewRoutes, usageRoutes, feedbackRoutes, sproutRoutes, databaseRoutes,
   playgroundRoutes, orderRoutes, memberRoutes, sharingRoutes, accountRoutes, automationRoutes, tableRoutes, stageRoutes, templateRoutes, practiceRoutes, careRoutes,
   fieldRoutes, projectionRoutes, reshapeRoutes, watchRoutes, ruleRoutes, rowRoutes, askRoutes, viewRoutes, changeRoutes, keyRoutes, programRoutes, integrationRoutes,
-  fileRoutes, originalRoutes, wideRoutes, importRoutes, historyRoutes, familyRoutes, bomRoutes, pinRoutes, acrossRoutes, signRoutes, handoffRoutes, confirmRoutes, gateRoutes,
-  missingRoutes, measureRoutes, commentRoutes, formRoutes, deliveryRoutes,
+  fileRoutes, originalRoutes, wideRoutes, importRoutes, historyRoutes, familyRoutes, bomRoutes, pinRoutes, acrossRoutes, signRoutes, handoffRoutes, confirmRoutes, gateRoutes, sealRoutes,
+  missingRoutes, measureRoutes, skillRoutes, commentRoutes, formRoutes, deliveryRoutes,
 ]
 
 export async function createApp(options: AppOptions) {
@@ -141,6 +143,8 @@ export async function createApp(options: AppOptions) {
   const fail = (req: FastifyRequest, reply: FastifyReply, status: number, error: string, more?: object) => reply.code(status).send({ error, ...more, ...platform?.failure(req.headers, status, error) })
   app.setErrorHandler(async (error: Error & { statusCode?: number; validation?: unknown }, req, reply) => {
     const known = error instanceof UserError ? error : await violation(req, error) ?? explainError(error)
+    // 其他系統只看狀態碼：連不上資料庫是這邊的問題，不是對方寫錯，所以一律是 503（docs/contract.md）。
+    if (req.routeOptions.url?.startsWith('/api/v1/') && explainConnectError(error)) return fail(req, reply, 503, 'tabloom 現在連不到資料庫，請稍後再試。')
     const { db } = (req.params ?? {}) as Partial<DatabaseParams>
     // 停用之後每一種修改都會被擋，原因各有不同的說法；一律說真正的原因。
     if (known && db && req.method !== 'GET' && [403, 503].includes(known.status) && databases.isFrozen(db)) return fail(req, reply, 409, FROZEN)

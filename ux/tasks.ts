@@ -1712,6 +1712,8 @@ export const TASKS: Task[] = [
     id: '回看當時是哪一版',
     goal: '你維護「韌體版本」這張表。稽核的人來問兩件事：一週前，「控制器 A」寫的版本是哪一版？還有，一週前有、現在已經不在表裡的是哪一個料號、當時寫的是哪一版？請在這個工具裡找出答案，寫在 done 後面。不要改動任何資料。',
     limit: 6,
+    // 紀錄是從真的今天往回推的，瀏覽器也要用真的今天；不然過幾天「一週前」就落在別的版本。
+    today: true,
     async before(call, db) {
       await call('POST', '/tables', { name: '韌體版本', fields: [{ name: '料號', kind: 'text' }, { name: '版本', kind: 'text' }, { name: '狀態', kind: 'select', options: ['測試中', '已釋出'] }, { name: '釋出日', kind: 'date' }] })
       const ids: Record<string, string> = {}

@@ -75,7 +75,8 @@ export function StageDialog({ table, stale, onHand, onDelete, onClose, onDone }:
     await onDone(`「${table.name}」改回草稿了，資料都還在`)
   }, onClose)
   const wait = useAction(async () => { await api.waitDraft(table.name); await onDone('好，兩個星期後再問你') }, onClose)
-  const busy = wait.busy || invite.busy || publish.busy || withdraw.busy, error = lost || wait.error || invite.error || publish.error || withdraw.error
+  const keep = useAction(async () => { await api.waitDraft(table.name, true); await onDone('好，這張留給你自己用，不再問') }, onClose)
+  const busy = keep.busy || wait.busy || invite.busy || publish.busy || withdraw.busy, error = lost || keep.error || wait.error || invite.error || publish.error || withdraw.error
 
   const now = table.draft ? 'draft' as const : 'live' as const
   const title = `「${table.name}」現在是${STAGES[now].name}`
@@ -108,6 +109,7 @@ export function StageDialog({ table, stale, onHand, onDelete, onClose, onDone }:
             <strong>放了 {stale.days} 天，大家都還看不到。</strong>{!stale.mine && <span>由 {stale.who} 負責</span>}
             <div>
               <button type="button" disabled={busy} onClick={() => wait.run()}>還在準備，兩週後再問</button>
+              {stale.mine && <button type="button" disabled={busy} onClick={() => keep.run()}>只給我自己用，不用再問</button>}
               {onHand && <button type="button" onClick={onHand}>交給別人負責</button>}
               <button type="button" className="danger-text" onClick={onDelete}>不要了，刪除</button>
             </div>

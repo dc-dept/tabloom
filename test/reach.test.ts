@@ -22,7 +22,7 @@ let db: string
 const secret = /密/
 const at: Record<string, string> = {}, ids: Who = {}, cookie: Who = {}
 /** able 是有權限的人，other 是沒有的。 */
-const key = { able: '', other: '' }, program = { able: '', other: '' }, sender = { able: '', other: '' }
+const key = { able: '', other: '' }, system = { able: '', other: '' }, program = { able: '', other: '' }, sender = { able: '', other: '' }
 
 async function call(method: Method, url: string, payload: object | undefined, headers: Record<string, string>) {
   const res = await app.inject({ method, url: encodeURI(url), payload, headers: { host: 'localhost:3000', ...headers } })
@@ -63,6 +63,8 @@ beforeAll(async () => {
   const mine = { name: 'AI', write: true, create: true, days: 30 }
   key.able = (await ok('POST', inDb('my-keys'), { ...mine, tables: ['客戶', '薪資'] })).token
   key.other = (await ok('POST', inDb('my-keys'), { ...mine, tables: ['客戶'] }, 'limited')).token
+  for (const [who, tables] of [['able', ['客戶', '薪資']], ['other', ['客戶']]] as const) system[who] = (await ok('POST', inDb('keys'), { name: who, tables })).token
+  await ok('POST', inDb('skills'), { name: '別人的步驟', when: '密時候', steps: '密做法' })
   const writes = { name: '程式', create: true, remove: true, days: 30 }
   program.able = (await ok('POST', inDb('programs'), { ...writes, tables: [{ table: '薪資', match: ['編號'], fields: ['編號', '金額'] }] })).token
   program.other = (await ok('POST', inDb('programs'), { ...writes, tables: [{ table: '客戶', match: ['名稱'], fields: ['名稱'] }] }, 'limited')).token
@@ -124,6 +126,12 @@ const KEYED: Record<string, Try> = {
   'GET /api/v1/measures': { tool: 'list_measures' },
   'POST /api/v1/measures/work': { tool: 'work_measure', body: () => ({ name: '薪資總額' }) },
   'POST /api/v1/measures/suggest': { tool: 'suggest_measure', body: () => ({ do: 'wrong', name: '薪資總額', note: '不對' }) },
+  'POST /api/v1/skills/use': { tool: 'use_skill', body: () => ({ skill: '別人的步驟' }) },
+  // 本人都能教自己的 AI；給程式的金鑰不行。
+  'POST /api/v1/skills': { tool: 'write_skill', as: { get able() { return key.able }, get other() { return program.able } }, body: () => ({ name: '新步驟', when: '試的時候', steps: '照做' }) },
+  // 給其他系統的名單：只有開放給那一把的表。
+  'GET /api/v1/access': { as: system, gains: /薪資/ },
+  'POST /api/v1/access/report': { as: system, gains: /"ok":true/, body: () => ({ day: new Date().toISOString().slice(0, 10), tables: [{ name: '薪資', people: 1, rows: 100, fields: ['編號'] }], outside: [] }) },
   'MCP sort_feedback': { tool: 'sort_feedback', body: () => ({}) },
   'PUT /api/v1/tables/:table/rows': { as: program, at: 薪資, body: () => ({ rows: [{ 編號: 'P-001', 金額: 2 }] }) },
   'DELETE /api/v1/tables/:table/rows': { as: program, at: 薪資, body: () => ({ keys: ['P-002'] }) },

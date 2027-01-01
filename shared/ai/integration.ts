@@ -30,7 +30,21 @@ export interface LinkAsk {
   remove: boolean
   /** 只有 account：能看還是能改。 */
   access: 'view' | 'edit'
+  /** 只有 account：拿到的資料會不會再給別人看。會的不能用看得到所有表的帳號；沒有回答時不能送出。 */
+  shown?: boolean
 }
+
+/** 看最近幾天拿了多少。 */
+export const TOOK_DAYS = 30
+/** 一把金鑰從一張表拿了幾次、幾筆；只算合計時有次數、沒有筆數。 */
+export interface Took { table: string; times: number; rows: number }
+
+/** 拿了名單的系統每天送來的。people 是看過的有幾個人，rows 是看過幾筆不同的，fields 是它存著哪些欄位；outside 是不在名單上的人看了幾次。 */
+export interface SpotReport { day: string; tables: { name: string; people: number; rows: number; fields: string[] }[]; outside: { name: string; count: number }[] }
+/** 核對出來的問題：給名單外的人看、還存著機密的欄位、還存著沒有開放的欄位、還存著沒有開放的表。 */
+export interface SpotFound { why: 'outside' | 'sealed' | 'field' | 'table'; table: string; count?: number; fields?: string[] }
+/** 最近一次回報；day 是 null 表示還沒有回報過。late 是該回報卻沒有。 */
+export interface SpotCheck { day: string | null; tables: { name: string; people: number; rows: number }[]; found: SpotFound[]; late: boolean }
 
 /** draft 是 AI 準備好、還沒送出的。 */
 export type RequestState = 'draft' | 'waiting' | 'refused'
@@ -87,6 +101,10 @@ export interface Link {
   unkept: { table: string; who: string[] }[]
   /** 申請的變更還在等。 */
   pending: boolean
+  /** 最近 TOOK_DAYS 天拿了什麼，只列看的人看得到的表；null 是不經過 tabloom，記不到。 */
+  took: Took[] | null
+  /** 對方有沒有照名單；沒有拿過名單的是 null。看的人看不到的表不列，hiddenFound 是其中有問題的有幾項。 */
+  spot: (SpotCheck & { hiddenFound: number }) | null
 }
 
 export interface Links {
@@ -106,7 +124,7 @@ export interface Links {
 }
 
 /** 要提醒的。 */
-export interface LinkNews { why: 'decide' | 'ready' | 'refused' | 'draft' | 'soon' | 'expired' | 'paused' | 'gone' | /** 用到的表後來變成重要的，要不要留著。 */ 'review'; id: string; kind: LinkKind; system: string; who: string; at: string | null; table?: string }
+export interface LinkNews { why: 'decide' | 'ready' | 'refused' | 'draft' | 'soon' | 'expired' | 'paused' | 'gone' | /** 用到的表後來變成重要的，要不要留著。 */ 'review' | /** 沒有照名單，或該回報卻沒有。 */ 'astray' | 'silent'; id: string; kind: LinkKind; system: string; who: string; at: string | null; table?: string }
 
 /** 只出現一次：金鑰，或資料庫帳號與密碼。 */
 export type Handed = { token: string; connection?: undefined } | { connection: AppConnection; token?: undefined }

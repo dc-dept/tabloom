@@ -93,6 +93,7 @@ const SHOWS: Record<string, string | ((who: Who) => Step | false)> = {
   決定誰看得到這張表: () => menu('誰看得到', '先選整張表，或其中一欄', '接著一個人一個人選，按「儲存」馬上生效。'),
   讓整個部門一起用: () => ({ go: 'list', open: INVITE, at: DIALOG, title: '分享給群組，整組都能用', text: '以後加進群組的人也看得到。' }),
   讓別的系統接進來: () => ({ go: 'list', open: DATABASE, at: [`${ITEM}系統對接`], title: '從這裡申請', text: '寫哪個系統、要用哪些表。核可後點通知就拿到金鑰。' }),
+  '教 AI 照我的做法做': () => ({ go: 'list', open: ACCOUNT, at: [`${ITEM}教 AI 怎麼做`], title: '從這裡教它', text: '寫好先試用，每次修改都先給你看過。' }),
   讓我寫的程式把資料寫進來: () => ({ go: 'list', open: [...DATABASE, `${ITEM}讓程式寫入`], at: DIALOG, title: '替程式開一把金鑰', text: '選它能寫哪些表，複製下面的程式就能執行。' }),
   '讓我的 AI 助理查資料、幫忙改': '讓我的 AI 幫忙',
   '讓我的 AI 助理查資料': '讓我的 AI 幫忙',

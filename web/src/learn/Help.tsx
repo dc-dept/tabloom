@@ -7,7 +7,7 @@ import { doneText } from '../row/next.ts'
 import { useCards, usePhone } from '../ui/phone.ts'
 import { canArrange, canGate, canKeep, type Database, type Table, type ViewKind } from '../../../shared/types.ts'
 
-export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'import' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'programs' | 'users' | 'groups' | 'relations' | 'about' | 'platform' | 'org' | 'access' | 'links'
+export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'import' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'programs' | 'users' | 'groups' | 'relations' | 'about' | 'platform' | 'org' | 'access' | 'links' | 'skills'
 
 interface Guide {
   title: string
@@ -82,7 +82,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     shared && { title: '每個月要交報告', point: [guide('paper'), guide('views')], steps: ['按「＋ 圖表、日曆…」，選「報告」。', `按「＋ ${phone ? '放進圖或清單' : '放進數字、圖或清單'}」，挑要放哪些：費用加總、畫好的圖，或存好的清單。數字可以只算「這個月」，會一起列出上個月的。`, '只要設定一次，之後每次打開都是最新的，「這個月」也會自己換到下個月。要交出去時按「列印或存成 PDF」。'] },
     shared && editable && database.owner && { title: '固定把報告送給同事', also: '寄信 定時 每週', point: [guide('deliver'), guide('views')], steps: [`打開一份報告，按報告上面的${phone ? '「其他工具」，再按' : ''}「定時送到 Teams 或 email」。還沒有報告的話，先照「每個月要交報告」做一份。`, '選每週或每月、哪一天、幾點，再選 Teams 頻道或要寄給誰。下面看得到會送出什麼，只有摘要和連結。', '之後要停，在同一個地方按「修改或停止」。', '「要處理的」裡的每週整理也能這樣送：按「定時送出」。'] },
     shared && { title: '把好幾張表的內容放在一起看', also: '跨表 合併', point: guide('views'), steps: ['先打開要當主角的那張表：之後一列就是它的一筆。', '按「＋ 圖表、日曆…」，選「跨表畫面」。按「▸」打開連過去的表，勾選要一起看的欄位。', '內容永遠是最新的，不會另外存一份；可以篩選、分組，也能下載 Excel 檔。', table.can.alter ? '找不到要的那張表，是兩張表還沒連起來，照「看表格怎麼連在一起」那一則連。' : '找不到要的那張表，是兩張表還沒連起來，請告訴管理者。'] },
-    shared && { title: '看工作排在哪幾天、有沒有撞到', point: guide('views'), steps: ['按「＋ 圖表、日曆…」，選「時間軸（甘特圖）」，挑開始與結束的日期。', `${phone ? '「每一列」' : '按「設定」，「每一列」'}選負責人那一欄，同一個人的事就排在一起，時間重疊的會用紅色標出來。`, editable && !cards && '拖曳橫條可以改日期，拉兩端可以改長短；點一下改名稱與負責人，在空白處拖出一條就是新增。', editable && phone && '點一條橫條，拖中間改日期，拖兩端的圓圈改長短；沒點的時候滑過去只是捲動。', table.can.alter && !cards && `按${phone ? '「其他工具」，再按' : '「設定」裡的'}「標出負責人、先後、里程碑」，可以標出哪件要等哪件、把小項收在大項底下，或看比原定計畫晚了幾天。`].filter(Boolean) },
+    shared && { title: '看工作排在哪幾天、有沒有撞到', point: guide('views'), steps: ['按「＋ 圖表、日曆…」，選「時間軸（甘特圖）」，挑開始與結束的日期。', `${phone ? '「每一列」' : '按「設定」，「每一列」'}選負責人那一欄，同一個人的事就排在一起，時間重疊的會用紅色標出來。`, editable && !cards && '拖曳橫條可以改日期，拉兩端可以改長短；點一下改名稱與負責人，在空白處拖出一條就是新增。滑到橫條上，從兩端的圓點拉到另一條就接起來；滑到線上按「刪線」。', editable && !cards && '按「能做什麼」，一件一件試。', editable && phone && '點一條橫條，拖中間改日期，拖兩端的圓圈改長短；沒點的時候滑過去只是捲動。', table.can.alter && !cards && `按${phone ? '「其他工具」，再按' : '「設定」裡的'}「標出負責人、先後、里程碑」，可以標出哪件要等哪件、把小項收在大項底下，或看比原定計畫晚了幾天。`].filter(Boolean) },
     shared && { title: '像 Excel 寬表那樣填', also: '寬表 橫著排 月份 排班 班表', point: guide('views'), steps: ['按「＋ 圖表、日曆…」，選「寬表」，挑哪一欄直著排、哪一欄橫著排、格子裡放什麼。', editable && '直接在格子裡打字，也能從 Excel 貼上一整塊；每一格存成一筆，清空就拿掉。', '同一張表可以排出好幾種寬表，之後按「怎麼排」再改。', '排班、借用這種「誰在哪一天」的，改成「一筆一塊，拖著換」。'].filter(Boolean) as string[] },
     shared && { title: '在日曆上看哪天有什麼事', point: guide('views'), steps: ['按「＋ 圖表、日曆…」，選「日曆」，挑日期的欄位。有開始和結束的，會畫成跨好幾天的長條。', editable && !cards && '點一件事可以修改，拖到別天就改日期。', table.can.insert && !cards && '滑鼠移到某一天會出現「＋」，按了就新增在那一天。', table.can.insert && cards && '點空白的日子，就新增在那一天。'].filter(Boolean) },
     editable && (pictured !== null || table.can.alter) && { title: '放照片', also: '圖片 拍照 上傳', ...(!pictured && { point: guide('add-field') }), steps: [!pictured && `這張表還沒有放照片的欄位：按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，類型選「圖片」。`, cards ? '點一下那張卡片，按「拍照或選圖片」，再按「儲存」。' : phone ? `點那一筆${pictured ? `「${pictured}」` : ''}那一格的 ▾，拍照或選圖片。` : `點那一筆${pictured ? `「${pictured}」` : ''}那一格的 ▾，再按「選圖片」；也可以把圖片直接拖到格子上，或複製圖片後選格子按 Ctrl+V。`, `${cards ? '打開那一筆，' : ''}點一下小圖就會放大。匯入有照片的 Excel 檔（.xlsx），照片會跟著放進同一筆。`].filter((s) => s !== false) },
@@ -231,6 +231,10 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
         editable && `它要改之前，${list}的「要處理的」會列出改哪一筆、前後差多少與依據，你按「對」才會寫入。內容不對可以當場改。`,
         editable && '請它「查一下要處理的」，它會到其他表格與備註找依據，建議寫在「要處理的」每一項下面，由你決定。',
         editable && `整批都不算時：它改過以後，你的 email 選單裡的「讓我的 AI 幫忙」會變成「我的 AI 做了什麼」，在那裡一起復原。`].filter(Boolean),
+    },
+    {
+      title: '教 AI 照我的做法做', also: 'skill 技能 步驟 記住 提示詞 範本', open: { action: 'skills', label: '打開「教 AI 怎麼做」' },
+      steps: ['把你的做法一行一步寫下來，或跟你的 AI 說「以後都這樣做」，它寫好給你看。', '先試用：這時每次修改都先給你看過。試過沒問題，再按「開始用」。', '可以分享給同事。他看過整份、按「加入」才會用，而且只用他自己的權限。'],
     },
     database.owner && {
       title: '讓公用的系統或 AI 讀資料', open: { action: 'accounts', label: '建立金鑰' },

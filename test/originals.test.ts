@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import type { DatabaseContents, KeyChange, KeyPreview, Row } from '../shared/types.ts'
 import type { Basis, Found, Original, Piece, Shelf } from '../shared/row/originals.ts'
+import { CARD_FIELDS, CARD_STEPS } from '../shared/learn/cards.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/access/roles.ts'
@@ -244,6 +245,41 @@ test('零件管理：傳照片與規格書，放進表裡，再從對話叫出�
   const stolen = await rpc(thief, 'add_rows', { table: '零件', rows: [{ values: cells({ 品名: '偷', 照片: `檔案:${photo}` }) }] }), nothing = await rpc(thief, 'add_rows', { table: '零件', rows: [{ values: cells({ 品名: '偷', 照片: '檔案:99999' }) }] })
   expect(stolen.error).toBe(nothing.error)
   expect(stolen.error).toContain('找不到這個檔案')
+}, 60_000)
+
+test('名片：AI 建的是自己的草稿，打開就有圖庫；原圖跟著那一筆；同一支手機寫法不同也要本人看過；不是管理者也能分享給同事', async () => {
+  const token = await keyFor('oall', []), { value } = await ok('POST', at('/images'), { data: PNG.toString('base64') }, 'oall')
+  const photo = (await ok('POST', at('/originals'), { name: '名片.png', data: PNG.toString('base64'), picture: value }, 'oall')).id
+  // 有照片時，怎麼整理名片會跟著清單一起給，不靠平台把整份說明給 AI 看。
+  expect((await rpc(token, 'find_files', {})).cards).toContain(CARD_STEPS)
+  const made = await rpc(token, 'create_table', { name: '我的名片', fields: Object.entries(CARD_FIELDS).map(([name, kind]) => ({ name, kind })) })
+  expect([made.error, made.table]).toEqual([undefined, '我的名片'])
+  const tables = async (who: string) => (await ok<DatabaseContents>('GET', at('/tables'), undefined, who)).tables
+  expect((await tables('oall')).find((t) => t.name === '我的名片')!.views.map((v) => [v.kind, v.config.by])).toContainEqual(['gallery', '名片圖'])
+  const sees = async () => { const found = []; for (const who of ['oall', 'oview', 'ohide']) if ((await tables(who)).some((t) => t.name === '我的名片')) found.push(who); return found }
+  const add = async (values: Record<string, string>, files?: string[]) => {
+    const sent = await rpc(token, 'add_rows', { table: '我的名片', rows: [{ values: cells(values), ...(files && { files }) }] }), { id } = await waiting('oall')
+    const { rows: [one] } = await ok<KeyPreview>('GET', at(`/ai-changes/${id}`), undefined, 'oall')
+    await ok('POST', at(`/ai-changes/${id}/accept`), {}, 'oall')
+    return { state: sent.state, check: one!.check, files: one!.files }
+  }
+  expect(await add({ 姓名: '陳語安', 手機: '0900-000-233', Email: 'yuan@qinghe.example' }, [photo])).toEqual({ state: 'waiting', check: undefined, files: [photo] })
+  expect((await add({ 姓名: 'Joanne Chen', 手機: '+886 900 000 233' })).check).toBe('表裡已經有「0900-000-233」')
+  expect((await add({ 姓名: '安', Email: 'YUAN@qinghe.example' })).check).toBe('表裡已經有「yuan@qinghe.example」')
+  const [first] = (await rows('我的名片', 'oall')).filter((r) => r.values['姓名'] === '陳語安')
+  expect(await ok<Basis[]>('GET', at(`/tables/我的名片/rows/${first!.id}/originals`), undefined, 'oall')).toMatchObject([{ id: photo, name: '名片.png', picture: true }])
+
+  const share = (people: string[], more: object = {}) => rpc(token, 'share_with', { people, access: 'view', tables: ['我的名片'], ...more })
+  expect((await share(['stranger@example.com'])).error).toContain('還沒有在用這個資料庫')
+  expect((await share(['oview@example.com'], { until: '2099-01-01' })).error).toContain('不能設期限')
+  const { state, link } = await share(['OVIEW@example.com']), open = (who: string) => raw('POST', at('/ai-asks/open'), { ask: new URLSearchParams(link.split('?')[1]).get('change') }, who)
+  expect([state, await sees()]).toEqual(['waiting', ['oall']])
+  const asked = (await open('oall')).json()
+  expect(asked).toMatchObject({ about: 'guests', table: '我的名片', people: [{ user: ids.oview, email: 'oview@example.com' }] })
+  expect((await open('ohide')).statusCode).toBe(404)
+  // 按「分享」時，畫面送出的就是這個；沒有分享的人還是看不到。
+  await ok('PUT', at('/tables/我的名片/stage'), { draft: true, guests: asked.people.map((p: { user: string }) => p.user) }, 'oall')
+  expect(await sees()).toEqual(['oall', 'oview'])
 }, 60_000)
 
 test('只開放幾張表的金鑰，讀不到自己放進別張表的檔案；共用的金鑰沒有檔案', async () => {

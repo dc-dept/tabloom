@@ -192,7 +192,10 @@ test('訂閱的表，別人改了欄位也會說；改好幾欄合成一則', { 
       await page.reload()
       if (page === phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
       await page.locator('[data-guide=todo]').filter({ visible: true }).first().click()
+      // 按下去同時記成看過。要等記好，不然會蓋掉下面改回去的時間，另一台就沒有通知了。
+      const seen = page.waitForResponse((r) => r.url().endsWith('/watched/seen'))
       await page.locator('.todo-line', { hasText: '「客戶」改了 3 個欄位' }).getByRole('button').first().click()
+      await seen
       const dialog = page.getByRole('dialog')
       await dialog.getByText('me 把欄位「聯絡人」改名成「窗口」，並從單行文字換成多行文字').waitFor()
       await dialog.getByText('me 刪除了欄位「合作中」').waitFor()

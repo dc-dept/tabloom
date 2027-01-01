@@ -17,6 +17,7 @@
 - 建立新表時選誰看得到（`Audience.tsx`，API 的 `hiddenFrom`）：在 `server/editing.ts` 的 `create` 裡和建表同一個交易，所以不會有短暫露出。只有管理者能選，直接當正式時預設都看得到。新增其他建立表格的入口時也要放上 `Audience`，它會先問要當草稿還是正式。
 - 草稿與正式（`server/access/drafts.ts`、`tabloom.drafts`、`StageDialog.tsx`）：沒有紀錄的表就是正式，所以以前的表、直接在資料庫建立的表都不變。草稿由資料庫擋：`settle` 收回沒受邀的角色對這張表的所有權限，共用金鑰與程式帳號也一樣，變成正式時照原本的限制開放。`Meta.limits` 讀到的是現在的樣子（草稿時沒受邀的人是看不到），要存、要搬或要改寫限制時一定用 `savedLimits`，否則會把「草稿看不到」存成永久的限制。群組共用一個角色，只邀請其中一位時，角色有權限、其他人由 `Catalog` 擋掉；群組的帳號不會離開伺服器。成員、群組或限制有變動後都要呼叫 `#syncDrafts`。寬表的明細表跟著寬表。API 不寫 `draft` 就是正式，畫面和 AI 建立的預設是草稿。
 - 放著的草稿（`drafts.ts` 的 `staleDrafts`、`remindDrafts`，畫面在 `App.tsx` 的 `asks` 與 `StageDialog.tsx`）：放 7 天問負責的人，再 14 天還沒決定也問管理者，平台總覽只有張數（風險 `drafts`）。只提醒，**絕不自動公開或刪除**（使用者決定，2026-12-30）。信裡的連結是 `?stage=1`，只打開「要不要變成正式」，按了才變。`tabloom.drafts` 的 `since` 是從哪天開始算（說「還在準備」或換人負責時重算），`mailed` 是寄到第幾次，所以每一次只寄一封。草稿只能交給看得到它的人。
+  - 自己的名片這類本來就只給自己用的，按「只給我自己用，不用再問」（`wait` 的 `alone`）就不再提醒，也不會問管理者。
 - 表的負責人決定誰看得到（`server/access/sharing.ts`、`Sees.tsx`、`WhoSees.tsx`，測試在 `test/keepers.test.ts` 與 `ux/sees.test.ts`；誰決定什麼在 [permissions.md](../permissions.md)）：
   - 改一張表給誰看，**只有 `sharing.open` 一個入口**：直接分享、同意申請、調部門後不再給看都走它，之後 AI 或其他系統要分享也從這裡進。它在同一個交易裡再確認一次負責人沒有換，負責人看不到的欄位照原本的留著（對方原本整張看不到時，那幾欄就繼續藏），錯誤說明不會寫出他看不到的名稱。
   - 誰是負責人用 `gates.ts` 的 `tableKeepers`，比能同意修改的人嚴：要有 `tabloom.managers` 的紀錄。畫面看 `Table.keeps`（由他決定）與 `Table.shares`（能直接分享，可以用 `TABLE_OWNERS_SHARE` 關掉）。
@@ -39,3 +40,14 @@
 - 共用的設定給出去之前先經過 `meta.ts` 的 `seenOnly`，拿掉讀的人看不到的欄位；存回來時用 `keepUnseen`、`keepUnseenLayout` 補回。調整結構一律由 `server/editing.ts` 的 `alter` 先檢查 `own`，因為有些調整只改設定資料庫，PostgreSQL 不會擋；用管理者帳號執行時，錯誤說明裡若有他看不到的名稱會換掉。
 - 刪除會動到他看不到的資料時，由系統用管理者的帳號備份（[row.md](row.md) 的「連帶動到的」）。備份不了的（`restorable` 是 false）才由 `limits.ts` 的 `touchesUnseen` 分別用管理者與對方的身分數「連過來的資料」，數字不同就擋下。只在 API 擋；直接連線的帳號仍受 PostgreSQL 外鍵的規則影響。
 - 每位同事看得到哪些資料的條件，是設定當時產生的 SQL。這個版本之前設定的仍然正確但比較慢，重新儲存一次就會換成快的寫法。
+- 給其他系統的名單（`server/access/audience.ts`）：直接問 PostgreSQL 每個帳號讀得到哪些欄位、有沒有自己的資料列規則，不照設定推算。有規則的人，每一頁用他自己的連線問那幾筆看不看得到，所以條件怎麼寫都準；沒有規則的人不必問。
+- 機密的欄位（`server/access/sealing.ts`、`sealRoutes.ts`，畫面 `Seal.tsx`）：只記「不離開 tabloom」，和同事看不看得到（`limits`）是兩件事。名稱存在 `tabloom.views` 的 `base` 設定 `sealed`，改名與刪除跟著其他欄位設定一起改。
+  - 擋在 `catalog.ts` 的 `loadTables`：`meta.outside` 為真時，機密的欄位和沒有權限的欄位走同一條路，所以篩選、排序、合計、算法、修改紀錄都查不到。`outsideRoutes.ts` 裡的 `metaOf` 一律是 `outside`；只有程式寫入時找欄位用 `insideOf`，因為程式可以把機密寫進來，只是讀不回去。新的對外入口要用前者。
+  - 直接連資料庫的帳號不經過 tabloom，所以在資料庫收回那一欄的權限。`savedLimits` 把 `sealed` 當成這種帳號的欄位限制，換帳號、改名、加欄位時才會一起重新設定。
+  - 用到機密的算式、帶出來與統計的欄位也算（`field.sealed` 是 `made`）。把內容抄到別的地方的動作（拆表、改成連結、改回文字、一格存一筆）先擋下；換類型另外留下的原文照樣是機密。
+  - 負責人都能標；取消只有管理者和 `tableKeepers` 說的負責人可以。一般的表誰都能把自己設成負責人，不能靠這樣把機密放出去。
+  - 標之前列出會受影響的金鑰、帳號與自動化；自動化送出機密欄位時停下來並說明，不會少送一欄。
+  - 帶出來、統計、累計與即時算的欄位，要看得到來源的每一筆才列（`needsOf`）。新增一種從別處來的欄位時要在那裡加上，認不出來的會當成沒有人看得到。
+  - 名單編號是名單內容的雜湊，不必存；`version` 是權限與人的雜湊，資料自己改了不會變，所以約定要對方每次讀資料都一起換名單。
+  - 對方的回報（`server/ai/spotChecks.ts`）：收到時用那把金鑰現在看得到的表與欄位核對。不拿「看過的人數」和名單比，因為權限剛收回時會誤報。只提醒、不自動停用，停了對方整個畫面會空掉。
+  - 標準答案是本人自己看到的：`test/audience.test.ts` 與 `test/leaks.test.ts` 都逐格比對。

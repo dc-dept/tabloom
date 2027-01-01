@@ -1,0 +1,14 @@
+{
+  "about": "limit 最多 500",
+  "request": {
+    "method": "POST",
+    "path": "/tables/很多筆/query",
+    "body": {
+      "limit": 501
+    }
+  },
+  "status": 400,
+  "body": {
+    "error": "請求格式不正確：body/limit must be <= 500"
+  }
+}

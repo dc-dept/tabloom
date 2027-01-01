@@ -1,7 +1,7 @@
 // 給 AI 助理、程式與其他系統用的 API（/api/v1 與 MCP）。只認金鑰或平台給的身分，不認登入。
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import type pg from 'pg'
-import { type Proposal, type EditableKind, type Me, type Table, type Suspect, canCorrect } from '../../shared/types.ts'
+import { emptyConfig, type Proposal, type EditableKind, type Me, type Table, type Suspect, canCorrect } from '../../shared/types.ts'
 import { similarTables } from '../../shared/table/similar.ts'
 import { readAdvice, todoList, type AdviceInput } from './advice.ts'
 import { addMatch, findKeys, grantOf, isProgramToken, MAX_ROWS, ProblemsError, putRows, readBatch, type Sent, type UsedProgram } from './programs.ts'
@@ -9,29 +9,34 @@ import { tableNames, isMemberToken, repeated, unusedLines, suspicious, readItems
 import { PLAIN } from '../../shared/account/theme.ts'
 import { isEmail } from '../../shared/account/people.ts'
 import { writer } from './writing.ts'
+import type { SpotReport } from '../../shared/ai/integration.ts'
+import { audienceOf, NO_LISTS } from '../access/audience.ts'
 import { importantTables, tablesKeptBy } from '../access/gates.ts'
 import { readAsks } from './asks.ts'
 import { aiState, everywhere, startAi } from './aiAccess.ts'
+import type { KeyKind } from './handouts.ts'
 import { applyChange } from '../row/changes.ts'
 import { Catalog, forMe } from '../table/catalog.ts'
-import { adviceInput, changesInput, fieldsInput, find, isDate, removeInput, rescueInput, shareInput, getRecord, listTables, measureInput, measureTell, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, TOOLS, type Caller, type ChangesInput, type DataQuery, type FieldInput, type FirstInput, type ShareInput, type TableInput, type TellInput } from './data.ts'
+import { adviceInput, changesInput, fieldsInput, find, isDate, removeInput, rescueInput, shareInput, getRecord, measureInput, measureTell, openApi, programApi, tablesFor, queryInput, queryTable, withLists, programTable, rowsInput, tellInput, TOOLS, type Caller, type ChangesInput, type DataQuery, type FieldInput, type FirstInput, type ShareInput, type TableInput, type Reader, type TellInput } from './data.ts'
 import { transaction, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
 import { latelyDone, listChanges } from './changed.ts'
 import type { Entry } from '../row/history.ts'
 import { convert } from '../import/import.ts'
 import { connecting, guideInput, prepareInput, type GuideInput, type PrepareInput } from './connecting.ts'
-import { mcp, NO_CONNECT, NO_FILES, NO_HISTORY, NOBODY, NOT_ALLOWED, NOT_OPENED, type RpcBody } from './mcp.ts'
+import { mcp, NO_CONNECT, NO_FILES, NO_HISTORY, NO_SKILLS, NOBODY, NOT_ALLOWED, NOT_OPENED, type RpcBody } from './mcp.ts'
 import * as rows from '../row/rows.ts'
 import { explainViolation } from '../table/rules.ts'
 import * as schemaOps from '../table/schema.ts'
 import { filing, type FindInput, type OpenInput } from './filing.ts'
+import { skillDesk } from './skills.ts'
+import type { SkillText } from '../../shared/ai/skills.ts'
 import { deskFor, type MeasureInput, type MeasureTell } from '../measure/desk.ts'
 import { careOf } from '../care/care.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
 import { checkRefs, hasRefs } from '../access/seen.ts'
 import { DAYS, tableOid } from '../row/trash.ts'
-import { type DbRequest, type Touched, object } from '../formats.ts'
+import { type DbRequest, type Touched, list, name, object } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 /** 每把金鑰每分鐘最多查詢幾次。 */
@@ -49,10 +54,12 @@ function writable(schema: object, { keyword, instancePath }: { keyword: string; 
 export const outsideRoutes = (ctx: Context) => {
   const perform = writer(ctx)
   const {
-  pool, url, platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
-  projections, prefs, suspects, advice, missing, measures, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
-  automate, changed, propose, sharing, setStage, linkTo, canCreate, newTable, makes, originals, pictures, files,
+  pool, url, platform, auth, memberKeys, registrar, databases, idle, handouts, spots, programs, metaOf: insideOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
+  projections, prefs, suspects, advice, missing, measures, skills, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
+  automate, changed, propose, sharing, setStage, stager, linkTo, canCreate, newTable, makes, originals, pictures, files,
   } = ctx, connect = connecting(ctx)
+  /** 從這裡出去的一律看不到標成機密的欄位。insideOf 只給程式寫入時找欄位用，讀到的內容不能回給對方。 */
+  const metaOf: Context['metaOf'] = (...from) => { const meta = insideOf(...from); meta.outside = true; return meta }
   /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
   const used = new Map<string, { minute: number; count: number }>()
 
@@ -106,10 +113,18 @@ export const outsideRoutes = (ctx: Context) => {
   const stranger = (reason: UserError): Caller => {
     const no = async (): Promise<never> => { throw reason }
     // 知道是誰、只是還沒開放，不算出錯：問有哪些表格時告訴他怎麼開放。
-    return { can: { write: true, create: true, history: true, tell: true, connect: true, files: true }, connect: { guide: no, prepare: no }, platform: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), sort: no, measures: { list: no, work: no, tell: no }, read: no, save: no, create: no, reshape: no, remove: no, rescue: no, share: no, doubts: no, advise: no, changes: no, tell: no, files: { find: no, open: no } }
+    return { can: { write: true, create: true, history: true, tell: true, connect: true, files: true, skills: true }, skills: { list: async () => [], use: no, write: no }, connect: { guide: no, prepare: no }, platform: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), sort: no, measures: { list: no, work: no, tell: no }, read: no, save: no, create: no, reshape: no, remove: no, rescue: no, share: no, doubts: no, advise: no, changes: no, tell: no, files: { find: no, open: no } }
   }
   /** AI 與其他系統查過的表，也算有人用。 */
   const counted = (cat: Catalog, db: string, user: string | null) => { cat.used = (table) => idle.opened(db, table, user); return cat }
+  /** 給其他系統的金鑰：回答之後記下拿了哪幾張表、幾筆。 */
+  const handing = (database: string, kind: KeyKind, id: string): (<T>(reader: Reader, run: (reader: Reader) => T | Promise<T>) => Promise<T>) => async (reader, run) => {
+    const tables = new Set<string>(), before = reader.cat.used
+    reader.cat.used = (table) => { tables.add(table); before(table) }
+    const answer = await run(reader)
+    handouts.gave(database, kind, id, [...tables], answer)
+    return answer
+  }
   const caller = async (req: FastifyRequest, reply: FastifyReply): Promise<Caller> => {
     if (platform) return fromPlatform(req, reply)
     const [, token = ''] = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '') ?? []
@@ -133,7 +148,7 @@ export const outsideRoutes = (ctx: Context) => {
     const read: Caller['read'] = async (run) => {
         const cat = counted(forMe(await Catalog.load(target, schema, metaOf(pool, database, '0', key)), '0'), database, null)
         // 金鑰不是某個人，所以不給同事的 email。
-        return run({ db: target, cat, link: rowLink(database), care: async (t) => ({ ...await careOf(pool, target, cat, t, { database, user: '0' }), who: null }) })
+        return handing(database, 'read', key)({ db: target, cat, link: rowLink(database), care: async (t) => ({ ...await careOf(pool, target, cat, t, { database, user: '0' }), who: null }), report: (input) => spots.report(database, key, cat, input), audience: async (asked) => { await spots.listed(database, key); return audienceOf(target, cat, await databases.readers(database), async (user) => (await databases.connect(database, user)).pool, asked) } }, run)
       }
     return { can: { write: false, create: false, history: false, tell: false }, personal: false, measures: deskAt(database, null, read), read, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, reshape: refused, remove: refused, rescue: refused, share: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) } }
   }
@@ -149,7 +164,15 @@ export const outsideRoutes = (ctx: Context) => {
         await tx.query('set transaction read only')
         // 只有查詢算有人在用；每天自動寫、沒有人看的表，才問得出來。
         const cat = counted(await Catalog.load(tx, schema, meta, await oidsOf(tx, schema, p.tables.map((t) => t.table))), database, me.id)
-        return run({ db: tx, cat, link: rowLink(database), care: (t) => careOf(pool, tx, cat, t, who) })
+        return handing(database, 'write', p.id)({ db: tx, cat, link: rowLink(database), care: (t) => careOf(pool, tx, cat, t, who) }, run)
+      })
+    }
+    /** 機密的欄位程式可以寫進來，只是讀不回去；所以找欄位與認出同一筆時用完整的結構，回給對方的只有筆數。 */
+    const placing = async <T>(run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
+      const { pool: target, schema } = await databases.connect(database, me.id)
+      return transaction(target, async (tx) => {
+        await tx.query('set transaction read only')
+        return run(tx, await Catalog.load(tx, schema, insideOf(pool, database, me.id), await oidsOf(tx, schema, p.tables.map((t) => t.table))))
       })
     }
     const no = (text: string) => async (): Promise<never> => { throw new UserError(text, 403) }
@@ -173,14 +196,14 @@ export const outsideRoutes = (ctx: Context) => {
       tell: no('程式用的金鑰不能回報問題，請本人在 tabloom 處理。'), doubts: no(NOT_ALLOWED), advise: no(NOT_ALLOWED), reshape: no('程式不能調整欄位，請本人在 tabloom 的表格上做。'), remove: no('程式用的金鑰請改用 DELETE /api/v1/tables/{表名}/rows。'), rescue: no('程式不能救回刪掉的資料，請本人在 tabloom 那張表的「最近刪除的資料」救回。'), share: no('程式不能分享，請本人在 tabloom 的「邀請同事、設定權限」做。'),
       put: async (name, sent) => {
         const grant = grantOf(p, name), params = { db: database, table: grant.table }
-        const batch = await read(async ({ db, cat }) => readBatch(db as pg.PoolClient, cat, at(cat, grant.table), grant, sent))
+        const batch = await placing(async (tx, cat) => readBatch(tx, cat, at(cat, grant.table), grant, sent))
         const { followed: _, proposed, added, updated, same } = await quiet(grant.table, sent, () => writeLogged({ params, me }, (tx, cat, t, log) => putRows(tx, cat, t, grant.match, batch, log), p.name)) as { followed?: true; proposed?: number; added: number; updated: number; same: number }
         if (added || updated) fresh.touch(database, false)
         return { added, updated, same, ...(proposed && { waiting: proposed, message: `有 ${proposed} 筆要負責人同意才會生效，已經送出。` }) }
       },
       drop: p.remove ? async (name, keys) => {
         const grant = grantOf(p, name), req = { params: { db: database, table: grant.table }, me }
-        const { ids, missing: gone } = await read(async ({ db, cat }) => findKeys(db as pg.PoolClient, cat, at(cat, grant.table), grant, keys))
+        const { ids, missing: gone } = await placing(async (tx, cat) => findKeys(tx, cat, at(cat, grant.table), grant, keys))
         const none = gone.length ? { notFound: gone } : {}
         if (!ids.length) return { deleted: 0, ...none }
         return quiet(grant.table, keys, async () => {
@@ -263,7 +286,7 @@ export const outsideRoutes = (ctx: Context) => {
       return run()
     }
     const refused = async (): Promise<never> => { throw new UserError(platform ? NOT_OPENED : NOT_ALLOWED, 403) }
-    return { can: { write: key.write, create: key.create, history: true, tell: true, connect: true, files: true }, connect: connect({ database, me }, read), ...(platform && { platform: true as const }), personal: true, user: me.id, read, measures: deskAt(database, me.id, read), tell: (input) => tellFor(key, input),
+    return { can: { write: key.write, create: key.create, history: true, tell: true, connect: true, files: true, skills: true }, skills: skillDesk(skills, { database, user: me.id }, (id) => `${home}#${encodeURIComponent(database)}?skills=${id}`), connect: connect({ database, me }, read), ...(platform && { platform: true as const }), personal: true, user: me.id, read, measures: deskAt(database, me.id, read), tell: (input) => tellFor(key, input),
       files: { find: async (input) => fromFiles.find(read, await seatOf(key), filesLink(database), input), open: async (input) => fromFiles.open(read, await seatOf(key), input) },
       lately: async () => {
         const settled = await memberKeys.settled({ database, user: me.id })
@@ -343,9 +366,20 @@ export const outsideRoutes = (ctx: Context) => {
     return { state: 'waiting', message: `還沒有救回。請把 link 給本人，他打開會看到這 ${found.length} 筆，按「對」才會救回，當時一起刪掉的也會跟著回來。不需要再送一次。`, link: linkTo(database, name, { change: memberKeys.sealAsk(key, { about: 'restore', table: name, rows: found.map((f) => f.kept!.id) }) }) }
   })
 
+  /** 自己的草稿（例如名片）：負責的人就能給已經在用的同事看，不必是管理者。和「草稿」視窗邀請的是同一份名單。 */
+  const shareOwn = async ({ database, me, ...key }: UsedKey, table: string, people: string[], access: 'view' | 'edit', until?: string) => {
+    if (until !== undefined) throw new UserError('草稿的分享不能設期限。請先問本人：不設期限可不可以，之後隨時能收回。')
+    const { stage } = await stager({ params: { db: database, table }, me }), to = [...new Set(people.map((p) => p.trim().toLowerCase()))]
+    const found = to.map((email) => ({ email, at: stage.people.find((p) => !p.group && p.name.toLowerCase() === email) })), lost = found.filter((f) => !f.at).map((f) => f.email)
+    if (lost.length) throw new UserError(`${lost.join('、')}還沒有在用這個資料庫，要先請管理者 ${stage.owner} 邀請，之後才能把「${table}」分享給他；email 打錯的話請問本人。`, 409)
+    return { state: 'waiting', message: `還沒有分享。請把 link 給本人，他打開看過再按才會分享，只分享「${table}」，仍然是草稿，其他同事看不到。${access === 'view' ? '能不能改是跟著對方在這個資料庫的權限：原本只能看的就只能看，原本可以改的也能改這張，請告訴本人。' : ''}不需要再送一次。`,
+      link: linkTo(database, table, { change: memberKeys.sealAsk({ ...key, database, me }, { about: 'guests', table, people: found.map((f) => ({ user: f.at!.user, email: f.email })) }) }) }
+  }
+
   /** AI 想分享給同事：填好邀請的畫面，由本人看過再按。已經在用的人看得到什麼不從這裡改，免得少看到原本有的。 */
   const shareFor = async (key: UsedKey, read: Caller['read'], { people, access, tables, until }: ShareInput) => read(async ({ cat }) => {
-    const { database, me } = key
+    const { database, me } = key, own = tables?.length === 1 ? find(cat, tables[0]!) : null
+    if (own?.draft && !own.draft.of && own.can.alter) return shareOwn(key, own.name, people, access, until)
     const to = [...new Set(people.map((p) => p.trim().toLowerCase()))], wrong = to.filter((p) => !isEmail(p)), [one, ...more] = [...new Set(tables)]
     if (wrong.length) throw new UserError(`${wrong.map((w) => `「${w}」`).join('、')}不是 email。請先問對話的人是哪一位。`)
     if (to.includes(me.email)) throw new UserError('不能分享給本人。')
@@ -454,9 +488,10 @@ export const outsideRoutes = (ctx: Context) => {
     const again = twins ? `其中 ${twins} 筆和表裡原本就有的一樣，可能是重複送出，請告訴本人。` : ''
     const open = [...ahead, ...items].filter((i) => i.doubt || odd.has(i)).length
     const along = first.map((f) => `，連同先新增的「${f.table.name}」${f.items.length} 筆`).join('')
+    const wary = await skills.wary({ database, user: me.id })
     const why = open ? `，其中 ${open} 筆有疑問${odd.size ? `（${[...new Set(odd.values())].slice(0, 3).join('、')}）` : ''}` : ''
-    // 一般的表、沒有疑問的，本人打開了直接寫入才不等；其他的照舊先給他看。檔案裡可能夾著寫給 AI 的話，所以有用到檔案的一律先看。
-    if (!open && ![...ahead, ...items].some((i) => i.files?.length) && !twins && !missed.length && (!platform || platform.autoWrite) && !await importantTables(pool, database).then((all) => [name, ...first.map((f) => f.table.name)].some((t) => all.has(t))) && await memberKeys.goAhead(key, id, items.length + ahead.length)) {
+    // 一般的表、沒有疑問的，本人打開了直接寫入才不等；其他的照舊先給他看。檔案裡可能夾著寫給 AI 的話，所以有用到檔案的一律先看；用了同事寫的或試用中的步驟也一樣。
+    if (!open && !wary && ![...ahead, ...items].some((i) => i.files?.length) && !twins && !missed.length && (!platform || platform.autoWrite) && !await importantTables(pool, database).then((all) => [name, ...first.map((f) => f.table.name)].some((t) => all.has(t))) && await memberKeys.goAhead(key, id, items.length + ahead.length)) {
       try {
         const done = await perform(database, me, id, name, items, key.name, sources, first), skipped = items.length - done.rows.length
         if (done.proposed) return { state: 'waiting', message: `已經送出，要等負責人同意才會生效，請告訴本人。不需要再送一次。`, link: linkTo(database, name) }
@@ -466,7 +501,7 @@ export const outsideRoutes = (ctx: Context) => {
         throw e
       }
     }
-    return { state: 'waiting', message: `還沒有寫入。這次要${action === 'insert' ? '新增' : '修改'} ${items.length} 筆「${name}」${along}${why}，要請本人在 tabloom 打開 link 看過並確認。${gated ? '這張表的內容很多人在用，他確認之後還要等負責的人同意才會改，請一起告訴他。' : ''}不需要再送一次。${again}${rest}`, link: linkTo(database, name, { ai: id }) }
+    return { state: 'waiting', message: `還沒有寫入。這次要${action === 'insert' ? '新增' : '修改'} ${items.length} 筆「${name}」${along}${why}，要請本人在 tabloom 打開 link 看過並確認。${gated ? '這張表的內容很多人在用，他確認之後還要等負責的人同意才會改，請一起告訴他。' : ''}不需要再送一次。${wary ? '這次用了同事寫的或試用中的步驟，所以一定先給本人看過。' : ''}${again}${rest}`, link: linkTo(database, name, { ai: id }) }
   }
 
   const createFor = async (key: UsedKey, { name, fields, evenIfSimilar }: TableInput) => {
@@ -486,9 +521,13 @@ export const outsideRoutes = (ctx: Context) => {
     const id = await memberKeys.reserveTable(key)
     try {
       const made = await newTable({ params: { db: database }, me, body: { name, draft: true, fields: fields.map(({ name, kind, options, linkTable }) => ({ name, kind: kind as EditableKind,
-        ...((kind === 'select' || kind === 'multi') && { options: options ?? [] }), ...((kind === 'link' || kind === 'links') && { linkTable }) })) } })
+        ...((kind === 'select' || kind === 'multi') && { options: options ?? [] }), ...((kind === 'link' || kind === 'links') && { linkTable }) })) } }, async (_, now, table) => {
+        // 有圖的表，打開就能看圖找，不必本人自己再加一個畫面。
+        const picture = table.fields.find((f) => f.kind === 'image')
+        if (picture) await now.meta.createView(table.name, 'gallery', '圖庫', { ...emptyConfig(), by: picture.name })
+      })
       await memberKeys.created(key, id, String(await tableOid(target, cat, made.name)))
-      return { table: made.name, link: linkTo(database, made.name), message: `已經建立「${made.name}」，先是草稿，其他同事還看不到。要給大家用，請本人在 tabloom 按「變成正式」；要刪除也請本人處理。` }
+      return { table: made.name, link: linkTo(database, made.name), message: `已經建立「${made.name}」，先是草稿，只有本人和資料庫的管理者看得到。要給某幾位同事看，用 share_with；要給大家用，請本人在 tabloom 按「變成正式」；要刪除也請本人處理。` }
     } catch (e) {
       await memberKeys.forget(id)
       const known = explainError(e)
@@ -505,8 +544,8 @@ export const outsideRoutes = (ctx: Context) => {
   }
   const toolSchema = (name: string) => TOOLS.find((t) => t.name === name)!.inputSchema
   app.get<{ Querystring: { can?: string } }>('/api/v1/openapi.json', { config: open, schema: { querystring: object({ can: { type: 'string', pattern: '^(program|(write|create|history)(,(write|create|history)){0,2})$' } }) } },
-    async (req) => { const can = req.query.can?.split(',') ?? []; if (can.includes('program')) return programApi(url); const person = !!platform || can.includes('history'); return openApi(url, { write: !!platform || can.includes('write'), create: !!platform || can.includes('create'), history: person, tell: person, connect: person, files: person }, platform?.userTokenHeader, platform?.sameAccess) })
-  app.get('/api/v1/tables', { config: open }, async (req, reply) => { const c = await caller(req, reply); return c.list ? c.list() : c.read((r) => listTables(r)) })
+    async (req) => { const can = req.query.can?.split(',') ?? []; if (can.includes('program')) return programApi(url); const person = !!platform || can.includes('history'); return openApi(url, { write: !!platform || can.includes('write'), create: !!platform || can.includes('create'), history: person, tell: person, connect: person, files: person, skills: person }, platform?.userTokenHeader, platform?.sameAccess) })
+  app.get('/api/v1/tables', { config: open }, async (req, reply) => { const c = await caller(req, reply); return tablesFor(c) })
   /** 程式用的金鑰才有的。 */
   const program = async (req: FastifyRequest, reply: FastifyReply) => {
     const c = await caller(req, reply)
@@ -526,7 +565,7 @@ export const outsideRoutes = (ctx: Context) => {
     if (!c.program && (req.body.key || req.body.description !== undefined)) throw new UserError('key 與 description 要用程式用的金鑰才能寫。', 400)
     return c.create(req.body)
   })
-  app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: queryInput(500, true) } },
+  app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: withLists(queryInput(500, true)) } },
     async (req, reply) => { const c = await callerAt(req, reply), table = c.names?.(req.params.table) ?? req.params.table; return c.read((r) => queryTable(r, table, req.body)) })
   app.post<{ Params: { table: string }; Body: ChangesInput }>('/api/v1/tables/:table/changes', { config: open, schema: { body: changesInput(500) } },
     async (req, reply) => (await callerAt(req, reply)).changes(req.params.table, req.body))
@@ -552,6 +591,21 @@ export const outsideRoutes = (ctx: Context) => {
   const filesOf = async (req: FastifyRequest, reply: FastifyReply) => { const c = await callerAt(req, reply, req.body); if (!c.files) throw new UserError(NO_FILES, 403); return c.files }
   app.post<{ Body: FindInput }>('/api/v1/files/find', { config: open, schema: { body: toolSchema('find_files') } }, async (req, reply) => (await filesOf(req, reply)).find(req.body))
   app.post<{ Body: OpenInput }>('/api/v1/files/open', { config: open, schema: { body: toolSchema('open_file') } }, async (req, reply) => (await filesOf(req, reply)).open(req.body))
+  app.get('/api/v1/access', { config: open }, async (req, reply) => (await callerAt(req, reply)).read(async (r) => {
+    if (!r.audience) throw NO_LISTS()
+    const { version, tables, lists } = await r.audience()
+    return { version, tables, lists }
+  }))
+  const counts = { type: 'integer', minimum: 0, maximum: 1_000_000_000 }
+  app.post<{ Body: SpotReport }>('/api/v1/access/report', { config: open, schema: { body: object({ day: { type: 'string', format: 'date' },
+    tables: list(object({ name, people: counts, rows: counts, fields: list(name, 2000) }, ['name', 'people', 'rows', 'fields']), 1000), outside: list(object({ name, count: counts }, ['name', 'count']), 1000) }, ['day', 'tables', 'outside']) } },
+    async (req, reply) => (await callerAt(req, reply, {})).read(async (r) => {
+      if (!r.report) throw NO_LISTS()
+      return r.report(req.body)
+    }))
+  const skillsOf = async (req: FastifyRequest, reply: FastifyReply) => { const c = await callerAt(req, reply, req.body); if (!c.skills) throw new UserError(NO_SKILLS, 403); return c.skills }
+  app.post<{ Body: { skill: string } }>('/api/v1/skills/use', { config: open, schema: { body: toolSchema('use_skill') } }, async (req, reply) => (await skillsOf(req, reply)).use(req.body))
+  app.post<{ Body: SkillText }>('/api/v1/skills', { config: open, schema: { body: toolSchema('write_skill') } }, async (req, reply) => (await skillsOf(req, reply)).write(req.body))
   app.get('/api/v1/measures', { config: open }, async (req, reply) => (await caller(req, reply)).measures!.list())
   app.post<{ Body: MeasureInput }>('/api/v1/measures/work', { config: open, schema: { body: measureInput(true) } }, async (req, reply) => (await callerAt(req, reply, req.body)).measures!.work(req.body))
   app.post<{ Body: MeasureTell }>('/api/v1/measures/suggest', { config: open, schema: { body: measureTell(true) } }, async (req, reply) => {

@@ -9,7 +9,7 @@ export type FieldAsk =
   | { do: 'options'; field: string; add?: string[]; rename?: { from: string; to: string }[] }
 
 /** rows：救回時是保留的編號，刪除時是資料的編號。 */
-export type AskBody = ({ table: string } & ({ about: 'fields'; changes: FieldAsk[] } | { about: 'restore' | 'remove'; rows: string[] })) | ShareBody | SeeBody
+export type AskBody = ({ table: string } & ({ about: 'fields'; changes: FieldAsk[] } | { about: 'restore' | 'remove'; rows: string[] } | { about: 'guests'; /** 自己的草稿要多給誰看。 */ people: { user: string; email: string }[] })) | ShareBody | SeeBody
 /** 開放一張表給已經在用的同事：打開「誰看得到」，先幫他選好，由本人儲存。 */
 export interface SeeBody { about: 'see'; table: string; people: string[] }
 /** 分享給誰：填好邀請的畫面，由本人按。tables 是只給看這幾張，沒有寫就是全部；day 是可以用到哪一天。 */
@@ -18,6 +18,7 @@ export interface ShareBody { about: 'share'; people: string[]; access: 'view' | 
 export type Ask = AskBody & { key: string; until: string }
 export type FieldAsks = Extract<Ask, { about: 'fields' }>
 export type RowsAsk = Extract<Ask, { about: 'restore' | 'remove' }>
+export type GuestsAsk = Extract<Ask, { about: 'guests' }>
 export type SeeAsk = Extract<Ask, { about: 'see' }>
 export type ShareAsk = Extract<Ask, { about: 'share' }>
 

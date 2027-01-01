@@ -1,0 +1,28 @@
+{
+  "about": "每天回報看的情況，沒有問題",
+  "key": "lists",
+  "request": {
+    "method": "POST",
+    "path": "/access/report",
+    "body": {
+      "day": "2027-01-01",
+      "tables": [
+        {
+          "name": "報價",
+          "people": 2,
+          "rows": 2,
+          "fields": [
+            "單號",
+            "成本"
+          ]
+        }
+      ],
+      "outside": []
+    }
+  },
+  "status": 200,
+  "body": {
+    "ok": true,
+    "problems": []
+  }
+}
