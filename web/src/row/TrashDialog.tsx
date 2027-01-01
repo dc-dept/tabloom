@@ -23,7 +23,7 @@ export function Rescued({ what, along, left }: { what: string } & Pick<ChangeRes
 }
 export const deletedText = (r: DeletedRow) => `${r.by ? `${r.by} 刪除，` : ''}${when.format(new Date(r.deletedAt))}`
 
-export function TrashDialog({ table, keeper, onClose, restore }: { table: Table; /** 這個資料庫的管理者，看得到大家刪除的。 */ keeper: boolean; onClose: () => void; restore: (ids: string[]) => Promise<ChangeResult> }) {
+export function TrashDialog({ table, onClose, restore }: { table: Table; onClose: () => void; restore: (ids: string[]) => Promise<ChangeResult> }) {
   const api = useApi()
   const [rows, setRows] = useState<DeletedRow[] | null>(null)
   const load = useCallback(() => api.trash(table.name).then(setRows), [api, table.name])
@@ -35,7 +35,7 @@ export function TrashDialog({ table, keeper, onClose, restore }: { table: Table;
 
   return (
     <Dialog title={`「${table.name}」最近刪除的資料`} onClose={onClose}>
-      <Hint>{keeper ? '大家刪除的資料 7 天內都能救回。只有刪除的人和你看得到，救回後會記下是誰救回的。超過 7 天的，一年內仍能在「回看某一天的樣子」看到當時的內容。' : '你刪除的資料 7 天內都能救回，只有你和管理者看得到。超過 7 天的不能救回，一年內仍能在「回看某一天的樣子」看到當時的內容。'}</Hint>
+      <Hint>刪除的資料 7 天內都能救回。只有刪除的人、這張表的負責人和管理者看得到。救回後會記下是誰救回的。超過 7 天的不能救回，一年內仍能在「回看某一天的樣子」看到當時的內容。</Hint>
       {back && <Rescued {...back} />}
       {rows?.length === 0 && !back && <p>沒有可以復原的資料。</p>}
       {rows && rows.length > 1 && <p><button disabled={everything.busy} onClick={everything.run}>{rows.length >= 100 ? '最近的 100 筆' : `這 ${rows.length} 筆`}全部復原</button></p>}

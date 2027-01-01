@@ -23,7 +23,7 @@ export const historyRoutes = ({ pool, app, history, trash, load, rescuer, checkR
     { schema: { body: object({ at: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}T[\\d:.]+Z$' }, show: { type: 'string', enum: ['changed', 'added', 'removed', 'all'] }, search: str, offset: { type: 'integer', minimum: 0 } }, ['at', 'show']) } },
     async (req): Promise<PastTable> => {
       const { target, cat } = await load(req)
-      return tableAt({ db: target, cat, history, owner: await rescuer(req) }, req.params.table, req.body)
+      return tableAt({ db: target, cat, history, owner: await rescuer(req, cat) }, req.params.table, req.body)
     })
 
   /** 把一次匯入整批改回。之後又有人改過、有別的資料連到的留著，不弄丟別人做的事。 */
@@ -56,7 +56,7 @@ export const historyRoutes = ({ pool, app, history, trash, load, rescuer, checkR
 
   app.get('/api/databases/:db/tables/:table/trash', async (req) => {
     const { target, cat } = await load(req)
-    return trash.list(target, cat, cat.table(req.params.table), await rescuer(req), req.me!.email)
+    return trash.list(target, cat, cat.table(req.params.table), await rescuer(req, cat), req.me!.email)
   })
 
   app.get('/api/databases/:db/tables/:table/rows/:id/history', async (req) => {

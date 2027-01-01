@@ -40,6 +40,14 @@ export async function approversOf(settings: Db, database: string, table: string)
   return r?.approvers ?? []
 }
 
+/** tables 裡哪幾張由這個人負責，和 approversOf 說的負責人是同一位；代理人不算。 */
+export async function tablesKeptBy(settings: Db, database: string, user: string, tables: string[]): Promise<Set<string>> {
+  const { rows } = await settings.query<{ name: string }>(
+    `select t.name from unnest($3::text[]) as t(name), tabloom.databases d
+      where d.id = $1 and exists (select from json_array_elements(${approvers('t.name', `'[]'::jsonb`)}) a where a ->> 'user' = $2::text and (a ->> 'keeper')::boolean)`, [database, user, tables])
+  return new Set(rows.map((r) => r.name))
+}
+
 /** 每張重要的表的設定，與現在能同意的人。 */
 export async function readGates(settings: Db, database: string): Promise<GateRow[]> {
   const { rows } = await settings.query<Omit<GateRow, 'held'>>(

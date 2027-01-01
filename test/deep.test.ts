@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import type { Attachment, ChangeResult, DeletedRow, HistoryEntry, Table } from '../shared/types.ts'
+import { seesAll, type Attachment, type ChangeResult, type DeletedRow, type HistoryEntry, type Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { dropRole } from '../server/access/roles.ts'
 import { createPool } from '../server/db.ts'
@@ -231,4 +231,78 @@ test('整批改回匯入時，他看不到的資料連著的那幾筆也留著',
   const done = await ok('POST', url('tables', '客戶', 'history', 'revert'), { id: one.id }, 'part')
   expect([done.removed, done.linked, JSON.stringify(done)]).toEqual([1, 1, expect.not.stringMatching(/備忘|機密/)])
   expect([(await state()).客戶.length, (await state()).備忘.at(-1)]).toEqual([3, '7:機密約定:7'])
+})
+
+test('合併重複的：看不到的連結由系統改到留下的那一筆，復原與重做都完整，不說是什麼', async () => {
+  await only('業務')
+  await limit('備忘', { match: 'all', filters: [], hidden: true })
+  // 沒有單一主鍵的表改不了，連著時不能合併；最後再接回來試。
+  await pool.query(`alter table ${SCHEMA}.參展 drop constraint "參展_客戶_fkey"`)
+  const before = await state(), body = { keep: '2', remove: ['1'], values: { 名稱: '永昌' } }
+  const done = await ok<ChangeResult>('POST', url('tables', '客戶', 'merge'), body, 'part')
+  const after = await state()
+  expect([after.客戶.length, after.訂單.map((r) => r.split(':')[2]), after.明細.map((r) => r.split(':')[2]), after.備忘]).toEqual([1, ['2', '2', '2'], ['2', '2', '2'], ['1:要回電:2', '2:機密備忘:2', '3:送禮:2']])
+  const back = await change('客戶', done.undo!, 'part')
+  expect(await state()).toEqual(before)
+  const again = await change('客戶', back.undo!, 'part')
+  expect(await state()).toEqual(after)
+  // 之後又改過的保留新的，刪掉的不理會。
+  await pool.query(`update ${SCHEMA}.備忘 set 客戶 = null where id = 1; delete from ${SCHEMA}.備忘 where id = 2`)
+  const last = await change('客戶', again.undo!, 'part')
+  expect([(await state()).訂單, (await state()).備忘]).toEqual([before.訂單, ['1:要回電:', '3:送禮:2']])
+  expect(JSON.stringify([done, back, again, last])).not.toMatch(/研發|A-12|機密|備忘|要回電/)
+  // 看不到的那一邊改不過去，就全部不動，也不說是什麼。
+  await pool.query(`alter table ${SCHEMA}.參展 add constraint "參展_客戶_fkey" foreign key (客戶) references ${SCHEMA}.客戶 on delete cascade`)
+  await limit('參展', { match: 'all', filters: [], hidden: true })
+  const now = await state(), res = await send('POST', url('tables', '客戶', 'merge'), body, 'part')
+  expect([res.status >= 400, JSON.stringify(res.body).match(/參展|春展/), await state()]).toEqual([true, null, now])
+})
+
+test('寬表只看得到幾筆的人，從每一格的明細表也只救得回、刪得到他看得到的；看不到的由系統接回', async () => {
+  const fields = ['1月', '2月', '3月']
+  await ok('POST', url('tables'), { name: '倉庫', fields: [{ name: '名稱', kind: 'text' }] })
+  await ok('POST', url('tables'), { name: '預算', fields: [{ name: '部門', kind: 'text' }, ...fields.map((name) => ({ name, kind: 'number' }))] })
+  for (const [部門, n] of [['業務', 1], ['研發', 9000]] as const) await ok('POST', url('tables', '預算', 'rows'), { values: { 部門, '1月': n, '2月': n + 1, '3月': n + 2 } })
+  const { columns, dated, by, values, name: detail } = await ok('POST', url('tables', '預算', 'spread', 'suggest'), { fields })
+  await ok('POST', url('tables', '預算', 'spread'), { columns, dated, by, values, name: detail })
+  await ok('POST', url('tables', detail, 'fields'), { name: '倉庫', kind: 'link', linkTable: '倉庫' })
+  const { id } = await ok('POST', url('tables', '倉庫', 'rows'), { values: { 名稱: '北倉' } })
+  const value = values[0].value, cells = () => sql(`select "${value}", 倉庫 from @"${detail}" order by 1`)
+  await pool.query(`update ${SCHEMA}."${detail}" set 倉庫 = $1`, [id])
+  const before = await cells()
+  const of = async (n: number) => (await sql(`select id from @"${detail}" where "${value}" = ${n}`))[0]!
+  for (const n of [1, 9000]) await change(detail, { remove: [await of(n)] })
+  for (const t of ['預算', detail]) await ok('PUT', url('tables', t, 'check'), { every: 90, who: 'part@example.com' })
+  // 每一筆都看得到的負責人，兩筆都救得回來。
+  const both = await trash(detail, 'part')
+  expect(both).toHaveLength(2)
+  expect(seesAll(await meta(detail, 'part'))).toBe(true)
+  await limit('預算', { match: 'all', filters: [{ field: '部門', op: 'is', value: '業務' }] })
+  expect(seesAll(await meta(detail, 'part'))).toBe(false)
+  expect(await trash(detail, 'part')).toEqual([])
+  // 他的 AI 只開放明細、沒開放寬表時也一樣。
+  const { token } = await ok('POST', url('my-keys'), { name: '助理', tables: [detail], write: true, create: false, days: 30 }, 'part')
+  const asked = async () => (await app.inject({ method: 'POST', url: '/mcp', payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'restore_rows', arguments: { table: detail } } }, headers: { host: 'localhost:3000', authorization: `Bearer ${token}` } })).json().result
+  expect((await asked()).structuredContent?.rows).toEqual([])
+  await limit('預算', { match: 'all', filters: [] })
+  expect((await asked()).structuredContent?.rows).toHaveLength(2)
+  await limit('預算', { match: 'all', filters: [{ field: '部門', op: 'is', value: '業務' }] })
+  for (const t of both) expect((await send('POST', url('tables', detail, 'changes'), { restore: [t.id], whole: true }, 'part')).status).toBe(404)
+  await change(detail, { restore: both.map((t) => t.id) })
+  expect(await cells()).toEqual(before)
+  // 自己以前刪的，現在看不到那一筆了，也就不再列出來。
+  await limit('預算', { match: 'all', filters: [] })
+  for (const n of [1, 9000]) await change(detail, { remove: [await of(n)] }, 'part')
+  const mine = await trash(detail, 'part')
+  await limit('預算', { match: 'all', filters: [{ field: '部門', op: 'is', value: '業務' }] })
+  expect((await trash(detail, 'part')).length).toBe(1)
+  await change(detail, { restore: mine.map((t) => t.id) })
+  expect(await cells()).toEqual(before)
+  // 刪掉明細連到的那一筆：他看不到的幾格也接得回來，只說有看不到的。
+  expect(await look('倉庫', [id], 'part')).toMatchObject({ unseen: true })
+  const gone = await change('倉庫', { remove: [id] }, 'part')
+  expect(await cells()).toEqual(before.map((c) => `${c.split(':')[0]}:`))
+  const back = await change('倉庫', gone.undo!, 'part')
+  expect(await cells()).toEqual(before)
+  expect(JSON.stringify([gone, back])).not.toMatch(/研發|900\d/)
 })

@@ -1709,6 +1709,36 @@ test('同事刪掉的資料，管理者也看得到、能救回，並記下是�
   expect(await ok('GET', trash, undefined, people.gone)).toEqual([])
 })
 
+test('這張表的負責人也能救回別人刪的，只限他每一筆、每一欄都看得到的表；換人負責後就不行', async () => {
+  for (const name of ['設備', '機密']) await table(name)
+  const keep = await signUp('keep@example.com'), gone = await signUp('gone@example.com')
+  for (const who of ['keep', 'gone']) await ok('POST', url('members'), { email: `${who}@example.com`, access: 'edit' })
+  const id = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'keep@example.com').userId
+  const inCharge = (who: string) => ok('PUT', url('tables', '設備', 'check'), { every: 90, who })
+  const drop = async (name: string, label: string) => { const row = await add(name, { 名稱: label }); await ok('POST', url('tables', name, 'changes'), { remove: [row.id] }, gone) }
+  const trash = async () => ((await ok('GET', url('tables', '設備', 'trash'), undefined, keep)) as { id: string; label: string; by?: string }[])
+  const restore = (trash: string) => send('POST', url('tables', '設備', 'changes'), { restore: [trash], whole: true }, keep)
+  await inCharge('keep@example.com')
+  await drop('設備', '筆電'); await drop('設備', '螢幕'); await drop('機密', '別張表')
+  const [screen, laptop] = await trash()
+  expect([screen, laptop]).toMatchObject([{ label: '螢幕', by: 'gone@example.com' }, { label: '筆電', by: 'gone@example.com' }])
+  expect((await restore(laptop!.id)).status).toBe(200)
+  // 沒有負責的那一張，什麼都看不到。
+  expect(await ok('GET', url('tables', '機密', 'trash'), undefined, keep)).toEqual([])
+  // 有看不到的幾筆或幾欄，就看不到別人刪的，也救不回。
+  for (const config of [{ match: 'all', filters: [{ field: '名稱', op: 'is', value: '筆電' }] }, { match: 'all', filters: [], columns: { 名稱: 'mask' } }]) {
+    const limited = await send('PUT', url('members', id, 'limits', '設備'), config)
+    if (limited.status !== 200) throw new Error(JSON.stringify(limited.body))
+    expect([await trash(), (await restore(screen!.id)).status]).toEqual([[], 404])
+  }
+  await ok('PUT', url('members', id, 'limits', '設備'), { match: 'all', filters: [] })
+  await inCharge('owner@example.com')
+  expect([await trash(), (await restore(screen!.id)).status]).toEqual([[], 404])
+  await inCharge('keep@example.com')
+  expect((await restore(screen!.id)).status).toBe(200)
+  expect((await query('設備')).rows.map((r) => r.values['名稱']).sort()).toEqual(['筆電', '螢幕'].sort())
+})
+
 test('合併重複的：單筆、多筆與同一張表的連結都歸過去，不能重複的內容能接手，復原與重做都完整', async () => {
   await table('廠商', { name: '統編', kind: 'text' })
   await ok('POST', url('tables', '廠商', 'fields'), { name: '母公司', kind: 'link', linkTable: '廠商' })

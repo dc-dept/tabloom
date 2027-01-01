@@ -12,7 +12,8 @@ import { addNewNames, convert, findNewNames } from '../import/import.ts'
 import { quote } from '../db.ts'
 import { checkOpen, getRows, holdAdd, holdEdit, holdsAdd, insertRows, linkedToAny, writeRows } from './rows.ts'
 import type { Entry, RowHistory } from './history.ts'
-import type { Along, Fell, Owner, Restored, Trash } from './trash.ts'
+import type { Along, Fell, Moved, Owner, Restored, Trash } from './trash.ts'
+import { linksMoved } from './merge.ts'
 
 const pick = (row: Pick<Row, 'values'>, names: string[]) => Object.fromEntries(names.map((n) => [n, row.values[n] ?? null]))
 
@@ -156,6 +157,31 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       // 又刪又改時（合併），先把連過來的搬走、刪掉多的，留下的才能接手不能重複的內容；復原時順序相反。
       const merging = remove.length > 0 && !!change.update?.length
       let gone = new Map<string, Row>()
+      /** 改連結，或改回來：他看不到的由系統改，只記在修改紀錄。後來又改過或刪掉的不動。 */
+      const relink = async (links: NonNullable<Change['others']>) => {
+        const back: NonNullable<Change['others']> = []
+        await noted(tx, async (c) => {
+          const saved: string[] = []
+          for (const l of links) {
+            const at = c.tables.find((t) => t.name === l.table)
+            if (!at?.primaryKey) continue
+            const here = new Set((await getRows(tx, c, at, l.update.map((u) => u.id))).map((r) => r.id)), entries: Entry[] = []
+            const done = await updateRows(tx, c, at, l.update.filter((u) => here.has(u.id) && Object.keys(u.values).every((n) => at.fields.some((f) => f.name === n && !f.readonly))), entries)
+            back.unshift({ table: l.table, update: done.undo })
+            saved.push(...await history.save(tx, c, at, entries, owner, via))
+          }
+          return saved
+        })
+        return back
+      }
+      let moved: Moved | undefined
+      /** 看得到的已經搬走，還連著的就是他看不到的。 */
+      const carryUnseen = async (into: string) => {
+        if (!hands) return
+        if (remove.includes(into) || !table.can.update || !(await getRows(tx, cat, table, [into])).length) throw new UserError(CHANGED, 409)
+        const links = await hands.lend(tx, () => linksMoved(tx, hands.cat, hands.cat.table(table.name), into, new Set(remove)))
+        moved = { into, links: await relink(links) }
+      }
       const drop = async () => {
         if (!remove.length) return
         gone = new Map((await getRows(tx, cat, ownOf(table), remove)).map((r) => [r.id!, r]))
@@ -195,21 +221,21 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
             elsewhere.push({ table: a.table, log: entries })
             logged.push(...await history.save(tx, cat, a.table, entries, owner, via))
           }
-        }, { hands, forever: change.forever, fell })
+        }, { hands, forever: change.forever, fell, moved })
         // 不能復原的也記時間，沒有刪成時才接得回來。
         deletedAt = kept?.length ? await trash.timeOf(kept[0]!) : new Date().toISOString()
         await noted(tx, async (c) => { const ids: string[] = []; for (const l of loose) ids.push(...await history.save(tx, c, l.table, l.log, owner, via)); return ids })
       }
-      if (merging) { await carry(); await drop() }
+      if (merging) { await carry(); if (change.into) await carryUnseen(change.into); await drop() }
       // 每個部門各編各的時，各自接著自己的最後一號。
       for (const n of change.number ?? []) await assignNumbers(tx, cat, table, n, change.update?.map((u) => u.values).filter((v) => { const code = String(v[n.field] ?? ''); return code.startsWith(n.prefix) && /^\d+$/.test(code.slice(n.prefix.length)) }) ?? [])
       const { rows, undo, skipped } = await updateRows(tx, cat, table, change.update ?? [], log)
       if (merging && skipped) throw new UserError(CHANGED, 409)
       /** 連帶回來的與放不回去的筆數。 */
       const followed: Restored['back'] = []
-      let lost = 0
+      let lost = 0, into = change.into
       const was = new Map<Table, Restored['was']>()
-      const bring = async (at: Table, ids: string[]) => { const done = await trash.restore(tx, cat, at, ids, owner, hands); followed.push(...done.back); lost += done.lost; was.set(at, [...was.get(at) ?? [], ...done.was]); return done.rows }
+      const bring = async (at: Table, ids: string[]) => { const done = await trash.restore(tx, cat, at, ids, owner, hands); followed.push(...done.back); lost += done.lost; if (done.moved) { into = done.moved.into; await relink(done.moved.links) } was.set(at, [...was.get(at) ?? [], ...done.was]); return done.rows }
       const restored = change.restore?.length ? await bring(table, change.restore) : []
       // 先有被連的，連過來的才接得回去。
       const back: { table: Table; rows: { id: string; deletedAt: string }[] }[] = []
@@ -276,7 +302,7 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
         if (fields.length) left.push({ why: `「${at.name}」救回來了，但${fields.map((f) => `「${f}」`).join('')}和刪除前不一樣：連到的資料已經不在，或資料庫裡的其他程式改了它。` })
       }
       if (lost) left.push({ why: hands ? '連著的資料裡，有些一定要連的對象已經不在了，所以沒有一起回來。' : `跟著刪掉的有 ${lost.toLocaleString()} 筆，一定要連的對象已經不在了，所以沒有一起回來。` })
-      return { rows, skipped, ...(came.length && { along: came.map((a) => ({ table: a.table.name, label: a.label })) }), ...(left.length && { left }), undo: kept && { update: undo, remove: [...restored.map((r) => r.id), ...added], restore: kept, ...(others.length && { others }), ...(together.length && { also: together }), ...(change.same && { same: change.same }) } }
+      return { rows, skipped, ...(came.length && { along: came.map((a) => ({ table: a.table.name, label: a.label })) }), ...(left.length && { left }), undo: kept && { update: undo, remove: [...restored.map((r) => r.id), ...added], restore: kept, ...(into && { into }), ...(others.length && { others }), ...(together.length && { also: together }), ...(change.same && { same: change.same }) } }
     })
   } catch (e) {
     if (kept?.length) await trash.forget(kept, owner)

@@ -15,7 +15,7 @@ import { GROUP, seenName } from './table/meta.ts'
 import * as rows from './row/rows.ts'
 import * as schemaOps from './table/schema.ts'
 import { narrowedIn } from './notify/comments.ts'
-import { actFor, syncGates } from './access/gates.ts'
+import { actFor, syncGates, tablesKeptBy } from './access/gates.ts'
 import { tableOid } from './row/trash.ts'
 import type { Actor, Touched as Changed } from './notify/automate.ts'
 import { type DbRequest, type DatabaseParams, type TableParams, checkClock, type Touched, type StageRequest, checkZone } from './formats.ts'
@@ -168,8 +168,12 @@ export const createEditing = ({
   }
 
   const owner = (req: DbRequest) => ({ database: (req.params as DatabaseParams).db, user: req.me!.id })
-  /** 救回刪除的資料時：管理者本來就看得到整張表，同事刪錯又不在時也能幫忙。建立那張表的同事不算管理者。 */
-  const rescuer = async (req: DbRequest) => ({ ...owner(req), every: await databases.owner((req.params as DatabaseParams).db) === req.me!.id })
+  /** 救回刪除的資料時：管理者本來就看得到整張表，同事或他的 AI 刪錯時也能幫忙。
+   * 這張表的負責人也可以，不必等管理者（使用者決定，2027-01-01）；限每一筆、每一欄他本來就看得到的表（trash.ts 的 seesOthers）。 */
+  const rescuer = async (req: DbRequest, cat: Catalog) => {
+    const me = owner(req), every = await databases.owner(me.database) === me.user
+    return { ...me, every, ...(!every && { keeps: await tablesKeptBy(pool, me.database, me.user, cat.tables.map((t) => t.name)) }) }
+  }
 
   /**
    * 名單上的名稱改了，或同一種內容換了寫法（same 是哪一欄），存好的條件跟著改。
