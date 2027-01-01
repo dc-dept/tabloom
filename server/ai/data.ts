@@ -14,7 +14,7 @@ import { MISSING_LENGTH } from './missing.ts'
 import { sortInput, type SortInput } from '../platform/sorting.ts'
 import { within } from '../site.ts'
 import { answerCode, nothing, sourceOf, tablesBehind, totalText, type Source } from './source.ts'
-import { canSpread, filterSql, getRow, groupTotals, keyField, linksTo, listRows, similarValues, type Params } from '../row/rows.ts'
+import { canSpread, codesOf, filterSql, getRow, groupTotals, linksTo, listRows, similarValues, type Params } from '../row/rows.ts'
 
 // 給 AI 助理與其他系統用的功能，MCP 與 HTTP 是同一套，不接受 SQL。
 // 公用的金鑰有自己的 PostgreSQL 角色，只能讀；個人金鑰用本人的角色，再減去沒勾選的（見 assistant.ts）。
@@ -135,7 +135,7 @@ export async function listTables({ cat, link, write, toFill }: Reader) {
     ...(write && { canAdd: t.can.insert, canChange: t.can.update }),
     fields: t.fields.map((f) => {
       kinds.add(f.kind)
-      const target = f.kind === 'link' && cat.tables.find((x) => x.name === f.linkTable), key = target && keyField(target)
+      const target = f.kind === 'link' && cat.tables.find((x) => x.name === f.linkTable), key = target && target.fields.find((x) => x.name === codesOf(target)[0])
       const shown = key || target && target.fields.find((x) => canLookUp(x) && x.name !== target.labelField)
       const said = describe([f.note, unit(f), origin(t, f), shown ? `「${target.name}」的欄位寫成「${f.name}.欄位名稱」，例如「${f.name}.${shown.name}」${key ? `；這一欄只顯示名稱，問的是${key.name}時 fields 要寫「${f.name}.${key.name}」` : ''}` : undefined])
       return {
