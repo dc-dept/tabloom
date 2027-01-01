@@ -12,6 +12,8 @@ import { sameName, type At, type Measures } from './store.ts'
 // 給 AI 與其他系統用的算法：和網頁同一份，用同一個功能算，照金鑰看得到的範圍。
 
 const ZONE = 'Asia/Taipei'
+/** 沒有共用的算法時也要算給他。小的模型只看工具的說明會停下來，叫人自己拿兩個數字去除，所以寫在結果裡。 */
+const STILL = '沒有共用的算法也能算：現在就用 work_measure 的 recipe 算出答案，並說出是怎麼算的，不要請對方自己算。例如完成率是 first 寫已完成的筆數，then 用 over 除以全部的筆數，percent 寫 true。'
 type Value = string | number | boolean
 interface Asked { field: string; op: FilterOp; value?: Value }
 type AskedPiece = Omit<Piece, 'filters' | 'match'> & { filters?: Asked[]; match?: Piece['match'] }
@@ -41,14 +43,14 @@ export function deskFor(measures: Measures, who: Who): Desk {
     const { measures: all, words } = await measures.list(at), known = all.filter((m) => m.n && !m.broken)
     const shared = known.find((m) => [m.name, ...m.also].some((n) => sameName(n, name))), own = shared ? undefined : words.find((w) => w.sure && sameName(w.word, name))
     const m = shared ?? known.find((x) => x.id === own?.measure)
-    if (!m) throw new UserError(`沒有「${name}」這個算法，或它用到沒有開放給你看的資料。${known.length ? `有的是：${known.slice(0, 50).map((x) => x.name).join('、')}。` : '現在沒有可以用的算法。'}`, 404)
+    if (!m) throw new UserError(`沒有「${name}」這個算法，或它用到沒有開放給你看的資料。${known.length ? `有的是：${known.slice(0, 50).map((x) => x.name).join('、')}。` : '現在沒有可以用的算法。'}${STILL}`, 404)
     return { m, filters: own?.filters ?? [], own }
   }
   const described = (m: MeasureItem) => ({ name: m.name, ...(m.also.length && { alsoCalled: m.also }), how: m.text, recipe: m.recipe, ...(m.note && { note: m.note }), ...(m.unit && { unit: m.unit }), version: m.n, since: m.at, ...(who.user !== null && m.owner && { owner: m.owner }), ...(m.waiting && { changing: '有人提出修改，還沒有決定；現在照原本的算' }), link: who.link(m.id) })
   return {
     list: () => as(async (at) => {
       const { measures: all, words } = await measures.list(at), known = all.filter((m) => m.n && !m.broken)
-      return { measures: known.map(described), ...(words.length && { myWords: words.filter((w) => w.sure).map((w) => ({ word: w.word, means: known.find((m) => m.id === w.measure)?.name, ...(w.filters.length && { filters: w.filters }) })) }), ...(!known.length && { message: '還沒有共用的算法。' }) }
+      return { measures: known.map(described), ...(words.length && { myWords: words.filter((w) => w.sure).map((w) => ({ word: w.word, means: known.find((m) => m.id === w.measure)?.name, ...(w.filters.length && { filters: w.filters }) })) }), message: known.length ? `這裡沒有問的那個數字時，${STILL}` : `還沒有共用的算法。${STILL}` }
     }),
     work: ({ name, recipe, ...input }) => as(async (at, reader) => {
       if ((name === undefined) === (recipe === undefined)) throw new UserError('name 與 recipe 只寫一個。')
