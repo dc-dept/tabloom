@@ -81,7 +81,7 @@ export const integrating = (ctx: Context) => {
     `select t.id::text, '${kind}' as kind, t.name, ${kind === 'write' ? 'null' : 't.username'} as username, t.user_id::text as user, coalesce(u.email, o.email) as email,
             t.user_id is null or (u.active and exists (select from tabloom.members m where m.database_id = t.database_id and m.user_id = t.user_id)) as here,
             ${kind === 'account' ? 't.access' : `'view'`} as access, ${kind === 'account' ? 'null' : `to_json(t.used_at) #>> '{}'`} as "usedAt", to_json(t.expires_at) #>> '{}' as "expiresAt", coalesce(t.expires_at <= now(), false) as expired,
-            t.paused_at is not null as paused, t.paused_by::text as "pausedBy", t.handed, t.term, case when t.old_until > now() then to_json(t.old_until) #>> '{}' end as "oldUntil",
+            t.paused_at is not null as paused, t.paused_by::text as "pausedBy", (t.handed${kind === 'account' ? '' : ' or t.used_at is not null'}) as handed, t.term, case when t.old_until > now() then to_json(t.old_until) #>> '{}' end as "oldUntil",
             (select i.config ->> 'purpose' from tabloom.integrations i where i.${COLUMN[kind]} = t.id and i.state = 'approved' and not i.config ? 'extend' order by i.id desc limit 1) as purpose
        from tabloom.${TABLES[kind]} t join tabloom.databases d on d.id = t.database_id join tabloom.users o on o.id = d.owner_id left join tabloom.users u on u.id = t.user_id
       where t.database_id = $1 and ($2::bigint is null or t.user_id = $2) and ($3::bigint is null or t.id = $3) order by t.id`, [database, only.user ?? null, only.id ?? null])).rows
@@ -311,19 +311,24 @@ export const integrating = (ctx: Context) => {
     if (r.expired && !t.paused) await login(database, t, true)
   }
 
-  /** 拿或換金鑰，只有保管的人能做。keep 時舊的還能用幾天；資料庫帳號只有一組密碼，做不到。 */
+  /** 拿或換金鑰，只有保管的人能做。第一次拿的，複製（got）或用過才算拿到，在那之前再打開會換一把新的。keep 時舊的還能用幾天；資料庫帳號只有一組密碼，做不到。 */
   const token = async (w: Who, kind: AskKind, id: string, keep: boolean): Promise<Handed> => {
     const t = await allow(w, kind, id, 'token')
     // 期限從拿到那天開始算。
     if (!t.handed && t.term) await setTerm(w.database, kind, id, t.term)
     if (kind === 'account') {
       const { pool: target } = await databases.manager(w.database), password = await changePassword(target, t.username!)
-      await pool.query('update tabloom.accounts set handed = true, changed_at = now() where id = $1', [id])
+      await pool.query('update tabloom.accounts set changed_at = now() where id = $1', [id])
       return { connection: await databases.connectionOf(w.database, t.name, { username: t.username!, password }) }
     }
     const fresh = kind === 'read' ? newKey() : newProgram(), hashed = kind === 'read' ? hashToken(fresh) : hashProgram(fresh)
-    await pool.query(`update tabloom.${TABLES[kind]} set old_hash = case when $3 and handed then token_hash end, old_until = case when $3 and handed then now() + make_interval(days => ${OVERLAP}) end, token_hash = $2, handed = true where id = $1`, [id, hashed, keep])
+    await pool.query(`update tabloom.${TABLES[kind]} set old_hash = case when $3 then token_hash end, old_until = case when $3 then now() + make_interval(days => ${OVERLAP}) end, token_hash = $2 where id = $1`, [id, hashed, keep && t.handed])
     return { token: fresh }
+  }
+
+  const got = async (w: Who, kind: AskKind, id: string) => {
+    await allow(w, kind, id, 'token')
+    await pool.query(`update tabloom.${TABLES[kind]} set handed = true where id = $1`, [id])
   }
 
   /** 先在設定裡停，再去資料庫停：資料庫連不上時，下一次整理會補上。 */
@@ -410,7 +415,7 @@ export const integrating = (ctx: Context) => {
     return found
   }
 
-  return { save, approve, refuse, drop, list, news, token, pause, resume, extend, cut, take, remove }
+  return { save, approve, refuse, drop, list, news, token, got, pause, resume, extend, cut, take, remove }
 }
 
 /** 停用或到期的資料庫帳號，還連著的一小時內中斷；資料庫當時連不上的也在這裡補上。 */

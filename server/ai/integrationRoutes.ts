@@ -25,10 +25,10 @@ export const integrationRoutes = (ctx: Context) => {
   app.post('/api/databases/:db/integrations/:id/refuse', { schema: { params: one, body: object({ reply: { type: 'string', maxLength: 500 } }, ['reply']) } },
     async (req) => { await links.refuse(who(req), req.params.id, req.body.reply); return {} })
 
-  app.post('/api/databases/:db/links/:kind/:id/token', { schema: { params: link, body: object({ keep: { type: 'boolean' } }, ['keep']) } }, async (req) => links.token(who(req), kindOf(req.params), req.params.id, req.body.keep))
+  app.post('/api/databases/:db/links/:kind/:id/token', { schema: { params: link, body: object({ keep: { type: 'boolean' } }, ['keep']) } }, async (req, reply) => { void reply.header('cache-control', 'no-store'); return links.token(who(req), kindOf(req.params), req.params.id, req.body.keep) })
   app.post('/api/databases/:db/links/:kind/:id/extend', { schema: { params: link, body: object({ days }, ['days']) } }, async (req) => links.extend(who(req), kindOf(req.params), req.params.id, req.body.days))
   app.post('/api/databases/:db/links/:kind/:id/:act', async (req) => {
-    const { act, id: at } = req.params, kind = ASK_KINDS.find((k) => k === req.params.kind), run = act === 'pause' || act === 'resume' || act === 'cut' || act === 'take' ? links[act] : null
+    const { act, id: at } = req.params, kind = ASK_KINDS.find((k) => k === req.params.kind), run = act === 'got' || act === 'pause' || act === 'resume' || act === 'cut' || act === 'take' ? links[act] : null
     if (!kind || !run || !/^\d{1,18}$/.test(at)) throw new UserError('沒有這個功能。', 404)
     await run(who(req), kind, at)
     return {}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ASK_KINDS, emptyAsk, LINK_STATES, OVERLAP, WAYS, type AskKind, type Handed, type Link, type LinkAsk, type LinkRequest, type Links } from '../../../shared/ai/integration.ts'
 import { isBorrowed, KEY_DAYS, type Database, type ProgramTable, type Table } from '../../../shared/types.ts'
 import { writeSample } from '../../../shared/ai/howto.ts'
@@ -7,13 +7,13 @@ import { RemoveButton } from '../database/DatabaseDialogs.tsx'
 import type { Duty } from '../notify/Reminders.tsx'
 import { HOME } from '../platform/hosted.ts'
 import { useAction } from '../ui/dialogs.tsx'
-import { linksHref } from '../ui/place.ts'
+import { keyAt, linksHref } from '../ui/place.ts'
 import { useShared } from '../ui/shared.ts'
 import { Hint } from '../ui/ui.tsx'
 import { Connection, Key, Token } from './AccountsDialog.tsx'
 import { day, lasts, short, when, WriteTables } from './ProgramsDialog.tsx'
 
-// 系統對接：一頁看完誰在用、怎麼接，申請、核可、換、停用都在這裡。金鑰只在本人按「拿金鑰」時出現一次。
+// 系統對接：一頁看完誰在用、怎麼接，申請、核可、換、停用都在這裡。金鑰只給本人看：點連結就看到，按複製就拿到。
 
 const WAY_HINT: Record<AskKind, string> = { read: '對方用金鑰來查選好的表，不能修改', write: '對方的程式把資料寫進選好的表，每一筆都有紀錄', account: '報表工具直接連到資料庫，看得到所有的表' }
 const isAsk = (l: Link): l is Link & { kind: AskKind } => l.kind !== 'hook'
@@ -21,7 +21,7 @@ const isAsk = (l: Link): l is Link & { kind: AskKind } => l.kind !== 'hook'
 /** 要提醒的，和「要處理的」其他事放在一起。 */
 export function useLinkDuties(api: DatabaseApi | null, db: string | undefined): Duty[] {
   const news = useShared(api, 'links', (a) => a.linkNews())
-  return news.map((n) => ({ key: `link ${n.why} ${n.kind} ${n.id}`, count: 1, open: () => { location.hash = linksHref(db!, n.why === 'draft' ? n.id : 'list') }, text: {
+  return news.map((n) => ({ key: `link ${n.why} ${n.kind} ${n.id}`, count: 1, open: () => { location.hash = linksHref(db!, n.why === 'draft' ? n.id : n.why === 'ready' ? keyAt(n.kind, n.id) : 'list') }, text: {
     decide: `${short(n.who)} 申請讓「${n.system}」接進來`, ready: `「${n.system}」核可了，可以拿金鑰`, refused: `「${n.system}」的申請沒有核可`, draft: `AI 準備好「${n.system}」的申請，看過再送出`,
     soon: `「${n.system}」${n.at ? `${day(n.at)} ` : ''}到期`, expired: `「${n.system}」到期了，對方連不進來`, paused: `「${n.system}」停用了，對方連不進來`, gone: `負責「${n.system}」的人離開了，要接手嗎？`,
   }[n.why] }))
@@ -41,6 +41,16 @@ export function Integrations({ at, database, tables }: { /** list、new，或哪
 
   const waiting = data?.requests.filter((r) => r.decide) ?? [], asked = data?.requests.filter((r) => !r.decide) ?? []
   const show = async (link: Link, got: Handed) => { setMessage(''); setHanded({ link, got }); await load(); scrollTo(0, 0); document.querySelector('.joined .todo-body')?.scrollTo(0, 0) }
+  // 從連結直接來拿的：打開就看到，不用再找、再按一次。還沒複製就關掉的，再打開一次也拿得到。
+  const took = useRef(''), key = data && at.startsWith('key-') ? at : ''
+  const take = useAction(async () => {
+    const link = data!.links.find((l) => keyAt(l.kind, l.id) === key)
+    if (!link || !isAsk(link) || !link.mine) return setMessage('金鑰只給申請的人自己拿，這裡看不到。')
+    if (link.state !== 'fresh') return setMessage(`「${link.system}」的金鑰已經拿過了。找不到的話，在它的「管理」換一把。`)
+    await show(link, await api.linkToken(link.kind, link.id, false))
+  }, () => {})
+  useEffect(() => { if (key && took.current !== key) { took.current = key; take.run() } else if (!key && data) took.current = '' }, [key, data])
+  const got = () => { if (handed && isAsk(handed.link)) void api.actLink(handed.link.kind, handed.link.id, 'got').then(load, () => {}) }
   return (
     <section className="todo joined" aria-label="系統對接">
       <header className="table-head">
@@ -48,11 +58,11 @@ export function Integrations({ at, database, tables }: { /** list、new，或哪
         <Hint>讓其他系統查或寫「{database.name}」的資料。誰在用、用到什麼時候，都在這裡。</Hint>
       </header>
       <div className="todo-body">
-        {list.error && <p className="error" role="alert">{list.error}</p>}
+        {(list.error || take.error) && <p className="error" role="alert">{list.error || take.error}</p>}
         {!data && !list.error && <p className="hint">讀取中…</p>}
         {message && <p className="notice" role="status">{message}</p>}
-        {handed && <div className="joined-key"><Given link={handed.link} got={handed.got} tables={tables} /><button onClick={() => setHanded(null)}>我存好了</button></div>}
-        {data && editing ? <AskForm key={editing.id ?? editing.of ?? 'new'} start={editing} data={data} tables={tables} onClose={back} onDone={async (made) => { await done(made ? '已經核可，不必等人。在下面拿了就能開始接。' : '已經送出，核可後會出現在「要處理的」。'); back() }} />
+        {handed && <div className="joined-key"><Given link={handed.link} got={handed.got} tables={tables} onCopied={got} /><button onClick={() => { got(); setHanded(null); back() }}>我存好了</button></div>}
+        {data && editing ? <AskForm key={editing.id ?? editing.of ?? 'new'} start={editing} data={data} tables={tables} onClose={back} onDone={async (key) => { await done(key === null ? '已經送出，核可後會出現在「要處理的」。' : key ? '' : '改好了，金鑰不變。'); setForm(null); location.hash = linksHref(database.id, key || 'list') }} />
           : data && <>
             {waiting.length > 0 && <section><h2>等你核可</h2>{waiting.map((r) => <RequestCard key={r.id} request={r} onDone={done} />)}</section>}
             {asked.length > 0 && <section><h2>{asked.every((r) => r.mine) ? '我的申請' : '還在等的申請'}</h2>{asked.map((r) => <RequestCard key={r.id} request={r} onDone={done} onEdit={() => { setMessage(''); setForm({ ask: askOf(r), id: r.id }) }} />)}</section>}
@@ -69,10 +79,10 @@ const askOf = ({ kind, system, purpose, days, tables, create, remove, access }: 
 const scopeText = (l: Pick<Link, 'kind' | 'tables' | 'unseen' | 'create' | 'remove' | 'access' | 'host'>) => (l.kind === 'account' ? (l.access === 'edit' ? '所有的表，可以修改' : '所有的表，只能看')
   : [l.kind === 'hook' && `「${l.tables[0]?.table ?? '看不到的表'}」有變動時通知 ${l.host}`, l.kind !== 'hook' && (l.tables.length > 3 ? `${l.tables.slice(0, 3).map((t) => t.table).join('、')}等 ${l.tables.length} 張表` : l.tables.map((t) => t.table).join('、')), l.kind !== 'hook' && l.unseen > 0 && `另外 ${l.unseen} 張你看不到的表`, l.create && '能建表', l.remove && '能刪除'].filter(Boolean).join('，'))
 
-function Given({ link, got, tables }: { link: Link; got: Handed; tables: Table[] }) {
-  if (got.connection) return <Connection {...got.connection} />
-  if (link.kind === 'read') return <Key name={link.system} token={got.token!} />
-  return <Token name={link.system} text={writeSample({ name: link.system, tables: link.tables, create: link.create, remove: link.remove }, got.token!, tables, HOME)}>請現在複製。下面是可以直接執行的 Python，改掉內容就能用。金鑰不要放進公開的程式碼。</Token>
+function Given({ link, got, tables, onCopied }: { link: Link; got: Handed; tables: Table[]; onCopied: () => void }) {
+  if (got.connection) return <Connection {...got.connection} onCopied={onCopied} />
+  if (link.kind === 'read') return <Key name={link.system} token={got.token!} onCopied={onCopied} />
+  return <Token onCopied={onCopied} name={link.system} text={writeSample({ name: link.system, tables: link.tables, create: link.create, remove: link.remove }, got.token!, tables, HOME)}>請現在複製。下面是可以直接執行的 Python，改掉內容就能用。金鑰不要放進公開的程式碼。</Token>
 }
 
 /** 一件申請：要誰同意、同意了沒。輪到自己的有核可與不核可。 */
@@ -144,10 +154,10 @@ function Row({ link: l, onDone, onGiven, onChange }: { link: Link; onDone: (said
 }
 
 /** 申請或改範圍。需要誰同意，選的時候就先說。 */
-function AskForm({ start, data, tables, onClose, onDone }: { start: { ask: LinkAsk; id?: string; of?: string }; data: Links; tables: Table[]; onClose: () => void; onDone: (made: boolean) => Promise<void> }) {
+function AskForm({ start, data, tables, onClose, onDone }: { start: { ask: LinkAsk; id?: string; of?: string }; data: Links; tables: Table[]; onClose: () => void; /** 空的是改範圍、金鑰不變；null 是還要等人核可。 */ onDone: (key: string | null) => Promise<void> }) {
   const api = useApi(), [ask, setAsk] = useState(start.ask), set = (to: Partial<LinkAsk>) => setAsk({ ...ask, ...to })
   const changing = !!start.of || !!data.requests.find((r) => r.id === start.id)?.of
-  const send = useAction(async () => { const { made } = await api.askLink({ ...ask, create: ask.create && data.canCreate }, start); await onDone(!!made) }, () => {})
+  const send = useAction(async () => { const { made } = await api.askLink({ ...ask, create: ask.create && data.canCreate }, start); await onDone(made && (changing ? '' : keyAt(ask.kind, made))) }, () => {})
   const open = tables.filter((t) => !t.archived && !t.sampled && !t.practice)
   const gates = ask.kind === 'write' ? data.important.filter((g) => !g.mine && ask.tables.some((t) => t.table === g.table)) : []
   const who = ask.kind === 'write' ? [...new Set(gates.map((g) => g.who.map(short).join('或')))].join('、') : data.all ? '' : short(data.manager)
@@ -167,7 +177,7 @@ function AskForm({ start, data, tables, onClose, onDone }: { start: { ask: LinkA
         <label className="toggle"><input type="checkbox" checked={ask.remove} onChange={(e) => set({ remove: e.target.checked })} />可以刪除資料</label></>}
       {ask.kind === 'account' && <label>可以做什麼<select value={ask.access} onChange={(e) => set({ access: e.target.value as LinkAsk['access'] })}><option value="view">只能看</option><option value="edit">可以看和修改，沒有修改紀錄</option></select></label>}
       <label>可以用多久<select value={ask.days} onChange={(e) => set({ days: Number(e.target.value) })}>{KEY_DAYS.map((d) => <option key={d} value={d}>{lasts(d)}</option>)}</select></label>
-      <Hint className="notice" role="status">{who ? `送出後等 ${who} 核可，再由你來拿金鑰。` : '不必等人，送出後馬上能拿金鑰。'}</Hint>
+      <Hint className="notice" role="status">{who ? `送出後等 ${who} 核可，再由你來拿金鑰。` : '不必等人，送出後馬上看到金鑰。'}</Hint>
       {send.error && <p className="error" role="alert">{send.error}</p>}
       <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={send.busy || !ok}>{send.busy ? '送出中…' : '送出'}</button></div>
     </form>

@@ -67,7 +67,9 @@ async function open(a: LinkAsk, as = 'maker') {
   const { id, made } = await request(a, as)
   if (!made) await ok('POST', url('integrations', id, 'approve'), undefined)
   const link = (await links(as)).links.find((l) => l.kind === a.kind && l.mine)!
-  return { link, ...(await ok<{ token: string; connection: { username: string; password: string } }>('POST', url('links', a.kind, link.id, 'token'), { keep: false }, as)) }
+  const key = await ok<{ token: string; connection: { username: string; password: string } }>('POST', url('links', a.kind, link.id, 'token'), { keep: false }, as)
+  expect((await act(link, 'got', as)).status).toBe(200)
+  return { link, ...key }
 }
 
 test('查詢金鑰：申請、管理者同意、本人拿；核可的人看不到金鑰，也開不了比申請的人多的', async () => {
@@ -92,7 +94,11 @@ test('查詢金鑰：申請、管理者同意、本人拿；核可的人看不�
   expect([await news(), await news('viewer')]).toEqual([[], ['ready 月報']])
   expect((await act(link!, 'token', 'owner', { keep: false })).status).toBe(409)
   expect((await send('POST', url('keys', link!.id, 'token'))).body.error).toContain('viewer@example.com 申請的')
+  // 打開看了沒複製就關掉：再打開還拿得到，先前那一把不能用。複製或用過才算拿到。
+  const lost = await ok('POST', url('links', 'read', link!.id, 'token'), { keep: false }, 'viewer')
+  expect([await news('viewer'), (await act(link!, 'got', 'owner')).status, (await act(link!, 'got', 'stranger')).status]).toEqual([['ready 月報'], 409, 404])
   const { token } = await ok('POST', url('links', 'read', link!.id, 'token'), { keep: false }, 'viewer')
+  expect((await query(lost.token, '規格')).status).toBe(401)
   const seen = await query(token, '規格')
   expect([seen.status, seen.text.includes('P1'), seen.text.includes('Q1'), seen.text.includes('成本')]).toEqual([200, true, false, false])
   expect((await query(token, '測試')).status).not.toBe(200)

@@ -10,6 +10,13 @@
   - `program_tables` 記的是名稱，跟著 `meta.renameTable`、`rewriteViews` 改（`followPrograms`），所以改名後程式照原本的名稱仍然能寫；舊名稱後來給了別欄或別張表時不猜，請他改寫。以後新增用名稱存的設定時，照樣加進 `meta.ts` 的那兩份清單。
   - 重設密碼、停用帳號時（`auth.ts` 的 `#lockOut`）AI 的金鑰刪除，程式用的只停下來：本人回來按「恢復」，不回來由管理者「接手」，金鑰不變。
   - 誰建的記在 `tabloom.made_tables`，金鑰刪掉仍然留著。上限是一個人一小時 5 張、一把金鑰 30 張。沒寫說明、和別張很像、金鑰剩 14 天，在「要處理的」提醒（`useProgramDuties`）；很久沒人用、停止更新與換人負責走原本的 `idle.ts`、`care.ts`、`handoff.ts`。程式寫入不算「有人用」，只有查詢算。
+- 系統對接（`server/ai/integrations.ts`、`granting.ts`、`integrationRoutes.ts`、`Integrations.tsx`，網址是 `#編號?links=list`，測試在 `test/integrations.test.ts`、`ux/integrations.test.ts`）：申請存在 `tabloom.integrations`，接好的仍然是原本的 `keys`、`programs`、`accounts`，沒有另外一份。網頁是根本，AI 以後也只呼叫 `integrating` 的同一份功能。
+  - 誰要同意只寫在 `parts`：查詢與資料庫帳號是管理者，程式金鑰只有**多用到**重要的表時（`granting.ts` 的 `importantIn`，現在的意思是設了「要先同意才能改」）由那些表能同意的人。自己就能同意的當場做好。用舊的「讓程式寫入」直接開也走同一份檢查，繞不過。這兩點是先照建議做的，要換就改這兩個地方。
+  - 金鑰在核可時產生一把沒有人知道的（`handed` 是 false），申請的人按「拿金鑰」才換成真的；期限從那時開始算。核可的回應裡沒有金鑰。申請來的金鑰管理者不能換成自己知道的（`databases.ts` 的 `#mine`），只能停用、延長、刪除，本人離開後才能接手。
+  - 查詢金鑰不會超過申請的人：`limitsFor` 帶過他的列條件與遮住的欄位，沒選的欄位藏起來。改範圍時，沒有改到的表照原本的，不然會把管理者後來另外收緊的放寬。
+  - 換金鑰時舊的放在 `old_hash`，7 天內兩把都能用；資料庫帳號只有一組密碼，做不到。停用時舊的一起失效。
+  - 資料庫帳號的期限用 `VALID UNTIL`，停用用 `NOLOGIN`，都由 PostgreSQL 擋；還連著的由 `closeLapsed` 一小時內中斷。恢復封存的資料庫時（`#limitAccounts`）不能把停用的一起打開。
+  - 以前開的沒有期限也沒有 `user_id`，算管理者負責，不會因為更新而失效。webhook 只列出來，仍在那張表的「自動化」管理。
 - AI 查某段時間改了什麼（`server/ai/changed.ts`、`history.ts` 的 `between`、`trash.ts` 的 `names`，工具是 `list_changes`）：只有個人金鑰能用，看得到的和本人在畫面上的修改紀錄、最近刪除一樣；共用金鑰只看得到現在的內容，要開放先問使用者。只改了看不到的欄位時整筆不提。刪除的：看得到整張表的人知道有幾筆，自己刪的或管理者才知道是哪一筆，只看得到一部分的人連筆數都不說。編號可能被重新使用，刪除或重新新增以前的紀錄不算在現在這一筆上。查不到的（直接寫進資料庫、調整結構、超過一年）一律寫在 `notCovered`。
 - AI 查可疑的資料（`server/ai/advice.ts`、`Todo.tsx` 的 `Tip`）：`list_doubts` 用本人的權限跑 `suspects.find`，只含金鑰選好的表格；`suggest_fixes` 只存建議（`tabloom.advice`，加密，30 天後刪除），不改資料，所以不算進筆數的額度，每一項都要本人按。代號沿用可疑項目的 `key`，內容改過就對不上、不再出現。改法一定要寫依據在哪一筆，伺服器會核對：依據裡找不到建議的內容（`unseen`）、寫的是別的編號（`stray`）時畫面會提醒。建議的文字抄了依據的內容，所以本人打開時現查，依據或有錯的那幾筆只要有一筆看不到，整個建議就不給。
 - AI 的回答對得回來源（`server/ai/source.ts`、`server/ai/check.ts`、`server/ai/claims.ts`，工具是 `check_answer`，HTTP 是 `POST /api/v1/answers/check`）：`query_table`、`get_row` 的結果都附 `sources`（誰負責、哪天更新、草稿或正式、`cautions`、可以照抄的 `cite`）、算好的句子 `quotes`，沒有查到時附 `nothing`。`check_answer` 收整份草稿與每個數字的依據，照依據用同一個人的權限重新查一次再比；沒有附依據的數字也算問題。**tabloom 保證的只有工具回傳的內容**：AI 有沒有呼叫 `check_answer`、有沒有照著改，只能靠提示詞，要強制得由平台在送出前呼叫。看不到的和不存在的，說法一定要一字不差（`nothing`、`getRecord` 的 404、欄位不存在），新增會回報「沒有」的地方也要這樣做。共用金鑰不給負責人的 email。量模型答得準不準用 `ux/answers/`（做法與成績在 [scores.md](../scores.md#ai-的回答對不對得回來源)），`test/answers.test.ts` 測不用模型的部分。提示詞由準備上架的那一邊維護。

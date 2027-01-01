@@ -483,7 +483,7 @@ export const databaseApi = (db: string) => {
     refuseLink: (id: string, reply: string) => changed(request('POST /databases/:db/integrations/:id/refuse', { db, id }, { reply })),
     linkToken: (kind: AskKind, id: string, keep: boolean) => changed(request('POST /databases/:db/links/:kind/:id/token', { db, kind, id }, { keep })),
     extendLink: (kind: AskKind, id: string, days: number) => changed(request('POST /databases/:db/links/:kind/:id/extend', { db, kind, id }, { days })),
-    actLink: (kind: AskKind, id: string, act: 'pause' | 'resume' | 'cut' | 'take') => changed(request('POST /databases/:db/links/:kind/:id/:act', { db, kind, id, act }, {})),
+    actLink: (kind: AskKind, id: string, act: 'got' | 'pause' | 'resume' | 'cut' | 'take') => changed(request('POST /databases/:db/links/:kind/:id/:act', { db, kind, id, act }, {})),
     removeLink: (kind: AskKind, id: string) => changed(request('DELETE /databases/:db/links/:kind/:id', { db, kind, id })),
     apart: (table: string) => changed(request('POST /databases/:db/tables/:table/apart', { db, table })),
     quiet: () => request('GET /databases/:db/quiet', { db }),

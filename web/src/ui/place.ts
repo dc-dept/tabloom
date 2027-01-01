@@ -4,7 +4,7 @@ import type { DatabaseApi } from '../api.ts'
 import { LOOK_AGAIN } from '../notify/fresh.ts'
 import { HOME } from '../platform/hosted.ts'
 
-interface Place { db: string; table: string; view: string; /** 打開後直接決定這張草稿要不要變成正式。 */ stage?: string; /** 直接打開的那一筆。 */ row?: string; /** 那一筆的哪一欄，打開後捲過去並標出來。 */ field?: string; /** 正在所有表格裡找的字。 */ find?: string; /** 正在看要處理的。 */ todo?: string; /** 系統對接：list 是全部，new 是新的申請，數字是那一件申請。 */ links?: string; /** AI 的回答查了什麼，打開就是那幾筆。 */ answer?: string; /** 要確認的那一次修改，由 AI 給的連結帶過來。 */ ai?: string; /** 整組一起改：從哪張表的哪一筆開始。 */ together?: string }
+interface Place { db: string; table: string; view: string; /** 打開後直接決定這張草稿要不要變成正式。 */ stage?: string; /** 直接打開的那一筆。 */ row?: string; /** 那一筆的哪一欄，打開後捲過去並標出來。 */ field?: string; /** 正在所有表格裡找的字。 */ find?: string; /** 正在看要處理的。 */ todo?: string; /** 系統對接：list 是全部，new 是新的申請，數字是那一件申請，key-read-3 是直接拿那一把金鑰。 */ links?: string; /** AI 的回答查了什麼，打開就是那幾筆。 */ answer?: string; /** 要確認的那一次修改，由 AI 給的連結帶過來。 */ ai?: string; /** 整組一起改：從哪張表的哪一筆開始。 */ together?: string }
 
 /** 網址記住目前的資料庫、表格與檢視，重新整理或分享連結時會回到同一處。 */
 function read(): Place {
@@ -32,6 +32,8 @@ export const findHref = (db: string, text: string) => `#${encodeURIComponent(db)
 export const todoHref = (db: string) => `#${encodeURIComponent(db)}?todo=1`
 
 /** 系統對接：申請、核可與管理。 */
+/** 直接打開那一把金鑰；連結裡沒有金鑰，本人登入才看得到。 */
+export const keyAt = (kind: string, id: string) => `key-${kind}-${id}`
 export const linksHref = (db: string, at = 'list') => `#${encodeURIComponent(db)}?links=${encodeURIComponent(at)}`
 
 /** 互相關聯的表一起改；table 是最上面那一張。 */

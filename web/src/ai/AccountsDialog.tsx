@@ -219,39 +219,39 @@ export function TablePicker({ legend, tables, picked, onChange, hint, limits, on
   )
 }
 
-function Copyable({ label, text, children }: { label: string; text: string; children: ReactNode }) {
-  const [copied, setCopied] = useState(false)
+function Copyable({ label, text, children, onCopied }: { label: string; text: string; children: ReactNode; onCopied?: () => void }) {
+  const [copied, setCopied] = useState(false), done = () => { setCopied(true); onCopied?.() }
   const box = useRef<HTMLTextAreaElement>(null)
   return (
     <div className="notice" role="status">
       {children}
-      <textarea ref={box} readOnly aria-label={label} rows={text.split('\n').length + 5} value={text} onFocus={(e) => e.target.select()} />
+      <textarea ref={box} readOnly aria-label={label} rows={text.split('\n').length + 5} value={text} onCopy={onCopied} onFocus={(e) => e.target.select()} />
       <div className="inline"><button type="button" className="primary" onClick={() => {
         box.current!.select()
         // 內網沒有加密連線時，瀏覽器不提供 clipboard，改用舊的寫法。
-        if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => setCopied(true), () => {})
-        else setCopied(document.execCommand('copy'))
+        if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, () => {})
+        else if (document.execCommand('copy')) done()
       }}>{copied ? '已複製' : '複製'}</button></div>
     </div>
   )
 }
 
-export function Key({ name, token }: { name: string; token: string }) {
+export function Key({ name, token, onCopied }: { name: string; token: string; onCopied?: () => void }) {
   const text = readSample(name, token, HOME)
-  return <Token name={name} text={text}>請現在複製，交給管理那個 AI 助理或系統的人。AI 助理用 MCP 網址；不支援 MCP 的，匯入 API 說明。</Token>
+  return <Token name={name} text={text} onCopied={onCopied}>請現在複製，交給管理那個 AI 助理或系統的人。AI 助理用 MCP 網址；不支援 MCP 的，匯入 API 說明。</Token>
 }
 
 /** 剛建立或更換的金鑰。 */
-export function Token({ name, text, children }: { name: string; text: string; children: ReactNode }) {
+export function Token({ name, text, children, onCopied }: { name: string; text: string; children: ReactNode; onCopied?: () => void }) {
   return (
-    <Copyable label="金鑰" text={text}>
+    <Copyable label="金鑰" text={text} onCopied={onCopied}>
       <strong>「{name}」的金鑰只顯示這一次。</strong>{children}
       {['localhost', '127.0.0.1'].includes(location.hostname) && <p className="error">你是用 {location.hostname} 打開的，其他電腦上的程式連不到這個網址。</p>}
     </Copyable>
   )
 }
 
-export function Connection({ name, host, port, database, schema, ssl, username, password }: AppConnection) {
+export function Connection({ name, host, port, database, schema, ssl, username, password, onCopied }: AppConnection & { onCopied?: () => void }) {
   const inUrl = (h: string) => (h.includes(':') ? `[${h}]` : h)
   const mode = { verify: 'verify-full', require: 'require', disable: 'disable' }[ssl]
   const text = [
@@ -261,7 +261,7 @@ export function Connection({ name, host, port, database, schema, ssl, username, 
   // 沒有網域的名稱（例如 localhost、db）只有同一台主機或同一個內部網路找得到。
   const local = !/[.:]/.test(host) || ['127.0.0.1', '::1'].includes(host)
   return (
-    <Copyable label="連線資料" text={text}>
+    <Copyable label="連線資料" text={text} onCopied={onCopied}>
       <strong>「{name}」的連線資料。密碼只顯示這一次</strong>，請現在複製，貼到那個程式的 PostgreSQL 連線設定。
       {local && <p className="error">主機「{host}」是內部的名稱，其他電腦上的程式多半連不到。請問架設 tabloom 的人：「從別台電腦連資料庫，主機名稱是什麼？」再換掉下面的「{host}」。</p>}
     </Copyable>
