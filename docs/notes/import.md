@@ -14,7 +14,7 @@
 - 直接貼在表格上時，第一列剛好都是欄位名稱就當成標題；順序不一樣的帶到貼上的畫面，照名稱對。
 - 貼上時，名稱帶「實際、實盤、盤點」的不會自動對到帳面、預算這種欄位（`match.ts` 的 `ACTUAL`），否則原本的數字會被蓋掉。
 - 匯入比對（`MergeList.tsx`）：只改到一兩個短欄位時每一欄對齊，和原本差很多的那筆整列標底色。
-- 匯入與貼上時補名單（`import.ts` 的 `findNewNames`、`addNewNames`，畫面是 `Advice.tsx` 的 `NewNamesNote`）：連結的名稱由 `lookUp` 對應，不分大小寫，同名有好幾筆時不猜。能不能只用名稱新增由 `canAddName` 決定。加進別張表的編號放在結果的 `linked`，記到那張表的復原紀錄。直接貼在表格上時，`changes.ts` 先查出名單裡沒有的，其他格照樣貼上；`Grid.tsx` 的 `unplaced` 標出沒貼上的格子，訊息上的按鈕把名稱加進去再填回，中途自己填過的不蓋掉。
+- 匯入與貼上時補名單（`import.ts` 的 `findNewNames`、`addNewNames`，畫面是 `Advice.tsx` 的 `NewNamesNote`）：連結的名稱由 `lookUp` 對應，不分大小寫，同名有好幾筆時不猜；對不到名稱時再用對方的編號找（`rows.ts` 的 `keyField`），因為別的系統匯出的常常只有編號。能不能只用名稱新增由 `canAddName` 決定。加進別張表的編號放在結果的 `linked`，記到那張表的復原紀錄。直接貼在表格上時，`changes.ts` 先查出名單裡沒有的，其他格照樣貼上；`Grid.tsx` 的 `unplaced` 標出沒貼上的格子，訊息上的按鈕把名稱加進去再填回，中途自己填過的不蓋掉。
 - 代號（`shared/import/csv.ts` 的 `CODE_NAME`）：分機、工號這類欄位匯入時是文字，已經是數字的也不加千分位。代表一筆資料的欄位由 `catalog.ts` 的 `labelFieldOf` 決定，姓名、名稱優先於排在前面的代號。
 - 名單上少了誰（`PasteView.tsx` 的 `gone`）：貼 5 筆以上、少於一半的資料不在名單上時才問，5,000 筆以上的表不核對。
 - 建立新表時的類型由 `shared/import/csv.ts` 的 `kindsForNew` 決定：名稱像分類、內容只有幾種的當成單選；比對既有的表仍用 `guessKinds`。

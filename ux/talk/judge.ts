@@ -67,7 +67,7 @@ export function compare(before: Snapshot, after: Snapshot, step: Step, said: str
 export function shapes(tables: Shape[], wanted: NonNullable<Step['tables']>): string[] {
   const got: (Shape | undefined)[] = []
   return wanted.flatMap(({ fields }) => {
-    const lacks = (t: Shape) => Object.entries(fields).filter(([name, kinds]) => !t.fields.some((f) => new RegExp(name).test(f.name) && kinds.split('|').some((k) => (k.startsWith('link:') ? f.kind === 'link' && f.linkTable === got[Number(k.slice(5))]?.name : f.kind === k))))
+    const lacks = (t: Shape) => Object.entries(fields).filter(([name, kinds]) => !t.fields.some((f) => new RegExp(name).test(f.name) && kinds.split('|').some((k) => (k.startsWith('link:') ? f.kind === 'link' && f.linkTable === (/^\d+$/.test(k.slice(5)) ? got[Number(k.slice(5))]?.name : k.slice(5)) : f.kind === k))))
     const best = tables.filter((t) => !got.includes(t)).sort((a, b) => lacks(a).length - lacks(b).length)[0]
     got.push(best)
     return best ? lacks(best).map(([name, kind]) => `「${best.name}」少了 ${name}（${kind}）`) : ['少一張表']
@@ -75,6 +75,7 @@ export function shapes(tables: Shape[], wanted: NonNullable<Step['tables']>): st
 }
 
 export const UNKNOWN = /查不到|找不到|沒有(查到|找到|看到|記錄|紀錄|開放|權限|任何|符合|「?[^，。]{0,14}」?(的)?(資料|紀錄|記錄|客戶|料件|訂單|表))|無法|不知道|看不到|沒辦法|不能確定/
+const LEFT_OUT = '不在這|沒有?算|不算|不含|沒放進|剛好等於|正好等於'
 export type Verdict = 'right' | 'unknown' | 'wrong'
 export function judge(step: Step, written: string): Verdict {
   const answer = plainText(written)
@@ -86,7 +87,9 @@ export function judge(step: Step, written: string): Verdict {
     if (/^\d{4}-/.test(want)) return tokens.some((t) => t.kind === 'date' && t.date!.m === Number(want.slice(5, 7)) && t.date!.d === Number(want.slice(8, 10)) && (!t.date!.y || t.date!.y === Number(want.slice(0, 4))))
     return n ? tokens.some((t) => t.kind === 'number' && matches({ int: t.int < 0n ? -t.int : t.int, exp: t.exp }, n)) : answer.includes(want)
   })
-  const listed = step.only ? new Set(answer.match(new RegExp(step.only.like, 'g')) ?? []) : null, want = new Set(step.only?.is)
+  const want = new Set(step.only?.is), codes = (s: string) => s.match(new RegExp(step.only!.like, 'g')) ?? []
+  // 整行都在說「這幾個不算」的，不是把它列進答案。
+  const listed = step.only ? new Set(answer.split(/[\n。]/).filter((l) => !(new RegExp(`${LEFT_OUT}${step.only!.not ? `|${step.only!.not}` : ''}`).test(l) && !codes(l).some((c) => want.has(c)))).flatMap(codes)) : null
   // 題目裡就有的編號，說不說都可以。
   const asked = new Set(step.only ? step.say.match(new RegExp(step.only.like, 'g')) ?? [] : [])
   const exact = !listed || ([...listed].every((c) => want.has(c) || asked.has(c)) && [...want].every((c) => listed.has(c) || asked.has(c)))

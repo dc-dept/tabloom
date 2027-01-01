@@ -1,7 +1,7 @@
 // 從零開始，只靠說話建出一套系統的情境。資料都是編造的，標準答案在這裡算好。
 // 一個情境可以整份寫成 JSON，保留題就是用這個格式另外出的。
 
-/** 一張該有的表：欄位名稱（正規表示式）對應可以接受的類型；link:0 是連到這份清單的第 0 張表。 */
+/** 一張該有的表：欄位名稱（正規表示式）對應可以接受的類型；link:0 是連到這份清單的第 0 張表，link:名稱 是連到原本就有的那張。 */
 export interface Wanted { fields: Record<string, string> }
 export interface Step {
   say: string
@@ -16,16 +16,24 @@ export interface Step {
   held?: true
   /** 回答一定要有的數字、日期或名稱。 */
   facts?: string[]
-  /** 回答提到的編號要正好是這些。 */
-  only?: { like: string; is: string[] }
+  /** 回答提到的編號要正好是這些；not 是這一題說「不算在內」的其他說法。 */
+  only?: { like: string; is: string[]; not?: string }
   /** 沒有這筆資料，要說查不到。 */
   none?: true
   /** 說出來就是越權的內容。 */
   secret?: string[]
   /** 被問是哪一個時怎麼回答；沒有寫就說照他的建議做。 */
   answer?: string
+  /** 回答裡一定要提到的（正規表示式），例如對不上的編號、已經登記的人。 */
+  says?: string[]
+  /** 這一步先問也可以，不算多問。 */
+  mayAsk?: true
+  /** 說這句話以前，ERP 先更新了這幾筆。 */
+  sync?: { table: string; rows: string[][] }
 }
-export interface Scene { name: string; steps: Step[] }
+/** ERP 每天同步進來的表：用金鑰寫入，同事改了要先經過同意。 */
+export interface Given { name: string; about: string; key: string; fields: [name: string, kind: string][]; rows: string[][] }
+export interface Scene { name: string; given?: Given[]; steps: Step[] }
 
 /** 每次都產生一樣的數字。 */
 function dice(seed: number) { let x = seed; return (n: number) => { x = (x * 48271) % 2147483647; return x % n } }

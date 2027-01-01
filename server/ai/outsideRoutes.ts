@@ -236,7 +236,7 @@ export const outsideRoutes = ({
         await tx.query('set transaction read only')
         const cat = counted(forMe(await Catalog.load(tx, schema, meta, key.tables), me.id), database, me.id)
         cat.asPerson = !key.tables
-        return run({ db: tx, cat, link: rowLink(database), write: key.write, toFill: async (t) => (makes(t) ? projections.tasks(tx, cat, t) : []), nextToFill: (t, set, limit) => projections.next(tx, cat, makes(t) ? t : { ...t, fields: [] }, set, limit), used: (tables) => prefs.asked(tx, cat, { database, user: me.id }, tables).catch((e: unknown) => console.error(e)), care: (t) => careOf(pool, tx, cat, t, { database, user: me.id }) })
+        return run({ db: tx, cat, self: me.email, link: rowLink(database), write: key.write, toFill: async (t) => (makes(t) ? projections.tasks(tx, cat, t) : []), nextToFill: (t, set, limit) => projections.next(tx, cat, makes(t) ? t : { ...t, fields: [] }, set, limit), used: (tables) => prefs.asked(tx, cat, { database, user: me.id }, tables).catch((e: unknown) => console.error(e)), care: (t) => careOf(pool, tx, cat, t, { database, user: me.id }) })
       })
     }
     const checked = async <T>(input: unknown, run: () => Promise<T>) => {
@@ -333,13 +333,13 @@ export const outsideRoutes = ({
     const { database, me } = key
     const { pool: target, schema } = await databases.connect(database, me.id)
     const meta = metaOf(pool, database, me.id)
-    const { oid, items, twins, odd } = await transaction(target, async (tx) => {
+    const { oid, items, twins, odd, gated } = await transaction(target, async (tx) => {
       await tx.query('set transaction read only')
       const cat = await Catalog.load(tx, schema, meta, key.tables)
       const table = cat.table(name)
       rows.checkOpen(table)
       const items = await readItems(tx, cat, table, action, input)
-      return { oid: String(await tableOid(tx, cat, table.name)), items, twins: (await repeated(tx, cat, table, items)).size, odd: await suspicious(tx, cat, table, items) }
+      return { oid: String(await tableOid(tx, cat, table.name)), items, gated: action === 'insert' ? rows.holdsAdd(table) : !!table.gate?.holds && items.some((i) => Object.keys(i.values).some((f) => table.gate!.fields.includes(f))), twins: (await repeated(tx, cat, table, items)).size, odd: await suspicious(tx, cat, table, items) }
     })
     if (!items.length) return { state: 'done', message: '內容已經是這樣，沒有要改的。', rows: [] }
     const sources = input.flatMap((i) => i.source ?? [])
@@ -350,7 +350,7 @@ export const outsideRoutes = ({
     const again = twins ? `其中 ${twins} 筆和表裡原本就有的一樣，可能是重複送出，請告訴本人。` : ''
     const open = items.filter((i) => i.doubt || odd.has(i)).length
     const why = open ? `，其中 ${open} 筆有疑問${odd.size ? `（${[...new Set(odd.values())].slice(0, 3).join('、')}）` : ''}` : ''
-    return { state: 'waiting', message: `還沒有寫入。這次要${action === 'insert' ? '新增' : '修改'} ${items.length} 筆「${name}」${why}，要請本人在 tabloom 打開 link 看過並確認。不需要再送一次。${again}${rest}`, link: linkTo(database, name, { ai: id }) }
+    return { state: 'waiting', message: `還沒有寫入。這次要${action === 'insert' ? '新增' : '修改'} ${items.length} 筆「${name}」${why}，要請本人在 tabloom 打開 link 看過並確認。${gated ? '這張表的內容很多人在用，他確認之後還要等負責的人同意才會改，請一起告訴他。' : ''}不需要再送一次。${again}${rest}`, link: linkTo(database, name, { ai: id }) }
   }
 
   const createFor = async (key: UsedKey, { name, fields, evenIfSimilar }: TableInput) => {

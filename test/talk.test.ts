@@ -22,8 +22,7 @@ async function run(name: string, change: (step: Step, n: number) => Promise<stri
   talk = await openTalk(TEST_URL, scene)
   const t = talk
   const call = async (tool: string, input: object) => { const text = await t.call(tool, input); try { return JSON.parse(text) } catch { throw new Error(text) } }
-  const names = Object.fromEntries(scene.steps.flatMap((x) => (x.adds ?? []).filter((a) => a.length > 5).map((a) => [a[0]!, a[1]!])))
-  const add = async (table: string, rows: Record<string, string>[]) => call('add_rows', { table, rows: rows.map((r) => ({ values: Object.entries(r).map(([field, value]) => ({ field, value: /^[上下]層$/.test(field) ? names[value] ?? value : value })) })) })
+  const add = async (table: string, rows: Record<string, string>[]) => call('add_rows', { table, rows: rows.map((r) => ({ values: Object.entries(r).map(([field, value]) => ({ field, value })) })) })
   const edit = async ([who, value]: [string, string], held = false) => {
     for (const table of held ? ['付款條件'] : tables.map((x) => x.name)) {
       const own = table === '付款條件' ? '對象' : (tables.find((x) => x.name === table)!.fields[0] as { name: string }).name

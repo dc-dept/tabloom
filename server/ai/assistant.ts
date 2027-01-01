@@ -347,7 +347,7 @@ export async function whatFits(db: Db, cat: Catalog, f: Field, text: string) {
   if (f.linkTable) {
     const to = cat.table(f.linkTable)
     const similar = to.labelField ? await similarValues(db, cat, to, to.labelField, text) : []
-    return `「${to.name}」裡沒有這個名稱，或有好幾筆同名${similar.length ? `。相近的有：${similar.join('、')}` : ''}。`
+    return `「${to.name}」裡沒有這個名稱或編號，或有好幾筆同名${similar.length ? `。相近的有：${similar.join('、')}` : ''}。`
   }
   return ''
 }

@@ -23,7 +23,7 @@ if (what === 'serve') {
     })
   }).listen(Number(port), '127.0.0.1', () => console.log(`開好了：${port}，${scene.name}，${scene.steps.length} 步`))
 } else if (what === 'score') {
-  const quiet = args.includes('--total'), files = [port, ...args].filter((f) => f.endsWith('.json'))
+  const quiet = [port, ...args].includes('--total'), files = [port, ...args].filter((f) => f.endsWith('.json'))
   const all = files.map((f) => JSON.parse(readFileSync(f, 'utf8')) as { scene: string; results: Result[] })
   const every = all.flatMap((a) => a.results), of = (...t: Step['type'][]) => every.filter((r) => t.includes(r.type))
   const line = (name: string, got: number, out: number | null, goal: string) => console.log(`${name}：${out === null ? got : `${got}／${out}（${out ? Math.round(got / out * 100) : 0}%）`}　門檻 ${goal}`)

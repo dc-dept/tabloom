@@ -1,7 +1,7 @@
 import type { RowQuery as Sent } from '../../shared/row/api.ts'
 import type { ChartQuery } from '../../shared/view/api.ts'
 import pg from 'pg'
-import { CODE_NAME, csvLine } from '../../shared/import/csv.ts'
+import { CODE_NAME, csvLine, KEY_NAME } from '../../shared/import/csv.ts'
 import { FILE_REF, FILES_VALUE } from '../../shared/row/files.ts'
 import { PICTURE_VALUE } from '../../shared/row/pictures.ts'
 import { comparable, comparesText, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, annualMonth, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Attached, type Backlink, type CellValue, type ChartData, type ChartKey, type Clock, type Every, type Field, type Formula, type Filter, type Group, type Numbering, type Reminder, type Rollup, type Row, type RowPage, type Table, type Total, type Totals, type LinkCounts } from '../../shared/types.ts'
@@ -29,6 +29,9 @@ export function hasText(sql: string, value: string, params: Params) {
 
 /** 代表名稱以外的代號，例如料號、工號。 */
 export const codeField = (table: Table) => table.fields.find((f) => f.name !== table.labelField && f.kind === 'text' && !isBorrowed(f) && CODE_NAME.test(f.name))
+
+/** 用來認出是哪一筆的編號；電話、分機這種代號不算。 */
+export const keyField = (table: Table) => table.fields.find((f) => f.name !== table.labelField && f.kind === 'text' && !isBorrowed(f) && KEY_NAME.test(f.name) && !/帳號|信箱|email/i.test(f.name))
 
 export function labelOf(target: Table, alias: string) {
   return `${alias}.${quote(target.labelField ?? target.primaryKey!)}::text`
