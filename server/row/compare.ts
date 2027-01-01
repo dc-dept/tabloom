@@ -7,7 +7,7 @@ import type { Catalog } from '../table/catalog.ts'
 import { quote, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { convert, findNamed, findNewNames, isText, sameKey, SIMILAR_LIMIT } from '../import/import.ts'
-import { getRows, textExpr } from './rows.ts'
+import { codesOf, getRows, isCode, textExpr } from './rows.ts'
 import type pg from 'pg'
 
 /** 只讀看得到的欄位；有看不到的時，資料庫不接受 *。 */
@@ -87,7 +87,14 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
       const field = f && r[i] ? table.fields.find((x) => x.name === f) : undefined, set = field && field.kind !== 'datetime' && found.get(table.name)?.get(field.name)
       return !field || !set || set.has(fold(r[i]!)) || (field.kind === 'number' || field.kind === 'date') && set.has(fold(normalizeCell(r[i]!, field.kind) ?? ''))
     })).length : 0
-    return { table: table.name, map, known: vague ? Math.max(inside, ...codeAt.map((i) => folded[i]!.filter((v) => found.get(table.name)!.get(map[i]!)?.has(v)).length)) : known, score: fitness(map, known, Math.max(1, body.length), table) * (repeats || another ? 0.5 : stranger ? 0.8 : 1) }
+    // 別的系統匯出的常常只有編號：哪一欄打的是這張表的編號，建立新表時就能接起來。
+    const typed = columns.flatMap((_, at) => {
+      // 數量 1、2、3 會剛好和編號一樣，只有數字時要欄位名稱也像編號才算。
+      if (!isCode(head?.[at] ?? '') && folded[at]!.every((v) => /^[1-9]\d*$|^0$/.test(v))) return []
+      const [best] = codesOf(table).map((field) => ({ at, field, known: Math.round(seen(at, field) * folded[at]!.length) })).sort((a, b) => b.known - a.known)
+      return best?.known ? [best] : []
+    })
+    return { table: table.name, map, codes: typed, known: vague ? Math.max(inside, ...codeAt.map((i) => folded[i]!.filter((v) => found.get(table.name)!.get(map[i]!)?.has(v)).length)) : known, score: fitness(map, known, Math.max(1, body.length), table) * (repeats || another ? 0.5 : stranger ? 0.8 : 1) }
   }).sort((a, b) => b.score - a.score)
   return { headed: hasHead, tables }
 }

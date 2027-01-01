@@ -1,0 +1,20 @@
+{
+  "about": "id 是 null，也沒有 link，不能用在這份約定",
+  "request": {
+    "method": "POST",
+    "path": "/tables/沒有主鍵/query",
+    "body": {}
+  },
+  "status": 200,
+  "body": {
+    "total": 1,
+    "rows": [
+      {
+        "id": null,
+        "values": {
+          "名稱": "只能看"
+        }
+      }
+    ]
+  }
+}

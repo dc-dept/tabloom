@@ -1,0 +1,23 @@
+{
+  "about": "這份約定只有讀，不能寫回",
+  "request": {
+    "method": "POST",
+    "path": "/tables/設備/rows",
+    "body": {
+      "rows": [
+        {
+          "values": [
+            {
+              "field": "名稱",
+              "value": "x"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "status": 403,
+  "body": {
+    "error": "這把金鑰不能做這件事。要開放的話，請本人在 tabloom 的「我的 AI 金鑰」勾選。"
+  }
+}

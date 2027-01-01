@@ -1071,6 +1071,7 @@ export async function insertRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
 /** 連結欄位的候選資料。 */
 /** 登記時常打編號而不是名稱，所以對方的編號也拿來對。 */
 const CODE = /(編號|代號|代碼|序號|單號|工號|料號|卡號|型號|財編|員編|統編)$/
+export const isCode = (name: string) => CODE.test(name)
 export const codesOf = (target: Table) => target.fields.filter((f) => f.kind === 'text' && f.name !== target.labelField && !isBorrowed(f) && !f.formula && !f.primaryKey && CODE.test(f.name)).map((f) => f.name)
 
 /** 打名稱或編號都找得到；因為編號找到的，code 是那個編號。 */

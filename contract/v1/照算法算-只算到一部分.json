@@ -1,0 +1,19 @@
+{
+  "about": "這把金鑰只看得到北組，所以有 partial",
+  "key": "part",
+  "request": {
+    "method": "POST",
+    "path": "/measures/work",
+    "body": {
+      "name": "有效工時",
+      "from": "2026-12-01",
+      "to": "2026-12-31"
+    }
+  },
+  "status": 200,
+  "body": {
+    "value": 6.5,
+    "version": 1,
+    "partial": "這把金鑰只看得到一部分資料，所以這個數字不是全部；回答時一定要說。"
+  }
+}

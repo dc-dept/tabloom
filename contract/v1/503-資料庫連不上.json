@@ -1,0 +1,11 @@
+{
+  "about": "tabloom 自己有問題，隔一段時間再試",
+  "request": {
+    "method": "GET",
+    "path": "/tables"
+  },
+  "status": 503,
+  "body": {
+    "error": "tabloom 現在連不到資料庫，請稍後再試。"
+  }
+}

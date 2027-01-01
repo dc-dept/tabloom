@@ -128,19 +128,15 @@ test('零件管理：建表、貼上、修改、新增與每一題，只用網�
   try {
     await make(2, paste('供應商'))
     await make(3, async (step) => { await paste('料件')(step); await connect('供應商', '供應商') })
-    await make(4, async (step) => { await paste('料件結構')(step); await connect('上層', '料件'); await connect('下層', '料件') })
+    await make(4, async (step) => { await paste('料件結構')(step) })
     await open('料件')
     await ask(5, async () => {
       await p.click('篩選'); await p.click(page.locator('.field-choices').getByText(/^\W*庫存$/).first())
       await p.choose(page.locator('select[aria-label="條件"]').last(), '小於'); await p.click('和另一欄比'); await page.waitForTimeout(800)
       return grid()
     })
+    // 貼上時兩欄的料號都自動接到料件，也都帶出料號。
     await open('料件結構')
-    // 連結只顯示品名，要看料號就帶出來；做一次，以後都看得到。
-    for (const link of ['上層', '下層']) {
-      await p.click(page.locator('.grid thead').getByRole('button', { name: link, exact: true })); await p.click(`帶出「${link}」的其他內容`)
-      await p.click(page.getByLabel('料號').last()); await p.click(page.locator('dialog').getByRole('button', { name: /^(新增|加上|儲存|帶出)/ }).last()); await page.locator('dialog').waitFor({ state: 'detached' })
-    }
     await ask(6, async () => { await search('離心泵 1HP'); return grid() })
     await ask(7, async () => { await search('O 型環 30mm'); return grid() })
     await search('')

@@ -4204,6 +4204,7 @@ test('甘特圖：里程碑、大項底下分小項、和原定計畫比；拖�
     const from = await mid(bar('準備')), day = (await bar('準備').boundingBox())!.width / 8
     await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x + day, from.y); await page.mouse.move(from.x + day * 2 + 2, from.y); await page.mouse.up()
     await expect.poll(rows).toEqual({ 準備: ' ', 找廠商: '12-23 12-26', 簽約: '12-27 12-30', 搬家具: '12-29 01-02', 驗收: '01-06 01-06' })
+    await page.getByText('比原定：2 件晚了').click()
     await expect.poll(() => page.getByRole('status', { name: '和原定計畫比' }).innerText()).toMatch(/2 件晚了[^]*晚最多：「找廠商、簽約」2 天[^]*全部做完的日子不變/)
     await shot('late')
     // 打天數時，寫清楚底下哪幾件會一起動。
@@ -6531,6 +6532,27 @@ test('貼上訂單：品項對得上價目表就直接接起來，金額一按�
     await page.getByText('已經加上「金額」').waitFor()
     await page.locator('td.total', { hasText: /加總 [\d,]+/ }).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-join2.png` })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('貼上的一欄都是另一張表的編號時也直接接起來，建好後寫的是名稱', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '零件', fields: ['料號', '品名', '安全庫存'], kinds: ['text', 'text', 'number'], rows: [['P-100', '葉輪', '20'], ['P-101', '軸封', '30'], ['P-102', '泵殼', '5'], ['P-103', '底座', '8']] })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
+    await page.locator('#pasted').fill('單號\t用料\t領用數\t領用人\nL-1\tP-100\t2\t王小明\nL-2\tP-101\t4\t陳美玲\nL-3\tp-100\t1\t王小明\nL-4\tP-103\t6\t林志成')
+    await page.getByText('「用料」裡的編號都在「零件」這張表，建好就會接起來').waitFor()
+    await page.getByLabel('新表的名稱').fill('領料')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-code.png` })
+    await page.getByRole('button', { name: /^建立並放入/ }).click()
+    await page.getByRole('columnheader', { name: /安全庫存/ }).waitFor()
+    expect((await world.pool.query('select l.單號, p.品名 from 領料 l join 零件 p on p.id = l.用料 order by 1')).rows.map((r) => r.品名)).toEqual(['葉輪', '軸封', '葉輪', '底座'])
+    expect((await world.pool.query('select count(*)::int as n from 零件')).rows[0].n).toBe(4)
   } finally {
     await page.context().close()
     await world.close()

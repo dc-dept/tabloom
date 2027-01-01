@@ -1,0 +1,25 @@
+{
+  "about": "有用量沒填：total 是 null，不是 0；mustSay 說哪裡不完整",
+  "request": {
+    "method": "POST",
+    "path": "/tables/料件/query",
+    "body": {
+      "structure": {
+        "start": "展示架"
+      }
+    }
+  },
+  "status": 200,
+  "body": {
+    "mustSay": [
+      "有 1 筆沒填「用量」，寫著 incomplete 的合計少算了"
+    ],
+    "lowest": [
+      {
+        "id": "6",
+        "name": "層板",
+        "total": null
+      }
+    ]
+  }
+}
