@@ -105,7 +105,8 @@ test('客戶訂單：建表、貼上、修改、新增與每一題，只用網�
       await p.click(panel.getByLabel(/狀態/)); await p.click(page.getByText('未出貨', { exact: true }).last())
       await p.click(panel.getByLabel(/客戶/).first()); await p.type('日昇機電')
       await p.click(page.getByText(/^＋ 把「日昇機電」加到「客戶」/))
-      await panel.getByText('新的「日昇機電」').waitFor() // 正在存新客戶時，「新增」按不下去
+      // 新客戶還在存的時候，「新增」按不下去。
+      await panel.getByText('新的「日昇機電」').waitFor()
       await p.click(panel.getByRole('button', { name: '新增', exact: true })); await panel.waitFor({ state: 'detached' })
       await open('客戶')
       for (const [field, value] of [['聯絡人', '周佳蓉'], ['電話', '02-5550-1113'], ['地區', '北區']] as const) await change('日昇機電', field, value)
