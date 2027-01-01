@@ -283,6 +283,8 @@ export interface ViewConfig extends Arrangement {
   relaid?: [number, number][]
   /** 看不到這張表的程式帳號；只存在設定裡。 */
   closed?: string[]
+  /** 7 天內刪除的畫面；只存在設定裡。 */
+  goneViews?: GoneViewSaved[]
 }
 /** 示範資料整份都是編造的，不是要換成自己資料的範本，畫面不請人清掉範例。 */
 export const DEMO = 'demo'
@@ -359,6 +361,9 @@ export interface TimelineConfig {
   color?: string
   /** 連到自己這張表的欄位：這一件要等哪幾件做完。 */
   wait?: string
+  /** 同樣連到自己這張表：跟著哪幾件開始、跟著哪幾件做完。 */
+  waitStart?: string
+  waitEnd?: string
   /** 連到自己這張表的欄位：屬於哪個大項。大項的日期由底下的小項決定。 */
   part?: string
   /** 勾選欄位：里程碑，畫成菱形。 */
@@ -669,6 +674,10 @@ export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolea
 
 /** 刪除的表格：oid 是它的編號，name 是原本的名稱，who 是當時已經在這個資料庫裡的人、群組與程式帳號，of 是它屬於哪一張（明細表）。 */
 export interface Deleted { oid: string; name: string; at: string; by: string; email: string; who: string[]; of?: string }
+/** 刪除的畫面原本的樣子；owner 是只給自己看的那個人。 */
+export interface GoneViewSaved { id: string; kind: ViewKind; name: string; config: ViewConfig; owner: string | null; at: string }
+/** 救得回來的畫面；mine 是只有自己看得到的。 */
+export interface GoneView { id: string; kind: ViewKind; name: string; at: string; mine?: true }
 /** 自己救得回來的表格；by 是別人刪除的。 */
 export interface GoneTable { id: string; name: string; at: string; by?: string }
 
@@ -1317,6 +1326,9 @@ export function tableNamed(field: string, tables: Table[]) {
   const name = thing(field)
   return name ? tables.find((t) => t.primaryKey && t.labelField && [t.name.trim().toLowerCase(), list(t.name)].includes(name)) : undefined
 }
+
+/** 這一欄就是這張表自己在記的東西，例如「設備清單」裡的「設備名稱」，不是從別張表挑的。 */
+export const ownName = (field: string, table: string) => thing(field) !== '' && list(table).endsWith(thing(field))
 
 /** 名稱只有後半段相同，例如「承辦廠商」和「廠商」、「客戶」和「往來客戶」。不一定是同一件事，所以光憑名稱只用來問，不先選好。 */
 export function tablesLike(field: string, tables: Table[]) {

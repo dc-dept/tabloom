@@ -1,3 +1,4 @@
+import '../ux/part.ts'
 import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import type { Database, DatabaseContents, Row, WideConfig } from '../shared/types.ts'
@@ -279,6 +280,11 @@ async function build() {
   await add('薪刪掉', { 名稱: '密刪', 薪水: '7777' })
   for (const who of [...Object.keys(LIMITED), ...Object.keys(COVERED)]) await ok('PUT', url('members', at[`share ${who}`] ?? ids[who]!, 'limits', '薪刪掉'), { hidden: true, match: 'all', filters: [] })
   at.gone = (await ok('DELETE', url('tables', '薪刪掉'))).id
+  // 刪掉的畫面記在表格自己的設定裡，條件與名稱一樣不能露出來。
+  for (const [key, mine] of [['goneView', false], ['goneMine', true]] as const) {
+    at[key] = (await ok('POST', url('tables', '訂單', 'views'), { name: '密薪等 刪掉的', config: { ...config, filters: [{ field: '薪等', op: 'is', value: at.密P5 ?? '密P5' }], sorts: [{ field: '薪等', desc: false }] }, mine })).id
+    await ok('DELETE', url('views', at[key]!))
+  }
   at.base = (await pool.query(`select id::text from tabloom.views where database_id = $1 and table_name = '訂單' and kind = 'base'`, [db])).rows[0].id
   await ok('POST', url('tables', '薪資', 'rules'), { kind: 'unique', fields: ['名稱'] })
   at.program = (await ok('POST', url('programs'), { name: '密程式', tables: [{ table: '薪資', match: ['名稱'], fields: ['金額'] }], create: true, remove: true, days: 30 })).id
@@ -670,6 +676,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/reports/seen': () => [[[], { ids: [at.report密!] }]],
   'PUT /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => each(['負責人', '名稱', '薪等'], (field) => [[[t], { field, message: 'x' }]])),
   'DELETE /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => [[[t]]]),
+  'GET /api/databases/:db/tables/:table/views/gone': () => each(TABLES, (t) => [[[t]]]),
+  'POST /api/databases/:db/tables/:table/views/gone/:id': () => each(TABLES, (t) => [at.goneView!, at.goneMine!].map((id): Attempt => [[t, id]])),
   'PUT /api/databases/:db/views/:id/anyone': () => each([at.view!, at.board!, at.mine!], (v) => [[[v], { anyone: true }]]),
   'GET /api/databases/:db/forms/:id': () => each([at.view!, at.board!, at.mine!, at.base!], (v) => [[[v]]]),
   'POST /api/databases/:db/forms/:id': () => each([at.view!, at.board!, at.mine!, at.base!], (v) => [[[v], { values: { 名稱: '密', 薪等: '1' } }]]),

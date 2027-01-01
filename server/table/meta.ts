@@ -1,5 +1,5 @@
 import type { SavedKind } from '../../shared/table/kinds.ts'
-import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type FieldSet, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind, NEVER, type ColumnLimit, type WideConfig } from '../../shared/types.ts'
+import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type GoneViewSaved, type FieldSet, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind, NEVER, type ColumnLimit, type WideConfig } from '../../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../../shared/view/across.ts'
 import { PRACTICE_GROUP } from '../../shared/learn/practice.ts'
 import { mergeRules, renameAnswers, renameRules, withRules } from '../../shared/view/formRules.ts'
@@ -18,6 +18,9 @@ import type { Projection } from '../../shared/table/project.ts'
 
 /** 從範本建立的表都這樣開頭，沒有另外分組時自動收在一起。 */
 const SAMPLE_PREFIX = '範本-', SAMPLE_GROUP = '範本'
+
+/** 刪掉的畫面留幾天、每張表最多留幾個。 */
+const GONE_DAYS = 7, GONE_VIEWS = 20
 
 /** 少了條件的提醒會把不相干的資料也算進來，所以不再提醒。 */
 const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig =>
@@ -100,7 +103,7 @@ export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewCo
     ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined, ...(chart.also && { also: chart.also.filter(seen) }) } }),
     // 少了列或欄就排不出來，整個拿掉；格子裡的少一種還是排得出來。
     ...(wide && [...wide.rows, wide.column].every(seen) && { wide: { ...wide, sheet: wide.sheet !== undefined && seen(wide.sheet) ? wide.sheet : undefined, cells: wide.cells.filter(seen) } }),
-    ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => seen(f))) }),
+    ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => f === '' || seen(f))) }),
     ...(across && { across: seenAcross(tables, table.name, across) }),
     ...(tiles && { tiles: tiles.filter(seesTile(tables)).map(({ fields, ...t }) => {
       const left = tileFields(tables, { ...t, fields }, 'seen')
@@ -193,7 +196,7 @@ export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, ta
     ...(saved.anyone && { anyone: saved.anyone }), ...(saved.keeper && { keeper: saved.keeper }),
     ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart, ...(saved.chart?.also?.some(unseen) && { also: [...next.chart.also ?? [], ...saved.chart.also.filter(unseen)] }) } }),
     ...((next.wide || saved.wide) && { wide: keepUnseenWide(saved.wide, next.wide, unseen) }),
-    ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => unseen(f))), ...next.timeline } }),
+    ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => f && unseen(f))), ...next.timeline } }),
     ...(next.across && { across: saved.across ? keepUnseenAcross(tables, table.name, saved.across, next.across) : seenAcross(tables, table.name, next.across) }),
     ...(next.tiles && { tiles: keepUnseenTiles(tables, saved.tiles ?? [], next.tiles) }),
   }
@@ -439,7 +442,11 @@ export class Meta {
 
   /** 目前這個人或這把金鑰在各張表的限制。 */
   async myLimits() {
-    return new Map((await this.limitsOf(this.#key === null ? this.#user : KEY + this.#key)).map((l) => [l.name, l]))
+    const mine = await this.limitsOf(this.#key === null ? this.#user : KEY + this.#key)
+    if (!mine.some((l) => l.filters.some((f) => f.op === 'isMe'))) return new Map(mine.map((l) => [l.name, l]))
+    // 「是他本人」先換成是誰，新增時才填得出來。
+    const { rows: [me] } = await this.#db.query<{ email: string }>('select email from tabloom.users where id = $1', [this.#user])
+    return new Map(mine.map((l) => [l.name, { ...l, filters: l.filters.map((f) => (f.op === 'isMe' && me ? { ...f, value: me.email.toLowerCase() } : f)) }]))
   }
 
   async saveLimit(table: string, user: string, { columns: chosen, ...rest }: RowLimit) {
@@ -918,7 +925,23 @@ export class Meta {
     return rows[0]
   }
 
+  /** 刪掉的先記在這張表的設定裡，7 天內能放回來；太久的、太多的順便清掉。開放給大家填的連結不留，放回來要重新開放。 */
   async deleteView(id: string) {
-    await this.#db.query('delete from tabloom.views where id = $1 and database_id = $2', [id, this.#database])
+    await this.#db.query(
+      `with gone as (delete from tabloom.views where id = $1::bigint and database_id = $2 and kind <> 'base' returning id, table_name, kind, name, config, owner),
+            item as (select table_name, jsonb_build_object('id', id::text, 'kind', kind, 'name', name, 'config', config - 'anyone', 'owner', owner::text, 'at', now()) as j from gone)
+       insert into tabloom.views as v (database_id, table_name, kind, name, config) select $2, table_name, 'base', '', $3::jsonb || jsonb_build_object('goneViews', jsonb_build_array(j)) from item
+       on conflict (database_id, table_name) where kind = 'base' do update set config = v.config || jsonb_build_object('goneViews', (excluded.config -> 'goneViews') || coalesce((
+         select jsonb_agg(g order by n) from jsonb_array_elements(v.config -> 'goneViews') with ordinality x(g, n) where n < $4 and g ->> 'id' <> $1::bigint::text and (g ->> 'at')::timestamptz > now() - make_interval(days => $5)), '[]'))`,
+      [id, this.#database, emptyConfig(), GONE_VIEWS, GONE_DAYS])
+  }
+
+  /** 7 天內刪除、還沒放回來的；別人只給自己看的不算。 */
+  async goneViews(table: string) {
+    const { rows } = await this.#db.query<{ g: GoneViewSaved }>(
+      `select g from tabloom.views v, jsonb_array_elements(v.config -> 'goneViews') g where v.database_id = $1 and v.table_name = $2 and v.kind = 'base'
+          and (g ->> 'at')::timestamptz > now() - make_interval(days => $4) and (g ->> 'owner' is null or g ->> 'owner' = $3)
+          and not exists (select from tabloom.views n where n.id = (g ->> 'id')::bigint) order by g ->> 'at' desc`, [this.#database, table, String(this.#user), GONE_DAYS])
+    return rows.map((r) => r.g)
   }
 }

@@ -135,9 +135,9 @@ test('電腦：拖線的兩端就能改接，拉到畫面外會跟著捲；沒�
     const label = (name: string) => page.locator('.time-row', { has: page.locator('.time-label').getByText(name, { exact: true }) })
     await page.setViewportSize({ width: 1200, height: 1000 })
     await pick(page, '訂貨架', '搬貨與盤點')
-    // 放在那一列就算，不必對準橫條。
-    const from = await mid(end('from')), to = (await label('選攤位').boundingBox())!
-    await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x, from.y + 8, { steps: 3 }); await page.mouse.move(from.x + 20, to.y + to.height / 2, { steps: 6 })
+    // 放在那一列、靠近尾巴的地方就算，不必對準橫條。
+    const from = await mid(end('from')), to = (await page.locator('.time-bar', { has: page.locator('> button[aria-label^="選攤位，"]') }).boundingBox())!
+    await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x, from.y + 8, { steps: 3 }); await page.mouse.move(to.x + to.width + 12, to.y + to.height / 2, { steps: 6 })
     await shot(page, 'drag')
     await page.mouse.up()
     await expect.poll(() => pairs(w)).toContain('選攤位→搬貨與盤點')

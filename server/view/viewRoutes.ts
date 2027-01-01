@@ -1,5 +1,5 @@
 // 存好的畫面、排版、每一欄的樣子與圖表。
-import { comparable, isComplete, MAX_PARTS, MAX_SAYS, OPS, type ViewConfig, markFilters } from '../../shared/types.ts'
+import { canArrange, comparable, type Me, isComplete, MAX_PARTS, MAX_SAYS, OPS, type ViewConfig, markFilters } from '../../shared/types.ts'
 import { UserError } from '../errors.ts'
 import { renameRules, withRules } from '../../shared/view/formRules.ts'
 import { agree, openQuestions } from './forms.ts'
@@ -124,5 +124,25 @@ export const viewRoutes = ({ app, databases, deliveries, teams, load, viewer, ch
   app.delete('/api/databases/:db/views/:id', { schema: { params: viewParams } }, async (req) => {
     await (await viewMeta(req)).meta.deleteView(req.params.id)
     return {}
+  })
+
+  /** 大家看得到的畫面，能調整的人都能放回來；只給自己看的只有本人。 */
+  const goneIn = async (req: { params: { db: string; table: string }; me: Me | null }) => {
+    const { cat } = await load(req)
+    const table = cat.table(req.params.table)
+    return { cat, table, gone: (await cat.meta.goneViews(table.name)).filter((g) => g.owner || canArrange(table)) }
+  }
+  app.get('/api/databases/:db/tables/:table/views/gone', async (req) => {
+    const { cat, table, gone } = await goneIn(req)
+    return gone.map((g) => ({ id: g.id, kind: g.kind, name: seenName(cat, table, g), at: g.at, ...(g.owner && { mine: true as const }) }))
+  })
+
+  app.post('/api/databases/:db/tables/:table/views/gone/:id', async (req) => {
+    const { cat, table, gone } = await goneIn(req), found = gone.find((g) => g.id === req.params.id)
+    if (!found) throw new UserError('找不到這個畫面，可能已經放回來，或刪除超過 7 天了。', 404)
+    if (!found.owner) checkArrange(table)
+    if (!await databases.isOwner(req.params.db, req.me!.id) && await deliveries.toChannel(req.params.db, found.id)) throw new UserError('這會自動送到 Teams 的頻道，所以只有管理者能放回來。', 403)
+    const view = await cat.meta.createView(table.name, found.kind, found.name, found.config, !!found.owner, found.id)
+    return { ...view, name: seenName(cat, table, { ...view, owner: found.owner }), config: seenOnly(table, view.config, cat.tables) }
   })
 }

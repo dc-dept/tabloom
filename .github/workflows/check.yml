@@ -11,14 +11,49 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  check:
+  # PR 只改了說明文件時，只跑讀文件的測試，其他的不會因此改變就略過。main 一定全部跑，才有檢查過的映像檔可以發布。
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.look.outputs.code }}
+    steps:
+      # PR 取出的是和 main 合併後的樣子，它的前一個就是 main。
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: look
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            echo "$changed"
+            if [ -n "$changed" ] && ! grep -qvE '^(docs/.*|README|CLAUDE)\.md$' <<< "$changed"; then code=false; fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - if: steps.look.outputs.code == 'false'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # 哪些測試會讀文件，由 test/split.test.ts 確認沒有漏掉。
+      - if: steps.look.outputs.code == 'false'
+        run: npm ci && node test/split.ts docs
+  # 伺服器的測試分給三台，每台三份同時跑；怎麼分在 test/split.ts。
+  # 帳號是整台 PostgreSQL 共用的，所以同時跑的每一份各用一台。
+  tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      # GitHub 同時最多跑 20 台，main 的三個版本不要一次佔滿，別的 PR 才不用等。
+      max-parallel: 5
       matrix:
         # PR 只用正式站的 17，合併後的 main 每個版本都跑。
         postgres: ${{ fromJSON(github.event_name == 'pull_request' && '[17]' || '[16, 17, 18]') }}
-    # 帳號是整台 PostgreSQL 共用的，所以同時跑的五組測試各用一台。
+        machine: [1, 2, 3]
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}
@@ -35,16 +70,6 @@ jobs:
         env: { POSTGRES_USER: tabloom, POSTGRES_PASSWORD: tabloom, POSTGRES_DB: tabloom_test }
         ports: ["5434:5432"]
         options: --health-cmd "pg_isready -U tabloom" --health-interval 2s --health-retries 20
-      postgres4:
-        image: postgres:${{ matrix.postgres }}
-        env: { POSTGRES_USER: tabloom, POSTGRES_PASSWORD: tabloom, POSTGRES_DB: tabloom_test }
-        ports: ["5435:5432"]
-        options: --health-cmd "pg_isready -U tabloom" --health-interval 2s --health-retries 20
-      postgres5:
-        image: postgres:${{ matrix.postgres }}
-        env: { POSTGRES_USER: tabloom, POSTGRES_PASSWORD: tabloom, POSTGRES_DB: tabloom_test }
-        ports: ["5436:5432"]
-        options: --health-cmd "pg_isready -U tabloom" --health-interval 2s --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -52,55 +77,17 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
       - run: npm run build
-      # 最花時間的三個檔案各自一組，其他的（包含以後新增的）一組，同時跑。
-      # 權限測試再依名稱分成兩半：符合的一半、不符合的一半，合起來一定是全部。
-      - name: npm test
-        run: |
-          part() { TEST_DATABASE_URL="postgres://tabloom:tabloom@localhost:$1/tabloom_test" npm test -- "${@:2}" > "/tmp/test-$1.log" 2>&1; }
-          part 5432 leaks.test.ts -t '^((lview|ledit|lcreate|gview|gedit|fview|fedit)：|gedit 自己)' & a=$!
-          part 5435 leaks.test.ts -t '^(?!(lview|ledit|lcreate|gview|gedit|fview|fedit)：|gedit 自己)' & d=$!
-          part 5433 api.test.ts & b=$!
-          part 5436 askBank.test.ts & e=$!
-          part 5434 --exclude '**/leaks.test.ts' --exclude '**/api.test.ts' --exclude '**/askBank.test.ts' & c=$!
-          failed=0
-          for pid in $a $b $c $d $e; do wait "$pid" || failed=1; done
-          cat /tmp/test-*.log
-          exit $failed
-      # 用打包好的映像檔實際啟動一次，確認它啟動得了。
-      - run: docker build -t tabloom .
-      - name: Start the image
-        run: |
-          docker run -d --name tabloom --network host -e TRIAL=true -e PORT=3100 \
-            -e DATABASE_URL=postgres://tabloom:tabloom@localhost:5432/tabloom_test \
-            -e TABLOOM_SECRET="$(openssl rand -hex 32)" tabloom
-          curl --fail --silent --show-error --output /dev/null --retry 20 --retry-delay 1 --retry-all-errors http://localhost:3100/ \
-            || { docker logs tabloom; exit 1; }
-      # 正式站：安裝、憑證、備份、還原、更新，再搬到這個版本的外部 PostgreSQL。會重新啟動 Docker，所以放在最後。
-      - run: sudo THROWAWAY=yes EXTERNAL_POSTGRES=${{ matrix.postgres }} deploy/test.sh
-  # Kubernetes 的設定檔產生得出來，資料庫的初始化和正式站一樣。
-  chart:
+      - run: node test/split.ts test ${{ matrix.machine }}/3 5432 5433 5434
+  # 畫面測試分給四台。一台同時開太多份，畫面會慢到偶爾等不到，所以每台只跑兩份；要更快就多分一台。
+  screens:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: cmp deploy/init-db.sh deploy/chart/files/init-db.sh
-      - run: |
-          values=host=tabloom.example.com,adminEmail=admin@example.com
-          for more in postgres.enabled=true oidc.issuer=https://sso.example.com,ca.configMap=ca postgres.enabled=false; do
-            helm lint --strict deploy/chart --set "$values,$more"
-            helm template tabloom deploy/chart --set "$values,$more" > /dev/null
-          done
-          # 放在子路徑、入口由叢集自己處理。
-          helm template tabloom deploy/chart --set "$values,path=/tabloom/" > /tmp/under.yaml
-          grep -q 'value: "https://tabloom.example.com/tabloom/"' /tmp/under.yaml && grep -q 'path: /tabloom$' /tmp/under.yaml
-          ! helm template tabloom deploy/chart --set "$values,ingress.enabled=false" | grep 'kind: Ingress'
-          # 不是試用站又沒有寫可以連哪些主機，要擋下來。
-          ! helm template tabloom deploy/chart --set "$values,trial=false" 2> /dev/null
-  # 新手任務的最短路徑最花時間，自己一台機器，依名稱分成兩份（ux/part.ts）同時跑。
-  # 一台機器同時開太多份，畫面會慢到偶爾等不到，所以不要再往上加；要更快就多分一台。
-  paths:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:18
@@ -120,23 +107,74 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: |
-          part() { UX_PART=$2 UX_DATABASE_URL="postgres://tabloom:tabloom@localhost:$1/tabloom_ux" npm run ux -- paths.test.ts > "/tmp/ux-$1.log" 2>&1; }
-          part 5432 1/2 & a=$!
-          part 5433 2/2 & b=$!
-          failed=0
-          for pid in $a $b; do wait "$pid" || failed=1; done
-          cat /tmp/ux-*.log
-          exit $failed
+      - run: node test/split.ts ux ${{ matrix.machine }}/4 5432 5433
+      # 畫面測試失敗時留下當時的截圖，偶爾才失敗的才查得出原因。測試用的都是編造的資料。
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: failed-paths
+          name: failed-screens-${{ matrix.machine }}
           path: /tmp/tabloom-ux-*.png
           if-no-files-found: ignore
           retention-days: 7
-  # 其他的畫面測試，以及放在公司平台的那一種。
-  screens:
+  # 型別檢查，以及打包好的映像檔能不能安裝與使用。
+  image:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # PR 只用正式站的 17，合併後的 main 每個版本都跑。
+        postgres: ${{ fromJSON(github.event_name == 'pull_request' && '[17]' || '[16, 17, 18]') }}
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env: { POSTGRES_USER: tabloom, POSTGRES_PASSWORD: tabloom, POSTGRES_DB: tabloom_test }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U tabloom" --health-interval 2s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      # 用打包好的映像檔實際啟動一次，確認它啟動得了。
+      - run: docker build -t tabloom .
+      - name: Start the image
+        run: |
+          docker run -d --name tabloom --network host -e TRIAL=true -e PORT=3100 \
+            -e DATABASE_URL=postgres://tabloom:tabloom@localhost:5432/tabloom_test \
+            -e TABLOOM_SECRET="$(openssl rand -hex 32)" tabloom
+          curl --fail --silent --show-error --output /dev/null --retry 20 --retry-delay 1 --retry-all-errors http://localhost:3100/ \
+            || { docker logs tabloom; exit 1; }
+      # 正式站：安裝、憑證、備份、還原、更新，再搬到這個版本的外部 PostgreSQL。會重新啟動 Docker，所以放在最後。
+      - run: sudo THROWAWAY=yes EXTERNAL_POSTGRES=${{ matrix.postgres }} deploy/test.sh
+  # Kubernetes 的設定檔產生得出來，資料庫的初始化和正式站一樣。
+  chart:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmp deploy/init-db.sh deploy/chart/files/init-db.sh
+      - run: |
+          values=host=tabloom.example.com,adminEmail=admin@example.com
+          for more in postgres.enabled=true oidc.issuer=https://sso.example.com,ca.configMap=ca postgres.enabled=false; do
+            helm lint --strict deploy/chart --set "$values,$more"
+            helm template tabloom deploy/chart --set "$values,$more" > /dev/null
+          done
+          # 放在子路徑、入口由叢集自己處理。
+          helm template tabloom deploy/chart --set "$values,path=/tabloom/" > /tmp/under.yaml
+          grep -q 'value: "https://tabloom.example.com/tabloom/"' /tmp/under.yaml && grep -q 'path: /tabloom$' /tmp/under.yaml
+          ! helm template tabloom deploy/chart --set "$values,ingress.enabled=false" | grep 'kind: Ingress'
+          # 不是試用站又沒有寫可以連哪些主機，要擋下來。
+          ! helm template tabloom deploy/chart --set "$values,trial=false" 2> /dev/null
+  # 公司帳號登入、版面比對，以及放在公司平台的那一種。
+  looks:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -160,7 +198,7 @@ jobs:
             || { docker logs keycloak; exit 1; }
           failed=0
           UX_DATABASE_URL=postgres://tabloom:tabloom@localhost:5432/tabloom_ux LOOKS_DIR=/tmp/looks/after KEYCLOAK_URL=http://localhost:8180 \
-            npm run ux -- --exclude '**/paths.test.ts' || failed=1
+            npm run ux -- ux/looks.test.ts ux/sign-in.test.ts || failed=1
           docker rm -f keycloak
           exit $failed
       # 和 main 比同一組畫面，列出哪些不一樣。只供參考，不擋合併：改了畫面本來就會不同。
@@ -182,11 +220,10 @@ jobs:
           path: /tmp/looks/changed
           if-no-files-found: ignore
           retention-days: 7
-      # 畫面測試失敗時留下當時的截圖，偶爾才失敗的才查得出原因。測試用的都是編造的資料。
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: failed-screens
+          name: failed-looks
           path: /tmp/tabloom-ux-*.png
           if-no-files-found: ignore
           retention-days: 7
@@ -206,7 +243,7 @@ jobs:
   # 發布剛才檢查過的同一份映像檔，正式站每晚自己抓取。
   publish:
     if: github.event_name == 'push'
-    needs: [check, paths, screens]
+    needs: [tests, screens, image, chart, looks]
     runs-on: ubuntu-latest
     concurrency: publish
     permissions:

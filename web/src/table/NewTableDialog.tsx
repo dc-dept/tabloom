@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { tableLike, tableNamed, type EditableKind, type Table } from '../../../shared/types.ts'
+import { ownName, tableLike, tableNamed, type EditableKind, type Table } from '../../../shared/types.ts'
 import { FillChoice } from '../care/Advice.tsx'
 import type { NewField } from '../api.ts'
 import { Audience, FIRST, stageBody, type NewStage } from '../access/Audience.tsx'
@@ -27,12 +27,13 @@ export function NewTableDialog({ db, manager, tables, onClose, onTemplate, onPla
   const [stage, setStage] = useState<NewStage>(FIRST)
   const list = useRef<HTMLDivElement>(null)
   const named = fields.filter((f) => f.name.trim())
+  const own = (f: Draft) => f.kind === null && ownName(f.name, name)
   // 名稱正好是某張表裡的東西時，先當成從那裡挑，並問他要不要。
   const listOf = (f: Draft) => (f.kind === null || f.kind === 'text' || f.kind === 'link' || f.kind === 'links' ? tableNamed(f.name, tables) : undefined)
   // 名稱只是像的時候也問；別張表同樣的欄位對得上，才先選好。
   const hintOf = useHints(fields.map((f) => f.name), tables)
-  const askOf = (f: Draft) => listOf(f) ?? tables.find((t) => t.name === hintOf(f.name)?.to) ?? (kindFromName(f.name.trim()) === 'text' ? tableLike(f.name, tables) : undefined)
-  const sure = (f: Draft) => !!listOf(f) || !!hintOf(f.name)
+  const askOf = (f: Draft) => own(f) ? undefined : listOf(f) ?? tables.find((t) => t.name === hintOf(f.name)?.to) ?? (kindFromName(f.name.trim()) === 'text' ? tableLike(f.name, tables) : undefined)
+  const sure = (f: Draft) => !own(f) && (!!listOf(f) || !!hintOf(f.name))
   const kindOf = (f: Draft) => f.kind ?? (sure(f) ? 'link' : kindFromName(f.name.trim()))
   const linkOf = (f: Draft) => (f.kind === null && sure(f) ? askOf(f)?.name : undefined) ?? f.linkTable
   const alike = useSimilar({ name, fields: named.map((f) => f.name) }, tables)

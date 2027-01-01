@@ -62,6 +62,8 @@ test('負責的人離開：管理者選由誰接，接手的人打開就知道�
         await page.getByRole('button', { name: '看懂這張表' }).click()
       } else {
         await page.locator('.sidebar').getByText('工作', { exact: true }).click()
+        // 確認的日期寫到年，也不擠掉表名、不疊到「更多」。
+        if (phone) expect(await page.locator('.table-head h1').evaluate((h) => [h, ...h.querySelectorAll('.ellipsis')].every((e) => e.scrollWidth <= e.clientWidth + 1))).toBe(true)
         await page.getByLabel('表格選項').click()
         await page.getByText('看懂這張表').click()
       }

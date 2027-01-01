@@ -3382,6 +3382,32 @@ test('手機上色：好幾個條件都符合才上色，接著先備好快到�
   } finally { await page.context().close(); await world.close() }
 })
 
+test('打了字沒勾就按「選好了」：剛好有就選起來，沒有就留著字說還沒挑', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('專案', { exact: true }).click()
+    await page.getByRole('button', { name: '篩選', exact: true }).click()
+    await page.locator('.field-choices').getByRole('button', { name: '狀態' }).click()
+    const typed = page.locator('.popover').getByRole('combobox').last(), list = page.locator('.choices'), done = list.getByRole('button', { name: '選好了' })
+    await typed.click()
+    // 只打一部分、或根本沒有的，字都留著，不會當成沒選。
+    await typed.fill('中'); await done.click()
+    await list.getByText('「中」還沒挑好，請點下面一個').waitFor()
+    await typed.fill('沒有這種'); await done.click()
+    await list.getByRole('alert').getByText('「沒有這種」').waitFor()
+    expect(await typed.inputValue()).toBe('沒有這種')
+    await typed.fill('進行中'); await done.click()
+    await list.waitFor({ state: 'detached' })
+    await page.getByText('共 3 筆').waitFor()
+    // 已經選的再打一次，不會變成取消；接著多選一個，兩個都在。
+    await typed.click(); await typed.fill('進行中'); await done.click(); await list.waitFor({ state: 'detached' })
+    await typed.click(); await typed.fill('暫停'); await done.click(); await list.waitFor({ state: 'detached' })
+    await page.getByText('共 4 筆').waitFor()
+  } finally { await page.context().close(); await world.close() }
+})
+
 test('手機整理清單：篩選直接勾好幾個，點條件的文字是打開來改，數字先排大的', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機整理清單：各部門還沒到貨多少錢')!.before!(world.call, world.pool)
@@ -4178,6 +4204,7 @@ test('甘特圖：里程碑、大項底下分小項、和原定計畫比；拖�
     const from = await mid(bar('準備')), day = (await bar('準備').boundingBox())!.width / 8
     await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x + day, from.y); await page.mouse.move(from.x + day * 2 + 2, from.y); await page.mouse.up()
     await expect.poll(rows).toEqual({ 準備: ' ', 找廠商: '12-23 12-26', 簽約: '12-27 12-30', 搬家具: '12-29 01-02', 驗收: '01-06 01-06' })
+    await page.getByText('比原定：2 件晚了').click()
     await expect.poll(() => page.getByRole('status', { name: '和原定計畫比' }).innerText()).toMatch(/2 件晚了[^]*晚最多：「找廠商、簽約」2 天[^]*全部做完的日子不變/)
     await shot('late')
     // 打天數時，寫清楚底下哪幾件會一起動。
