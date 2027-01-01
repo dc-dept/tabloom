@@ -125,7 +125,8 @@ test('兩個數字一起問：都要回答，而且只算兩個都有填的', as
   }
   const all = await ask('預算和實際支出總共各多少')
   expect([Number(all.value), Number(all.also), all.skipped]).toEqual([1200, 1305, 2])
-  const over = async (q: string) => { const a = await ask(q); return { groups: a.groups?.map((g) => [g.label, Number(g.value)]), unsure: a.unsure } }
+  // 資料是 2026 年的，只說「10 月」指的是今年，所以固定是哪一天問的。
+  const over = async (q: string) => { const a = await ask(q, { clock: { today: '2026-12-28', timeZone: 'Asia/Taipei' } }); return { groups: a.groups?.map((g) => [g.label, Number(g.value)]), unsure: a.unsure } }
   for (const q of ['哪個部門超出預算最多', '哪個部門超出預算最多？超出多少', '超支最多的是哪個部門', '哪個部門超支最多']) expect(await over(q), q).toEqual({ groups: [['資訊部', 100]], unsure: [] })
   // 每個部門有好幾筆，要加起來比，不是最大的那一筆。
   for (const q of ['哪個部門實際支出最多', '實際支出最多的部門']) expect(await over(q), q).toEqual({ groups: [['資訊部', 700]], unsure: [] })
