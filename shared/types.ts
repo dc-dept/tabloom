@@ -1088,6 +1088,8 @@ export interface TableMatch {
   table: string
   /** 貼上的每一欄對到哪個欄位。 */
   map: (string | null)[]
+  /** 貼上的第幾欄打的是這張表的編號（哪一個欄位、幾筆找得到）。 */
+  code?: { at: number; field: string; known: number }
   /** 大約有幾筆可能已經在表裡。 */
   known: number
   score: number

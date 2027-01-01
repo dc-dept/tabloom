@@ -16,6 +16,7 @@
 - 匯入比對（`MergeList.tsx`）：只改到一兩個短欄位時每一欄對齊，和原本差很多的那筆整列標底色。
 - 匯入與貼上時補名單（`import.ts` 的 `findNewNames`、`addNewNames`，畫面是 `Advice.tsx` 的 `NewNamesNote`）：連結的名稱由 `lookUp` 對應，不分大小寫，同名有好幾筆時不猜；對不到名稱時再用對方的編號找（`rows.ts` 的 `codesOf`，和 `connect.ts` 同一套），因為別的系統匯出的常常只有編號。能不能只用名稱新增由 `canAddName` 決定。加進別張表的編號放在結果的 `linked`，記到那張表的復原紀錄。直接貼在表格上時，`changes.ts` 先查出名單裡沒有的，其他格照樣貼上；`Grid.tsx` 的 `unplaced` 標出沒貼上的格子，訊息上的按鈕把名稱加進去再填回，中途自己填過的不蓋掉。
 - 代號（`shared/import/csv.ts` 的 `CODE_NAME`）：分機、工號這類欄位匯入時是文字，已經是數字的也不加千分位。代表一筆資料的欄位由 `catalog.ts` 的 `labelFieldOf` 決定，姓名、名稱優先於排在前面的代號。
+- 貼上建立新表時，一欄打的都是別張表的名稱或編號就先說會接起來（`PasteView.tsx` 的 `known`）：名稱優先；編號由 `compare.ts` 的 `code` 找，哪些欄位算編號和 `connect.ts` 同一套（`codesOf`）。
 - 名單上少了誰（`PasteView.tsx` 的 `gone`）：貼 5 筆以上、少於一半的資料不在名單上時才問，5,000 筆以上的表不核對。
 - 建立新表時的類型由 `shared/import/csv.ts` 的 `kindsForNew` 決定：名稱像分類、內容只有幾種的當成單選；比對既有的表仍用 `guessKinds`。
 - 下載（`shared/import/writeXlsx.ts`）：伺服器給 CSV，瀏覽器轉成 Excel 檔；超過 30 MB 時留成 CSV。

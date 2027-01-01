@@ -223,15 +223,22 @@ function Create({ onUse, tables, db, manager, stage, onStage, initial, data, abo
   const [names, setNames] = useState(() => fieldNames(data.head ?? data.rows[0]!.map((_, i) => `欄位 ${i + 1}`)))
   const [kinds, setKinds] = useState<EditableKind[]>(() => kindsForNew(names, data.rows))
   const { rows, note } = useDoubts(names, kinds, data.rows)
-  // 有一欄打的都是另一張表裡的名稱：先說建好後會接起來，不然會以為只能各記各的。
-  const known = data.tables.flatMap((m) => {
-    const t = tables.find((x) => x.name === m.table), at = m.map.findIndex((f) => f !== null && f === t?.labelField)
-    // 同一個名稱出現好幾次（好幾個人都訂影印紙），就不是同一種清單，只是剛好有同名的欄位。
-    const repeats = at >= 0 && m.map.filter(Boolean).length * 2 <= names.length && new Set(data.rows.map((r) => r[at])).size < data.rows.length
+  // 有一欄打的都是另一張表裡的名稱或編號：先說建好後會接起來，不然會以為只能各記各的。
+  const joined = (m: (typeof data.tables)[number], at: number, by: string, count: number) => {
+    const t = tables.find((x) => x.name === m.table)
+    // 打的是編號時，接起來以後那一格就會寫出名稱。
+    const coded = by !== t?.labelField
+    // 同一個名稱出現好幾次（好幾個人都訂影印紙），就不是同一種清單，只是剛好有同名的欄位。編號不會剛好一樣，不必看有沒有重複。
+    const other = at >= 0 && m.map.filter(Boolean).length * 2 <= names.length && (coded || new Set(data.rows.map((r) => r[at])).size < data.rows.length)
     // 名稱一樣的不帶過來：價目表的「單位」是支、包，這裡的可能是部門。
-    const shows = t?.fields.filter((f) => f.name !== t.labelField && !f.primaryKey && !f.lookup && !names.includes(f.name)).map((f) => f.name).slice(0, 2) ?? [], more = shows.map((n) => `「${n}」`).join('、')
-    return t && at >= 0 && more && m.known * 2 >= data.rows.length && (m.map.filter(Boolean).length === 1 || repeats) ? [{ at, field: names[at]!, table: t.name, shows, more, all: m.known >= data.rows.length }] : []
-  })[0]
+    const shows = t?.fields.filter((f) => f.name !== t.labelField && f.name !== by && !f.primaryKey && !f.lookup && !names.includes(f.name)).map((f) => f.name).slice(0, 2) ?? []
+    const more = [...(coded && t?.labelField ? [t.labelField] : []), ...shows].map((n) => `「${n}」`).join('、')
+    return t?.labelField && at >= 0 && more && count * 2 >= data.rows.length && (m.map.filter(Boolean).length <= 1 || other) ? [{ at, field: names[at]!, table: t.name, shows, more, coded, all: count >= data.rows.length }] : []
+  }
+  const known = [
+    ...data.tables.flatMap((m) => { const label = tables.find((x) => x.name === m.table)?.labelField; return label ? joined(m, m.map.indexOf(label), label, m.known) : [] }),
+    ...data.tables.flatMap((m) => (m.code ? joined(m, m.code.at, m.code.field, m.code.known) : [])),
+  ][0]
   // 名稱都對得上就直接接起來；有對不上的，等建好後再一個一個看。
   const alike = useSimilar({ name, fields: data.head ? names : [], rows: data.rows.length, matches: data.tables }, tables, !!onUse)
   const [joins, setJoins] = useState<boolean | null>(null), join = !!known && (joins ?? known.all)
@@ -247,7 +254,7 @@ function Create({ onUse, tables, db, manager, stage, onStage, initial, data, abo
         <label className="new-name">新表的名稱<input value={name} placeholder="例如：活動報名" onChange={(e) => setName(e.target.value)} /></label>
         <SimilarNote db={db} alike={alike} rows={data.rows.length} onUse={(t) => onUse!(t.name)} onLeave={onClose} />
         <Audience db={db} manager={manager} stage={stage} onChange={onStage} />
-        {known && <Hint className="notice" role="note">「{known.field}」裡的名稱{known.all ? '都' : '大多'}在「{known.table}」這張表，{join ? '建好就會接起來' : '建好後可以接起來'}。直接看到{known.more}，不用重抄。</Hint>}
+        {known && <Hint className="notice" role="note">「{known.field}」裡的{known.coded ? '編號' : '名稱'}{known.all ? '都' : '大多'}在「{known.table}」這張表，{join ? '建好就會接起來' : '建好後可以接起來'}。直接看到{known.more}，不用重抄。</Hint>}
         <ReadNotes {...about} notes={[...about.notes, ...names.flatMap((n, i) => explainColumn(n, data.rows.map((r) => r[i]!), kinds[i]!))]} />
         {note}
         <div className="paste-table">
