@@ -1,4 +1,5 @@
 // 把原檔讀成一段一段的文字，給人看、給 AI 讀，也用來搜尋。檔案是別人給的，所以在另外的執行緒裡讀（readWorker.ts）。
+import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { decode, openBook } from '../../shared/import/book.ts'
 import { tidy } from '../../shared/import/tidy.ts'
@@ -60,9 +61,17 @@ function paragraphs(xml: string) {
 }
 
 async function pdf(bytes: Uint8Array) {
-  const { extractText, getDocumentProxy } = await import('unpdf')
-  const { text } = await extractText(await getDocumentProxy(bytes), { mergePages: false })
-  return text.flatMap((t, i) => split(`第 ${i + 1} 頁`, t.split('\n').map((l) => l.trim()).filter(Boolean)))
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  // 不嵌字型的中文 PDF 要另外的對照表，才知道每個代碼是哪個字。
+  const at = (folder: string) => fileURLToPath(new URL(`../../${folder}/`, import.meta.resolve('pdfjs-dist/legacy/build/pdf.mjs')))
+  const doc = await getDocument({ data: bytes, cMapUrl: at('cmaps'), cMapPacked: true, standardFontDataUrl: at('standard_fonts'), verbosity: 0 }).promise
+  const all: Piece[] = []
+  for (let n = 1; n <= doc.numPages; n++) {
+    const page = await doc.getPage(n), { items } = await page.getTextContent()
+    all.push(...split(`第 ${n} 頁`, lineOf(items.map((i) => ('str' in i ? i.str + (i.hasEOL ? '\n' : '') : '')).join(''))))
+    page.cleanup()
+  }
+  return all
 }
 
 const DROPPED = /<(script|style|head)\b[\s\S]*?<\/\1\s*>/gi
@@ -88,7 +97,16 @@ export async function readPieces(bytes: Uint8Array<ArrayBuffer>, name: string): 
 }
 
 /** 在另外的執行緒讀；太久或用掉太多記憶體就停，不拖累別人。 */
-export function readApart(data: Buffer, name: string): Promise<Read> {
+export const readApart = async (data: Buffer, name: string): Promise<Read> => {
+  // 同時只讀兩份，一次傳很多個時伺服器的記憶體才夠。
+  const before = lines[turn++ % lines.length]!, at = (turn - 1) % lines.length
+  const now = before.then(() => readNow(data, name))
+  lines[at] = now.catch(() => {})
+  return now
+}
+const lines: Promise<unknown>[] = [Promise.resolve(), Promise.resolve()]
+let turn = 0
+function readNow(data: Buffer, name: string): Promise<Read> {
   return new Promise((done, failed) => {
     const bytes = new Uint8Array(data)
     const worker = new Worker(new URL('./readWorker.ts', import.meta.url), { workerData: { bytes, name }, transferList: [bytes.buffer], resourceLimits: { maxOldGenerationSizeMb: 512 }, env: {} })

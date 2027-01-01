@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders } from 'node:http'
 import { guideFor, spanning, TOOLS, toolsFor, type Caller } from './data.ts'
 import type { UserError } from '../errors.ts'
+import type { Shown } from './filing.ts'
 
 // MCP（Model Context Protocol）：AI 助理連接工具的標準。每個請求各自獨立，不保留工作階段。
 // 2026-07-28 版把版本寫在每個請求裡；更早的版本先用 initialize 打招呼。各家 AI 平台更新的速度不同，所以兩種都支援。
@@ -24,11 +25,16 @@ export const NO_HISTORY = '共用的金鑰只能查現在的內容，查不到�
 
 /** 共用的金鑰不屬於誰，維護的人不知道要回覆誰。 */
 export const NOBODY = '共用的金鑰不是某個人，不能替人送出。請對話的人在 tabloom 打開那一筆，按「這筆有錯」。'
+/** 檔案是某個人傳的，不屬於誰的金鑰不知道該給誰的。 */
+export const NO_FILES = '這把金鑰不是某個人，所以不能用傳上來的檔案。請用本人在 tabloom「讓我的 AI 幫忙」開的金鑰。'
 /** 從平台來的 AI 沒有金鑰，說法不同。 */
 export const NOT_OPENED = '本人還沒有開放這件事。要開放的話，請他到 tabloom 的「讓我的 AI 幫忙」打開；某一筆有錯或缺資料時，可以先用 tell_keeper 告訴維護的人。'
 
 /** 整理意見要由管理員打開，而且只認他的 AI。 */
 export const NOT_SORTER = '只有在 tabloom 的「大家的意見」打開「讓 AI 整理」的管理員，他的 AI 才能整理意見。'
+
+/** 要另外開放，但只是看的。 */
+const READS = new Set<string>(['history', 'files'])
 
 type Reply = { status: number; body?: object }
 /** 檢查參數，不符合時回傳原因。 */
@@ -86,7 +92,7 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
       if (!modern) break
       return done({ supportedVersions: [...MODERN, ...LEGACY], capabilities, instructions: guideFor(caller.can) }, cachedFor(caller))
     case 'tools/list':
-      return done({ tools: toolsFor(caller.can).map(({ run: _, accepts: __, apart: ___, needs, ...t }) => ({ ...t, ...(caller.spans && { inputSchema: spanning({ name: t.name, apart: ___ }, t.inputSchema) }), annotations: { readOnlyHint: !needs || needs === 'history', ...(needs && needs !== 'history' && { destructiveHint: t.name === 'update_rows' }), openWorldHint: false } })) }, cachedFor(caller))
+      return done({ tools: toolsFor(caller.can).map(({ run: _, accepts: __, apart: ___, needs, ...t }) => ({ ...t, ...(caller.spans && { inputSchema: spanning({ name: t.name, apart: ___ }, t.inputSchema) }), annotations: { readOnlyHint: !needs || READS.has(needs), ...(needs && !READS.has(needs) && { destructiveHint: t.name === 'update_rows' }), openWorldHint: false } })) }, cachedFor(caller))
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params.name)
       if (!tool) return fail(modern ? 400 : 200, -32602, `Unknown tool: ${String(params.name)}`, undefined, '沒有這個功能，請改用清單上的工具。')
@@ -95,14 +101,16 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
         const detail = failure?.(status, message)
         return done({ content: [{ type: 'text', text: detail ? JSON.stringify(detail) : message }], ...(detail && { structuredContent: detail }), isError: true })
       }
-      if (tool.needs && !caller.can[tool.needs]) return refuse(tool.needs === 'history' ? NO_HISTORY : tool.needs === 'tell' ? NOBODY : tool.needs === 'sort' ? NOT_SORTER : caller.platform ? NOT_OPENED : NOT_ALLOWED, 403)
+      if (tool.needs && !caller.can[tool.needs]) return refuse(tool.needs === 'history' ? NO_HISTORY : tool.needs === 'tell' ? NOBODY : tool.needs === 'files' ? NO_FILES : tool.needs === 'sort' ? NOT_SORTER : caller.platform ? NOT_OPENED : NOT_ALLOWED, 403)
       const accepts = tool.accepts ?? tool.inputSchema, schema = caller.spans ? spanning(tool, accepts) : accepts
       const args = withoutBlanks(params.arguments ?? {}, schema), wrong = check(schema, args)
       if (wrong) return refuse(`參數不正確：${wrong}`)
       try {
         const { database, ...rest } = args as { database?: string }, spans = caller.at && tool.name !== 'list_tables' && !tool.apart
         const result = await tool.run(spans ? await caller.at!(rest, database) : caller, (spans ? rest : args) as never)
-        return done({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result })
+        // 圖片另外放，AI 才看得到圖，文字也不會夾著很長的編碼。
+        const { pictures, ...said } = result as object & Shown
+        return done({ content: [{ type: 'text', text: JSON.stringify(said) }, ...(pictures ?? []).map((p) => ({ type: 'image', ...p }))], structuredContent: said })
       } catch (e) {
         const known = explain(e)
         return refuse(known?.message ?? '伺服器發生錯誤，請稍後再試。', known?.status ?? 500)
