@@ -2,6 +2,7 @@ import { PRACTICE_PREFIX } from '../../../shared/learn/practice.ts'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { canGate, type Awaiting, type CellValue, type Gate, type GateConfig, type GateSetup, type Row, type Table } from '../../../shared/types.ts'
 import { CHANGED, useApi } from '../api.ts'
+import { useAiCells } from '../ai/AiCells.tsx'
 import { useAction } from '../ui/dialogs.tsx'
 import { linkTo, todoHref } from '../ui/place.ts'
 import { At, pictureOf } from '../row/pictures.tsx'
@@ -58,10 +59,11 @@ export const useWaiting = () => useContext(WaitingContext)
 export const toApprove = (list: Awaiting[], table?: string) => list.filter((p) => p.approve && p.state === 'waiting' && (table === undefined || p.table === table))
 
 /** 一格一格標出在等什麼；key 是「編號\n欄位」，整筆要刪除的只有「編號」。 */
-export function useWaitingCells(table: Table): ReadonlyMap<string, { text: string; title: string }> {
-  const { list } = useWaiting()
+export interface Mark { text: string; title: string; /** AI 想改、等我自己按「對」的。 */ ai?: true }
+export function useWaitingCells(table: Table): ReadonlyMap<string, Mark> {
+  const { list } = useWaiting(), fromAi = useAiCells()
   return useMemo(() => {
-    const cells = new Map<string, { text: string; title: string }>()
+    const cells = new Map<string, Mark>()
     for (const p of list) {
       if (p.table !== table.name || p.state !== 'waiting' || p.row === null) continue
       const add = (key: string, text: string, title: string) => { const was = cells.get(key); cells.set(key, was ? { text: `${was.text}、${text}`, title: `${was.title}；${title}` } : { text, title }) }
@@ -72,10 +74,14 @@ export function useWaitingCells(table: Table): ReadonlyMap<string, { text: strin
         add(`${p.row}\n${e.field}`, to ? `等同意：${to.slice(1, -1)}` : '等同意', `${by} 想改${to && `成${to}`}，等負責人同意`)
       }
     }
+    for (const { change, rows } of fromAi) if (change.table === table.name) for (const r of rows) for (const e of r.stale ? [] : r.edits) {
+      const f = table.fields.find((x) => x.name === e.field)
+      if (f) cells.set(`${r.id}\n${e.field}`, { text: `AI 想改成：${textOf(f, e.after, e)}`, title: `「${change.key}」想改成「${textOf(f, e.after, e)}」，還沒改，等你按「對」`, ai: true })
+    }
     return cells
-  }, [list, table])
+  }, [list, table, fromAi])
 }
-export const WaitingMark = ({ at }: { at: { text: string; title: string } | undefined }) => at ? <span className="waiting" title={at.title}>{at.text}</span> : null
+export const WaitingMark = ({ at }: { at: Mark | undefined }) => at ? <span className="waiting" data-ai={at.ai} title={at.title}>{at.text}</span> : null
 
 const names = (fields: string[]) => fields.length > 3 ? `${fields.slice(0, 3).map((f) => `「${f}」`).join('')}等 ${fields.length} 欄` : fields.map((f) => `「${f}」`).join('')
 

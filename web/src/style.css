@@ -178,29 +178,31 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .recent li { padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .recent .toggle { align-items: baseline; }
 .recent .hint { display: block; }
-.ai-rows { max-height: 56vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .unhandled ul { max-height: 84px; margin: 2px 0 0; padding-left: 20px; overflow: auto; }
-.ai-rows table { width: 100%; border-collapse: collapse; }
-.ai-rows th, .ai-rows td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: normal; overflow-wrap: anywhere; min-width: 80px; }
-.ai-rows thead th { position: sticky; top: 0; background: var(--panel); font-weight: 600; }
-.ai-rows del { color: var(--muted); }
-.ai-rows [data-stale] { color: var(--muted); }
-.ai-rows .hint { display: block; }
-.ai-rows th.choose, .ai-rows td.choose { min-width: 0; width: 36px; padding-right: 2px; }
-.ai-rows .choose input { width: 16px; }
-.ai-rows .code { white-space: nowrap; color: var(--muted); font-size: 13px; }
-.ai-rows [data-more] > * { border-bottom: 0; }
-.ai-rows .quote { color: var(--muted); }
-.ai-rows .quote mark { padding: 0 2px; border-radius: 3px; background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.ai-stand { margin: 0; }
+.ai-list { max-height: 56vh; margin: 0; padding: 0; overflow: auto; list-style: none; border-top: 1px solid var(--line); }
+.ai-list li { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; padding: 12px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.ai-what { display: grid; flex: 1 1 280px; gap: 4px; min-width: 0; }
+.ai-where { font-weight: 600; }
+.ai-where .code { margin-left: 8px; color: var(--muted); font-size: 13px; font-weight: 400; }
+.ai-list .swap { display: inline; width: auto; padding: 0; margin-left: 12px; font-size: 13px; font-weight: 400; white-space: nowrap; }
+.ai-list dl { display: grid; gap: 4px; margin: 0; }
+.ai-list dl > div { display: flex; gap: 12px; }
+.ai-list dt { flex: none; width: 7em; color: var(--muted); font-size: 13px; line-height: 23px; }
+.ai-list dd { margin: 0; min-width: 0; font-variant-numeric: tabular-nums; }
+.ai-list del, .ai-list p.quote, .ai-state { color: var(--muted); }
+.ai-gap { margin-left: 12px; font-size: 13px; white-space: nowrap; }
+.ai-list p { margin: 0; font-size: 13px; }
+.ai-list .quote mark { padding: 0 2px; border-radius: 3px; background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.ai-list .edit-value { display: inline; width: auto; min-height: 0; padding: 0 4px; border: 0; border-bottom: 1px dashed var(--muted); border-radius: 0; background: var(--warn-soft); color: inherit; font: inherit; font-weight: 600; text-align: left; white-space: pre-line; }
+.ai-list .editing { min-width: 150px; }
+.ai-list .other-row { display: grid; justify-items: start; gap: 4px; }
+.ai-list [data-asked] { background: var(--warn-soft); }
+.ai-act { display: flex; flex: none; align-items: center; gap: 8px; }
+.ai-state { font-size: 13px; }
+.waiting[data-ai] { border-style: solid; background: var(--warn-soft); color: var(--text); }
+td:has(> .waiting[data-ai]) { background: var(--warn-soft); }
 .together .danger-text { padding: 4px 10px; border: 1px solid; border-radius: 6px; }
-.ai-rows .edit-value { padding: 0 2px; border: 0; border-bottom: 1px dashed var(--muted); border-radius: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: pre-line; }
-.ai-rows .swap { display: inline; width: auto; padding: 0; margin-left: 8px; font-size: 13px; white-space: nowrap; }
-.ai-rows .other-row { display: grid; justify-items: start; gap: 4px; min-width: 180px; margin-top: 4px; }
-.ai-rows .editing { min-width: 150px; }
-.ai-rows [data-asked] > * { background: var(--warn-soft); }
-.ai-rows .why td { padding-top: 0; font-size: 13px; }
-.ai-rows .why span { display: block; }
-.ai-rows .why :is(.quote, .code) { display: inline; }
 .together { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
 .recent .imported { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 8px 12px; }
 .recent .imported > div:first-child { flex: 1 1 240px; min-width: 0; }
