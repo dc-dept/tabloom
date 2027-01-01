@@ -409,6 +409,11 @@ test.each(['auto', 'legacy'] as const)('AI 助理用 MCP 連線（%s）', async 
   expect(wrong).toMatchObject({ isError: true, content: [{ text: '沒有「薪資」這張表，或沒有開放給這把金鑰。可以查的有：客戶、訂單。' }] })
   expect(await client.callTool({ name: 'query_table', arguments: { table: '訂單', limit: 1000 } })).toMatchObject({ isError: true })
   await expect(client.callTool({ name: 'drop_table', arguments: {} })).rejects.toThrow('Unknown tool')
+  // 沒有共用的算法時也要教它當場算，不然小的模型會叫人自己去除。
+  expect((await client.callTool({ name: 'list_measures', arguments: {} })).structuredContent).toMatchObject({ measures: [], message: expect.stringContaining('work_measure 的 recipe') })
+  expect(await client.callTool({ name: 'work_measure', arguments: { name: '小量的占比' } })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('work_measure 的 recipe') }] })
+  const all = { table: '訂單', total: 'count' }
+  expect((await client.callTool({ name: 'work_measure', arguments: { recipe: { first: { ...all, filters: [{ field: '數量', op: 'lt', value: 10 }] }, then: { op: 'over', piece: all }, percent: true } } })).structuredContent).toMatchObject({ value: expect.any(Number) })
   await client.close()
 })
 
