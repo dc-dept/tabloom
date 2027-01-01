@@ -120,14 +120,14 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
     return [
       tables.some((t) => t.can.update) && { go: 'todo', at: ['.todo-body', '.todo'], title: '要處理的都在同一頁', text: '快到期、同事回報、等你同意的，在這裡就能改好。' },
       shared && { ...tool('remind', phone, '提醒'), at: DIALOG, title: '快到期時提醒我', text: '挑日期欄位和提前幾天就好。' },
-      keyed && { ...(shared ? { open: [MENU, `${ITEM}別人改了通知我`], at: DIALOG } : { at: ['[data-use=watch]'] }), title: '別人改了就通知我', text: '訂閱整張表，或只訂閱某一筆。' },
+      keyed && { ...(shared ? { open: [MENU, `${ITEM}別人改了通知我`], at: DIALOG } : { at: ['[data-use=watch]'] }), title: '別人改了就通知我', text: '訂閱整張表，或只訂閱某一筆；自己負責的表本來就會。' },
       keyed && !table.can.update && { open: ROW, at: ['.panel button::這筆有錯'], title: '看到有錯就說一聲', text: '直接填對的內容，維護的人改好會通知你。' },
       canKeep(table) && keyed && { open: [MENU, `${ITEM}自動通知`], at: DIALOG, title: '狀態一改，自動通知', text: '例如改成「完成」時，通知負責的人。' },
       canKeep(table)
         ? { open: [MENU, `${ITEM}負責人與定期確認`], at: DIALOG, title: '誰負責、多久看一遍', text: '數字還不能用時，也從這裡貼告示。' }
         : { at: ['.care-line'], title: '誰負責、多久前更新', text: '有問題就問這個人。' },
       table.can.alter && keyed && { open: [MENU, `${ITEM}避免重複`], at: DIALOG, title: '不讓人登記兩次', text: '編號不能重複，會議室同一時段也不能再借。' },
-      owner && table.can.alter && keyed && table.fields.some(canGate) && { open: [MENU, `${ITEM}修改要先經過同意`], at: DIALOG, title: '重要的修改先經過同意', text: '同意了才會換上新的內容。' },
+      owner && table.can.alter && keyed && table.fields.some(canGate) && { open: [MENU, `${ITEM}這張表有多重要`], at: DIALOG, title: '重要的表先經過同意', text: '同意了才會換上新的內容。' },
     ]
   },
 

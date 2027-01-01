@@ -63,7 +63,7 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => { await app.close(); await pool.query(`drop schema ${SCHEMA} cascade`); await pool.end() })
 
-test('只有管理者能設定，而且不影響沒有設定的表格', async () => {
+test('不負責這張表的人不能設定，而且不影響沒有設定的表格', async () => {
   for (const who of ['amy', 'boss', 'view']) {
     expect((await send(who, 'PUT', url('tables', T, 'gate'), { fields: 'all', add: true, del: true, only: null, people: [] })).status).toBe(403)
     expect((await send(who, 'GET', url('tables', T, 'gate'))).status).toBe(403)

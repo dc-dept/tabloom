@@ -5,7 +5,7 @@ import type { Table, Week, WeekTable } from '../../../shared/types.ts'
 import { useApi, type databaseApi } from '../api.ts'
 import { DeliveryDialog } from '../notify/DeliveryDialog.tsx'
 import { linkTo } from '../ui/place.ts'
-import { textOf } from '../row/RowHistory.tsx'
+import { textOf, viaText } from '../row/RowHistory.tsx'
 import { MyEmail } from '../view/marks.ts'
 
 /** 每張表先列這麼多項修改，其他的按一下才展開。 */
@@ -90,7 +90,7 @@ export function WeekCard({ db, table, week }: { db: string; table: Table; week: 
       {week.fields.length > 1 && <p className="weekly-new"><span className="hint">改了哪些欄位</span> {week.fields.slice(0, 6).map((f) => <span key={f.field}>{f.field} {f.rows.toLocaleString()} 筆</span>)}{week.fields.length > 6 && <span className="hint">等 {week.fields.length} 欄</span>}</p>}
       {week.edits.length > 0 && <ul className="todo-news">{week.edits.slice(0, all ? undefined : FEW).map((e) => {
         const f = table.fields.find((x) => x.name === e.field)
-        return f && <li key={`${e.row} ${e.field}`}><a href={linkTo(db, table.name, e.row, e.field)}>{e.name || '未命名'}</a>的「{e.field}」<del>{textOf(f, e.before, e)}</del> → {textOf(f, e.after, e)} <span className="hint">{who(e.by)}</span></li>
+        return f && <li key={`${e.row} ${e.field}`}><a href={linkTo(db, table.name, e.row, e.field)}>{e.name || '未命名'}</a>的「{e.field}」<del>{textOf(f, e.before, e)}</del> → {textOf(f, e.after, e)} <span className="hint">{who(e.by)}{e.via && ` ${viaText(e.via)}`}</span></li>
       })}</ul>}
       {week.edits.length > FEW && <button className="link" onClick={() => setAll(!all)}>{all ? '收起' : `再看其他 ${week.edits.length - FEW} 項`}</button>}
       {all && week.changed > listed && <Hint>只列出最近改的 {listed} 筆，其他的請打開這張表看「最近改了什麼」。</Hint>}

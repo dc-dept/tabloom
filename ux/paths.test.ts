@@ -151,8 +151,8 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 改規格要先問過(p) {
     await p.click(p.page.locator('.sidebar').getByText('料號規格', { exact: true }))
-    await p.click(p.page.getByLabel('表格選項')); await p.click(p.page.getByRole('button', { name: /^修改要先經過同意/ }))
-    await p.click(p.page.getByLabel('只有這幾欄')); await p.click(p.page.getByRole('dialog').getByLabel('韌體版本', { exact: true }))
+    // 從那一欄打開，已經選好「重要」和這一欄。
+    await p.click(p.page.getByRole('columnheader', { name: '韌體版本' }).getByRole('button').first()); await p.click(p.page.getByRole('button', { name: '修改要先經過同意' }))
     await p.click(p.page.getByLabel('新增一筆也要')); await p.click('儲存')
     // 存好後，欄位名稱旁邊看得出哪一欄受保護。
     await p.page.locator('.grid thead').getByRole('img', { name: '修改要先經過同意' }).waitFor()
@@ -7776,6 +7776,43 @@ test('自己選顯示方式，換一台電腦也一樣；管理員設定的公�
   }
 })
 
+test('這張表有多重要：負責人自己按四下設好，再指定代理人，不用等管理者', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '料號', fields: [{ name: '料號', kind: 'text' }] })
+  try {
+    const keeper = await world.open(browser, { as: 'edit' }), me = new Person(keeper)
+    const mei = await world.open(browser, { as: 'edit', email: 'mei@example.com' })
+    await keeper.reload()
+    await keeper.locator('.sidebar').getByText('料號', { exact: true }).click()
+    await keeper.getByLabel('表格選項').click()
+    await keeper.getByRole('button', { name: /^負責人與定期確認/ }).waitFor()
+    // 不是負責人的看不到這一項。
+    expect(await keeper.getByRole('button', { name: /^這張表有多重要/ }).count()).toBe(0)
+    await world.call('PUT', '/tables/料號/check', { every: 90, who: 'reader@example.com' })
+    await keeper.reload()
+    await keeper.locator('.sidebar').getByText('料號', { exact: true }).click()
+    await keeper.getByLabel('表格選項').waitFor()
+    const from = me.steps, dialog = keeper.getByRole('dialog')
+    await me.click(keeper.getByLabel('表格選項'))
+    await me.click(keeper.getByRole('button', { name: /^這張表有多重要/ }))
+    await me.click(dialog.getByRole('radio', { name: /^重要/ }))
+    await me.click(dialog.getByRole('button', { name: '儲存' }))
+    await keeper.getByText('你改的直接生效', { exact: false }).waitFor()
+    expect(me.steps - from).toBe(4)
+    await keeper.getByLabel('表格選項').click()
+    await keeper.getByRole('button', { name: /^這張表有多重要/ }).click()
+    await dialog.getByRole('button', { name: '只管其中幾欄、誰可以同意' }).click()
+    await dialog.getByLabel('mei@example.com').check()
+    expect(await dialog.getByText('誰改的要先同意').count()).toBe(0)
+    if (process.env.SHOT) await keeper.screenshot({ path: `${process.env.SHOT}-deputy.png` })
+    await dialog.getByRole('button', { name: '儲存' }).click()
+    await dialog.waitFor({ state: 'detached' })
+    await mei.reload()
+    await mei.locator('.sidebar').getByText('料號', { exact: true }).click()
+    await mei.getByText('你改的直接生效', { exact: false }).waitFor()
+  } finally { await world.close() }
+})
+
 test('修改要先經過同意：設定、送出、同意、退回、一次處理好幾件；同意之前表上維持原本的內容', { timeout: 90_000 }, async () => {
   const world = await newWorld()
   await world.call('POST', '/tables', { name: '料號', fields: [{ name: '料號', kind: 'text' }, { name: '韌體版本', kind: 'text' }, { name: '單價', kind: 'number' }, { name: '備註', kind: 'text' }] })
@@ -7789,8 +7826,14 @@ test('修改要先經過同意：設定、送出、同意、退回、一次處�
     // 管理者設定：韌體版本與單價要先同意，新增也要。
     await owner.locator('.sidebar').getByText('料號', { exact: true }).click()
     await owner.getByLabel('表格選項').click()
-    await owner.getByRole('button', { name: /^修改要先經過同意/ }).click()
+    await shot(owner, 'menu')
+    await owner.getByRole('button', { name: /^這張表有多重要/ }).click()
     const dialog = owner.getByRole('dialog')
+    expect(await dialog.getByRole('radio', { name: /^一般/ }).isChecked()).toBe(true)
+    await shot(owner, 'normal')
+    await dialog.getByRole('radio', { name: /^重要/ }).check()
+    await shot(owner, 'important')
+    await dialog.getByRole('button', { name: '只管其中幾欄、誰可以同意' }).click()
     await dialog.getByLabel('只有這幾欄').check()
     for (const f of ['韌體版本', '單價']) await dialog.getByLabel(f, { exact: true }).check()
     await shot(owner, 'setup')
@@ -7823,7 +7866,8 @@ test('修改要先經過同意：設定、送出、同意、退回、一次處�
     await member.getByText('等同意刪除').waitFor()
     // 負責人：左邊有件數，一件一件看，也能一次同意。
     await owner.evaluate(() => dispatchEvent(new Event('focus')))
-    await owner.locator('.find-button .count').getByText('5').waitFor()
+    // 五件等同意，加上同事直接改了備註的一則通知。
+    await owner.locator('.find-button .count').getByText('6').waitFor()
     await owner.getByText('這張表有 5 件修改等你同意', { exact: false }).waitFor()
     await shot(owner, 'marks')
     await owner.getByRole('link', { name: '去看' }).click()
@@ -8450,7 +8494,7 @@ test('別人貼告示時，訂閱這張表的人在提醒看得到，點開寫�
     // 當成同事在一分鐘前貼的；自己貼的不會通知自己。
     await world.pool.query(`update tabloom.signs set user_id = null, at = now() - interval '1 minute'; update tabloom.watches set seen_at = now() - interval '2 minutes'`)
     await page.reload()
-    await page.locator('[data-guide=todo]').click(); await page.locator('.todo-line').filter({ hasText: '「客戶」貼了告示：盤點中' }).getByRole('button').click()
+    await page.locator('[data-guide=todo]').click(); await page.locator('.todo-line').filter({ hasText: '「客戶」貼了告示：盤點中' }).getByRole('button', { name: '看改了什麼' }).click()
     await page.getByRole('dialog').getByText('盤點中，數量先別引用').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-sign-watch.png` })
     await page.getByRole('button', { name: '打開這張表' }).click()
