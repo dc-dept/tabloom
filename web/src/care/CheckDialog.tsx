@@ -61,7 +61,7 @@ export function CheckedOn({ table, version, onEdit }: { table: Table; version: n
       {care.left === 'nobody' ? <span>負責人的帳號停用了</span> : <span>{care.left && '先由'}{care.mine ? '你' : `${short(care.who)} `}負責</span>}
       {care.at && <span className={Date.now() - Date.parse(care.at) < 30 * 86_400_000 ? 'since' : undefined}>{since(care.at)}{care.outside && '在這裡'}更新</span>}
       {check && check.every !== NEVER && (!check.by ? stale && <span>還沒確認過內容</span>
-        : stale ? <span>上次確認是 {when(check.at!)}，可能不是最新的</span> : <span>✓ {when(check.at!)}{check.by === care.who ? '' : ` ${short(check.by)}`} 確認過</span>)}
+        : stale ? <span>上次確認是 {when(check.at!)}，可能不是最新的</span> : <span>✓ <span className="day">{when(check.at!)}</span>{check.by === care.who ? '' : ` ${short(check.by)}`} 確認過</span>)}
     </>
   )
   const more = [care.left === 'keeper' ? `原本負責的人離開了，先由 ${care.who} 負責` : `由 ${care.who} 負責`, care.at && `最後一次修改：${day.format(new Date(care.at))}`, care.made && `由 ${short(care.made.by)} 的程式「${care.made.program}」建立`, care.outside && '其他程式直接寫入的不算在內', check && check.every !== NEVER && `${CHECK_EVERY[check.every]}確認一次`].filter(Boolean).join('\n')

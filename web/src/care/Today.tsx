@@ -5,7 +5,7 @@ import { CHANGED, useApi } from '../api.ts'
 import { daysLeft, display, personName, rowTitle } from '../ui/format.ts'
 import { sentText } from '../access/Gate.tsx'
 import { forgetChange, recordFor } from '../row/history.ts'
-import { DONE } from '../ui/names.ts'
+import { DONE, finishOf } from '../../../shared/row/done.ts'
 import { doneText } from '../row/next.ts'
 import { NextDialog } from '../row/NextDialog.tsx'
 import { linkTo } from '../ui/place.ts'
@@ -14,15 +14,6 @@ import type { Duty } from '../notify/Reminders.tsx'
 /** 每個提醒最多讀這麼多筆；每一段先列幾件。 */
 const READ = 100, FEW = 6
 interface Item { key: string; table: Table; row: Row; field: Field; days: number }
-
-/** 標成做完用的欄位和選項，例如「狀態」的「已歸還」；已經是的那幾筆不用再列。 */
-function finishOf(table: Table): { field: Field; option: string } | null {
-  for (const field of table.fields) {
-    const option = field.kind === 'select' ? field.options?.find((o) => DONE.test(o)) : undefined
-    if (option) return { field, option }
-  }
-  return null
-}
 
 /** 有日期的提醒，把每一筆攤開來照日期分段；沒有日期的（漏填、要確認）不在這裡。 */
 export function useToday(tables: Table[], duties: Duty[]) {
@@ -38,7 +29,7 @@ export function useToday(tables: Table[], duties: Duty[]) {
     const all = await Promise.all(views.map(async ({ table, view, field }) => {
       const { match, filters } = view.config
       const { rows } = await api.query(table.name, { match, filters, sorts: [{ field: field.name, desc: false }], search: '', limit: READ, offset: 0 })
-      const finish = finishOf(table)
+      const finish = finishOf(table.fields)
       return rows.flatMap((row) => {
         const days = daysLeft(field, row.values[field.name])
         return days === null || !row.id || (finish && DONE.test(String(row.values[finish.field.name] ?? ''))) ? [] : [{ key: `${table.name}\n${row.id}`, table, row, field, days }]
@@ -66,6 +57,15 @@ export const todayText = (items: Item[]) => PARTS.flatMap((p) => { const n = ite
 
 const left = (days: number) => (days < 0 ? `過期 ${-days} 天` : days === 0 ? '今天' : days === 1 ? '明天' : `還有 ${days} 天`)
 
+/** 按一下就把狀態標成做完；沒有這種欄位、不能改時不出現。 */
+export function FinishButton({ table, row, disabled, onFinish }: { table: Table; row: Row; disabled: boolean; onFinish: (c: Change, text: string) => void }) {
+  const finish = finishOf(table.fields)
+  if (!finish || finish.field.readonly || !table.can.update || !row.id) return null
+  const { field: { name: field }, option } = finish, name = rowTitle(table, row)
+  return <button className="soft" disabled={disabled} aria-label={`「${name}」${option}`} title={`把「${field}」改成「${option}」`}
+    onClick={() => onFinish({ update: [{ id: row.id!, values: { [field]: option }, expect: { [field]: row.values[field] ?? null } }] }, `「${name}」的「${field}」改成「${option}」了`)}>{option === '已完成' ? '完成' : option}</button>
+}
+
 /** 照日期分段的清單，每一件可以直接標成做完。 */
 export function Today({ db, items }: { db: string; items: Item[] }) {
   const api = useApi()
@@ -82,14 +82,11 @@ export function Today({ db, items }: { db: string; items: Item[] }) {
   }
   const act = (i: Item) => {
     if (!i.table.can.update) return null
-    const finish = finishOf(i.table), name = rowTitle(i.table, i.row)
-    if (finish && !finish.field.readonly) {
-      const { field, option } = finish
-      return <button className="soft" disabled={busy === i.key} aria-label={`「${name}」${option}`} title={`把「${field.name}」改成「${option}」`} onClick={() => {
-        setBusy(i.key)
-        void change(i.table, { update: [{ id: i.row.id!, values: { [field.name]: option }, expect: { [field.name]: i.row.values[field.name] ?? null } }] }, `「${name}」的「${field.name}」改成「${option}」了`).catch((e: Error) => setError(e.message)).finally(() => setBusy(''))
-      }}>{option === '已完成' ? '完成' : option}</button>
-    }
+    const finish = finishOf(i.table.fields), name = rowTitle(i.table, i.row)
+    if (finish && !finish.field.readonly) return <FinishButton table={i.table} row={i.row} disabled={busy === i.key} onFinish={(c, text) => {
+      setBusy(i.key)
+      void change(i.table, c, text).catch((e: Error) => setError(e.message)).finally(() => setBusy(''))
+    }} />
     return doneText(i.table) ? <button className="soft" aria-label={`「${name}」排下一次`} title={doneText(i.table)!} onClick={() => setNext(i)}>排下一次</button> : null
   }
   return (

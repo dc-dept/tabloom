@@ -1,3 +1,5 @@
+import { finishOf, unfinished } from '../../../shared/row/done.ts'
+import { FinishButton } from './Today.tsx'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { canKeep, type AskedOf, type Attachment, type CellValue, type Change, type Field, type KeyChange, type News, type Reminder, type Row, type Suspect, type Suggestion, type SuspectItem, type Table, type View, type Quiet } from '../../../shared/types.ts'
 import { joins } from '../../../shared/care/missions.ts'
@@ -78,7 +80,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
     const all = await Promise.all(list.filter((r) => r.count > 0).map(async (reminder): Promise<Due[]> => {
       const table = tables.find((t) => t.name === reminder.table), view = table?.views.find((v) => v.id === reminder.view)
       if (!table || !view) return []
-      const { match, filters, sorts } = view.config
+      const { match, sorts } = view.config, filters = unfinished(table.fields, view.config)
       const field = table.fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && filters.some((x) => x.field === f.name)) ?? null
       const page = await api.query(table.name, { match, filters, sorts: field ? [{ field: field.name, desc: false }] : sorts, search: '', limit: FEW, offset: 0 })
       const days = field && page.rows[0] ? daysLeft(field, page.rows[0].values[field.name]) : null
@@ -264,7 +266,9 @@ const Line = ({ text, action, onClick, more }: { text: ReactNode; action: string
 
 function DueCard({ db, reminder, table, view, field, rows, total, onOpen, onApply }: Due & { db: string; onOpen: (r: { table: string; view?: string }) => void; onApply: Apply }) {
   const [doing, setDoing] = useState<Row | null>(null)
-  const done = table.can.update ? doneText(table) : null
+  const [busy, setBusy] = useState(false)
+  const finish = finishOf(table.fields), quick = !!finish && !finish.field.readonly && table.can.update
+  const done = table.can.update && !quick ? doneText(table) : null
   return (
     <div className="todo-card">
       <h4><button className="link" title="打開這個清單" onClick={() => onOpen({ table: table.name, view: view.id })}>{reminder.name}</button> <span className="hint">{table.name}，{total.toLocaleString()} 筆</span></h4>
@@ -272,6 +276,7 @@ function DueCard({ db, reminder, table, view, field, rows, total, onOpen, onAppl
         const days = field && daysLeft(field, r.values[field.name])
         return (
           <li key={r.id}><div className="todo-body-of"><div className="todo-what"><Title db={db} table={table} row={r} field={field?.name} />{field && <b data-late={days !== null && days < 0 ? true : undefined}>{display(field, r)}{days !== null && `（${daysText(days)}）`}</b>}</div><Context table={table} row={r} not={[field?.name]} /></div>
+            {quick && field && <div className="todo-acts"><FinishButton table={table} row={r} disabled={busy} onFinish={(c, text) => { setBusy(true); void onApply(table, c, text).catch(() => {}).finally(() => setBusy(false)) }} /></div>}
             {done && field && <div className="todo-acts"><button onClick={() => setDoing(r)}>{done}</button></div>}</li>
         )
       })}</ul>

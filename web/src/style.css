@@ -2953,7 +2953,7 @@ form > .actions.stay { flex-wrap: wrap; }
 @media (max-width: 760px) {
   /* 說明打開時只剩半個畫面，留給資料；負責人和換畫面擠在同一行。 */
   body:has(.help) .gains { display: none; }
-  .table-head { column-gap: 6px; } .table-head button.checked-on:has(> span:first-child + .since:last-child) > .since { display: none; }
+  .table-head { column-gap: 6px; } .table-head button.checked-on :is(span:first-child ~ .since, .day) { display: none; } /* 放不下時先收這裡，不擠掉表名；日期按下去看得到。 */ .table-head > .title > .care-line { flex: 0 999 auto; min-width: 5em; } .title > .care-line > button.checked-on { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 }
 .side-until { margin: 0; padding: 0 12px 6px; } .home-until { margin: 0 0 10px; }
 

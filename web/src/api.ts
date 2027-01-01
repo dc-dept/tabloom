@@ -614,6 +614,8 @@ export const databaseApi = (db: string) => {
     saveMarks: (table: string, marks: Mark[]) => request('PUT /databases/:db/tables/:table/marks', { db, table }, { marks }),
     saveSets: (table: string, sets: FieldSet[]) => request('PUT /databases/:db/tables/:table/sets', { db, table }, { sets }),
     deleteView: (id: string) => request('DELETE /databases/:db/views/:id', { db, id }),
+    goneViews: (table: string) => request('GET /databases/:db/tables/:table/views/gone', { db, table }),
+    restoreView: (table: string, id: string) => request('POST /databases/:db/tables/:table/views/gone/:id', { db, table, id }),
   }
 }
 
