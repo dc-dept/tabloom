@@ -352,6 +352,9 @@ export interface TimelineConfig {
   color?: string
   /** 連到自己這張表的欄位：這一件要等哪幾件做完。 */
   wait?: string
+  /** 同樣連到自己這張表：跟著哪幾件開始、跟著哪幾件做完。 */
+  waitStart?: string
+  waitEnd?: string
   /** 連到自己這張表的欄位：屬於哪個大項。大項的日期由底下的小項決定。 */
   part?: string
   /** 勾選欄位：里程碑，畫成菱形。 */

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Dialog, Hint } from '../ui/ui.tsx'
 
 /** 一件事現在要等哪幾件；when 是日期，用來分辨名稱相同的。 */
-export interface Wait { id: string; name: string; when: string; waits: string[] }
+export interface Wait { id: string; name: string; when: string; waits: string[]; /** 一起開始、一起做完的，這裡不改，但不能繞成一圈。 */ also?: string[] }
 
 /** 會繞回自己的那一件，例如甲等乙、乙又等甲。 */
 export function looping<T extends { id: string; waits: string[] }>(list: T[]) {
@@ -20,7 +20,7 @@ export function WaitsDialog({ list, onClose, onSave }: { list: Wait[]; onClose: 
   const now = (w: Wait) => picked[w.id] ?? w.waits
   const nameOf = (id: string) => list.find((w) => w.id === id)?.name ?? `#${id}`
   const changed = list.filter((w) => now(w).join() !== w.waits.join()).map((w) => ({ id: w.id, waits: now(w) }))
-  const loop = looping(list.map((w) => ({ ...w, waits: now(w) })))
+  const loop = looping(list.map((w) => ({ ...w, waits: [...now(w), ...w.also ?? []] })))
   return (
     <Dialog title="哪一件要等哪一件做完" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (busy || loop || !changed.length) return; setBusy(true); void onSave(changed).then((ok) => { setBusy(false); if (ok) onClose() }) }}>

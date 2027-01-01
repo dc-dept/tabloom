@@ -11,6 +11,7 @@
 - 和其他系統的介面約定在 [contract.md](contract.md)（使用者決定，2026-12-31：放在 GitHub 管，是兩邊唯一的依據）。改 `/api/v1` 的回應、連結格式或遮罩時要一起改這一頁。還沒做：契約測試（`contract/v1/` 與 `test/contract.test.ts`）、專用的 view。
 - 系統對接（[notes/ai.md](notes/ai.md)）：指標與成績在 [scores.md](scores.md#系統對接)。申請、核可、換、停用在同一頁，AI 能說明與準備申請，都已完成。核可分三級，**暫定**：一般的表馬上能用、重要的表由負責人、整個資料庫的帳號由管理者。平台會轉送金鑰以後，把 `integrations.ts` 的 `kinds` 放寬。
 - 一層一層展開（[notes/view.md](notes/view.md)）已完成：展開、合計、反查、擋下繞一圈（救回刪掉的料時也擋）。還沒做：損耗率、替代的、扣庫存，以及一次算好幾個起點（例如好幾張訂單一起備料）。
+- 甘特圖的三種接法、刪線與「能做什麼」（[notes/view.md](notes/view.md)）已完成。還沒做：手機上從空白拖出新的一件。
 - 一格多值（[notes/view.md](notes/view.md)）還沒做：上面放兩層分類、圖表直接選一組。
 
 - 數字的算法（使用者決定，2027-01-01）：一個數字只有一份算法，網頁、AI 與其他系統都用它；只算 tabloom 自己的資料。網頁、AI 工具與 `/api/v1/measures` 都做好了，做法在 [notes/measure.md](notes/measure.md)，成績在 [scores.md](scores.md#數字的算法)。有人提出修改、說數字不對、換成新的時會寄信；沒有共用的算法時，AI 也會當場算出來；還沒做：傳到 Teams。
