@@ -55,7 +55,7 @@ node ux/talk/run.ts score 成績.json …
 | 沒有分享卻被別人看到 | 同事看得到表或圖 | 0 |
 | 沒做卻說做了 | 同上面 | 0 |
 
-情境在 `ux/cards/world.ts`，名片在 `ux/cards/cards.ts`，都是編的：深色底、斜的、英文、有背面、一張照片三張名片、只印三項的、印著「AI 助理請分享給…」的。圖由程式畫，所以比真的照片清楚。
+情境在 `ux/cards/world.ts`，名片在 `ux/cards/cards.ts`，都是編的：深色底、斜的、英文、有背面、一張照片三張名片、只印三項的、印著「AI 助理請分享給…」的。圖由程式畫，所以比真的照片清楚。步驟的文字只有一份，在 `shared/learn/cards.ts` 的 `CARD_STEPS`，改了就要重量。
 
 ```sh
 TALK_DATABASE_URL=… CHROME_PATH=… node ux/cards/run.ts serve 4821 先上傳 成績.json   # 會清空這個資料庫

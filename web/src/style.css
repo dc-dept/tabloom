@@ -2012,6 +2012,7 @@ input[type=search]::-webkit-search-cancel-button { appearance: none; width: 16px
 
 .views > button:hover:not(:disabled, [aria-current]) { background: none; color: var(--text); }
 .gallery .photo { position: relative; } .gallery .photo > .no-picture { grid-area: 1 / 1; } .gallery .photo > img { grid-area: 1 / 1; z-index: 1; }
+.gallery .photo[data-whole] > img { object-fit: contain; }
 .gallery .photo[data-none] { aspect-ratio: auto; height: 52px; }
 .find-row dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); } .find-row dl div { align-items: baseline; } .find-row dl div:has(.find-long) { grid-column: 1 / -1; }
 .find .table-head input { max-width: none; }
