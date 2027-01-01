@@ -1,0 +1,20 @@
+{
+  "about": "遮住的欄位只能照樣顯示",
+  "request": {
+    "method": "POST",
+    "path": "/tables/設備/query",
+    "body": {
+      "filters": [
+        {
+          "field": "保管人",
+          "op": "contains",
+          "value": "林"
+        }
+      ]
+    }
+  },
+  "status": 403,
+  "body": {
+    "error": "「保管人」的內容已經遮住，只能顯示，不能拿來查詢、排序、統計或修改。"
+  }
+}

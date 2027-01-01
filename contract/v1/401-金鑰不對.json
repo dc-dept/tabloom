@@ -1,0 +1,12 @@
+{
+  "about": "金鑰不對",
+  "key": "wrong",
+  "request": {
+    "method": "GET",
+    "path": "/tables"
+  },
+  "status": 401,
+  "body": {
+    "error": "金鑰不正確或已經失效。請把金鑰放在 Authorization: Bearer 標頭。"
+  }
+}

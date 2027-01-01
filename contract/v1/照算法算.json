@@ -1,0 +1,17 @@
+{
+  "about": "12 月的合計",
+  "request": {
+    "method": "POST",
+    "path": "/measures/work",
+    "body": {
+      "name": "有效工時",
+      "from": "2026-12-01",
+      "to": "2026-12-31"
+    }
+  },
+  "status": 200,
+  "body": {
+    "value": 9.5,
+    "version": 1
+  }
+}

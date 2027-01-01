@@ -1,0 +1,41 @@
+{
+  "about": "還有下一頁，所以有 nextOffset",
+  "request": {
+    "method": "POST",
+    "path": "/tables/設備/query",
+    "body": {
+      "limit": 2,
+      "fields": [
+        "名稱"
+      ]
+    }
+  },
+  "status": 200,
+  "body": {
+    "notices": [
+      {
+        "table": "設備",
+        "text": "盤點中",
+        "until": "2027-01-31"
+      }
+    ],
+    "total": 3,
+    "nextOffset": 2,
+    "rows": [
+      {
+        "id": "1",
+        "link": "https://tabloom.example.com/#3/%E8%A8%AD%E5%82%99?row=1",
+        "values": {
+          "名稱": "示波器"
+        }
+      },
+      {
+        "id": "2",
+        "link": "https://tabloom.example.com/#3/%E8%A8%AD%E5%82%99?row=2",
+        "values": {
+          "名稱": "恆溫箱"
+        }
+      }
+    ]
+  }
+}
