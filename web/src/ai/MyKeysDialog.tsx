@@ -55,7 +55,7 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
               <span>新增與修改資料<span className="hint">{writable ? '先列出要改什麼，你按「對」才會改；也能提議調整欄位' : '你自己只能檢視，所以它也不能修改'}</span></span></label>
             <label className="toggle"><input type="checkbox" checked={form.create} disabled={!data?.canCreate && !form.create} onChange={(e) => setForm({ ...form, create: e.target.checked })} />
               <span>建立新表<span className="hint">{data && !data.canCreate ? '你自己不能建立新表，所以它也不能' : '新表先是草稿，只有你看得到；你看過再變成正式'}</span></span></label>
-            <Hint>不管怎麼勾，它都不能刪除資料、刪除欄位或調整權限。</Hint>
+            <Hint>不管怎麼勾，它都不能刪除欄位或改同事看得到什麼。刪除資料、改欄位、分享，一律要你看過再按。</Hint>
           </fieldset>
           <TablePicker legend="可以用哪些表格？" tables={tables} picked={form.tables} onChange={(picked) => setForm({ ...form, tables: picked })} hint="之後新增的表格不會自動開放，它自己建立的除外。" />
           {!editing && (
