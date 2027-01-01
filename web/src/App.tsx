@@ -66,6 +66,7 @@ import { AutomatedNote, AutomationDialog } from './notify/AutomationDialog.tsx'
 import { AccountsDialog } from './ai/AccountsDialog.tsx'
 import { ProgramsDialog, useProgramDuties } from './ai/ProgramsDialog.tsx'
 import { MyKeysDialog } from './ai/MyKeysDialog.tsx'
+import { AskDialog } from './ai/Ask.tsx'
 import { ReviewDialog } from './ai/ReviewChange.tsx'
 import { FilesDialog } from './row/Originals.tsx'
 import { AiCells } from './ai/AiCells.tsx'
@@ -298,7 +299,9 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
     if (!outside && !lent) return
     account.openForm(place.db, place.view).then((form) => setGuest({ at: here, form }), (e: Error) => { if (stranger) setNotForm({ at: here, why: e.message }); else setError(e.message) })
   }, [outside, lent, here])
-  const { waiting, used: aiUsed, advised } = useAiChanges(api)
+  const { waiting, written, used: aiUsed, advised } = useAiChanges(api)
+  /** 要我看的：等我決定的，和 AI 直接寫入、我還沒看過的。 */
+  const toSee = useMemo(() => [...waiting, ...written], [waiting, written])
   // AI 建了新表時，左邊的清單也要跟著出現。
   useAiChanged((all) => { if (all.some((c) => c.action === 'create')) void reload() })
 
@@ -326,7 +329,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   // 提醒從左上角打開；記住它的話，處理完再按表格名稱會看到一張空的表。
   useEffect(() => { if (id && table && place.table === table.name && !view?.config.remind && !touring) rememberView(table.name, view?.id) }, [id, table?.name, place.table, view?.id])
   // 從 AI 給的連結來確認時，先收起開著的視窗，寫入後直接看得到結果。
-  useEffect(() => { if (reviewing ?? place.ai ?? place.files) setModal(null) }, [reviewing, place.ai, place.files])
+  useEffect(() => { if (reviewing ?? place.ai ?? place.files ?? place.change) setModal(null) }, [reviewing, place.ai, place.files, place.change])
   // 能建立表格的人第一次進來，先看能得到什麼；從連結打開某張表的人直接看那張表。
   const [skipped, setSkipped] = useState(() => welcomed() || !!place.table)
   const greeting = !!current?.canCreateTables && (!current.tables.length || !skipped) && !pasting && !asking && !relating && !away
@@ -343,7 +346,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const handoff = useHandoff(api, current?.tables, !!database?.owner, { onHeirs: () => { setListOpen(false); setModal('heirs') }, onHanded: () => { setListOpen(false); setModal('handed') }, onTable: (t) => { setListOpen(false); go(id, t) } })
   // 接手時會一起確認，同一張表不列兩件。
   const stopped = quiet.filter((q) => !handoff.handed.some((h) => h.table === q.table))
-  const others = useDuties(api, current, waiting, stopped, handoff.handed, (c) => { setListOpen(false); setReviewing(c.id) }, (r) => { setListOpen(false); go(id, r.table, r.view) },
+  const others = useDuties(api, current, toSee, stopped, handoff.handed, (c) => { setListOpen(false); setReviewing(c.id) }, (r) => { setListOpen(false); go(id, r.table, r.view) },
     (t, row) => { setListOpen(false); location.hash = new URL(linkTo(id!, t, row)).hash }, (n) => { setListOpen(false); setWatched(n) })
   const programs = useProgramDuties(api, () => { setListOpen(false); setModal('programs') })
   const linkDuties = useLinkDuties(api, id)
@@ -420,7 +423,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   /** 導讀走到哪裡；全部走完就沒有了。 */
   const tourAt = useRef<TourAt | null>(null)
   // 從連結來看某一筆、某個畫面的人，先讓他把事情做完；之後回到首頁才帶。
-  const [fetched] = useState(() => !!place.view || place.row !== undefined || place.answer !== undefined || away || !!place.ai)
+  const [fetched] = useState(() => !!place.view || place.row !== undefined || place.answer !== undefined || away || !!place.ai || !!place.change)
   const seeing = !!table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !linking && !measuring && place.together === undefined && !place.bom
   /** 導讀換畫面時不另外留紀錄，按一次「上一頁」就回到原本的地方。 */
   const jump = (hash: string) => { history.replaceState({ tour: true }, '', hash || '#'); dispatchEvent(new HashChangeEvent('hashchange')) }
@@ -641,13 +644,13 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           {structure && <Structure key={`${id} ${structure.table.name}`} db={id!} bom={structure} chosen={place.row} n={place.bom!.n} up={place.bom!.up} />}
           {place.bom && current && !structure && !greeting && !pasting && !asking && !relating && <p className="error" role="alert">這個結構的表格已經改名、刪除，或是你沒有權限看。</p>}
           {place.together !== undefined && current && !together && !greeting && !pasting && !asking && !relating && <p className="error" role="alert">這張表已經改名、刪除，或是你沒有權限看。</p>}
-          {doing && <Todo outcome={outcome} duties={duties} quiet={stopped} waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={listed} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
+          {doing && <Todo outcome={outcome} duties={duties} quiet={stopped} waiting={toSee} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={listed} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
           {linking && <Integrations key={`${id} links`} at={place.links!} database={database!} tables={listed} />}
           {measuring && <Measures key={`measures ${id}`} tables={listed} chosen={place.measure!} onPick={(m) => startMeasures(m)} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => { setPicked(null); setModal('import') }} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }} onPractice={practice && !practicing ? openPractice : undefined}
             onSkip={listed.length ? () => go(id, listed[0]!.name) : null} />}
           <WhoSees db={id!} owner={!!database?.owner} table={table} onInvite={() => { setInviting(undefined); setModal('members') }}>
-          {seeing && <At table={table.name}><TableView elsewhere={(databases ?? []).filter((d) => d.id !== id && d.state === 'active' && d.username !== null && d.access !== 'view' && !d.playground)} onMap={() => setRelating(table.name)} handed={handoff.handed.find((h) => h.table === table.name)} onSaw={() => handoff.saw(table.name)} stale={drafts.find((d) => d.table === table.name)} staging={place.stage !== undefined} quiet={quiet.find((q) => q.table === table.name)} onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}/${place.answer ?? ''}/${asked?.at ?? ''}`} answer={place.answer} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, how) => startPaste(table.name, text, how)} /></At>}
+          {seeing && <At table={table.name}><TableView elsewhere={(databases ?? []).filter((d) => d.id !== id && d.state === 'active' && d.username !== null && d.access !== 'view' && !d.playground)} onMap={() => setRelating(table.name)} handed={handoff.handed.find((h) => h.table === table.name)} onSaw={() => handoff.saw(table.name)} stale={drafts.find((d) => d.table === table.name)} staging={place.stage !== undefined} quiet={quiet.find((q) => q.table === table.name)} onMyAi={() => setModal('myKeys')} waiting={toSee.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}/${place.answer ?? ''}/${asked?.at ?? ''}`} answer={place.answer} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, how) => startPaste(table.name, text, how)} /></At>}
           </WhoSees>
           {!overall && current?.tables.length === 0 && !current.canCreateTables && !pasting && (
             <div className="empty">
@@ -706,9 +709,11 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           onJump={(changed) => { setReviewing(null); if (changed) setImported((n) => n + 1) }}
           onClose={(changed) => { setReviewing(null); if (changed) setImported((n) => n + 1); if (place.ai) go(id, place.table) }}
           onRefused={(done) => { if (doing) setOutcome({ text: done }); else if (table) arrive(id!, table.name, null, done); setImported((n) => n + 1) }}
-          onDone={async (name, undo, done) => { arrive(id!, name, undo, done); await reload(); setImported((n) => n + 1); go(id, name) }} />}
+          onDone={async (name, undo, done, first) => { for (const f of first) recordFor(id!, f.table, { remove: f.ids }); arrive(id!, name, undo, done); await reload(); setImported((n) => n + 1); go(id, name) }} />}
         {current && (modal === 'files' || place.files && !modal) && <FilesDialog key={id} db={id!} canUpload={current.canCreateTables || current.tables.some((t) => t.can.insert || t.can.update || t.can.alter)} onClose={() => { close(); if (place.files) go(id) }}
           onImport={current.canCreateTables || current.tables.some((t) => t.can.insert && t.can.update) ? (file) => { if (place.files) go(id); setPicked({ file, from: null }); setModal('import') } : undefined} />}
+        {current && place.change && <AskDialog key={place.change} ask={place.change} tables={current.tables} onPart={reload} onShare={({ people, access, tables: see, day, key: by }) => { go(id, place.table); setInviting({ emails: people, access, by, ...(see && { see }), ...(day && { day }) }); setModal('members') }} onClose={() => go(id, place.table)}
+          onDone={(name, undo, done) => { arrive(id!, name, undo, done); go(id, name); void reload(); setImported((n) => n + 1) }} />}
         {modal === 'credentials' && (
           <Dialog title="更換我的資料庫帳號" onClose={close}>
             <CredentialsForm database={database!} onSaved={async () => { close(); await reloadDatabases(); await reload() }} />

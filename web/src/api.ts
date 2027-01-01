@@ -289,7 +289,7 @@ export const account = {
   renewKey: (id: string, key: string) => request('POST /databases/:db/keys/:id/token', { db: id, id: key }, {}),
   removeKey: (id: string, key: string) => request('DELETE /databases/:db/keys/:id', { db: id, id: key }),
   myAi: () => request('GET /me/ai'),
-  setMyAi: (on: boolean) => request('PUT /me/ai', {}, { on }),
+  setMyAi: (on: boolean, auto?: boolean) => request('PUT /me/ai', {}, { on, auto }),
   myKeys: (id: string) => request('GET /databases/:db/my-keys', { db: id }),
   addMyKey: (id: string, key: KeySettings, days: number) => changed(request('POST /databases/:db/my-keys', { db: id }, { ...key, days })),
   changeMyKey: (id: string, key: string, to: KeySettings) => request('PUT /databases/:db/my-keys/:id', { db: id, id: key }, to),
@@ -507,9 +507,12 @@ export const databaseApi = (db: string) => {
     assign: (items: { table: string; to: string }[]) => changed(request('PUT /databases/:db/leaving', { db }, { items })),
     /** AI 送來、等本人確認的修改。 */
     aiChanges: (after?: string) => request('GET /databases/:db/ai-changes', { db }, undefined, { query: { after: after || undefined } }),
+    openAsk: (ask: string) => request('POST /databases/:db/ai-asks/open', { db }, { ask }),
     aiChange: (id: string) => request('GET /databases/:db/ai-changes/:id', { db, id }),
     acceptAiChange: (id: string, skip: number[], edit: { row: number; values: Record<string, CellValue> }[]) => changed(request('POST /databases/:db/ai-changes/:id/accept', { db, id }, { skip, edit })),
     retargetAiChange: (id: string, row: number, to: string) => request('POST /databases/:db/ai-changes/:id/retarget', { db, id }, { row, to }),
+    /** 直接寫入的，看過說對。 */
+    sawAiChange: (id: string) => changed(request('POST /databases/:db/ai-changes/:id/seen', { db, id })),
     refuseAiChange: (id: string, rows?: number[]) => changed(request('POST /databases/:db/ai-changes/:id/refuse', { db, id }, { rows })),
     suspects: (table: string) => request('POST /databases/:db/tables/:table/suspects', { db, table }),
     reports: () => request('GET /databases/:db/reports', { db }),

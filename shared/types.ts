@@ -758,10 +758,10 @@ export interface AppConnection { name: string; host: string; port: number; datab
 export interface AccessKey { id: string; name: string; tables: string[]; usedAt: string | null; /** 只開放一部分的表格。 */ limits: MemberLimit[]; /** 以前選過、後來拿掉的表格原本的限制；再選回來時沿用。 */ past: MemberLimit[] }
 
 /** 個人金鑰：能做的是本人的權限，再減去沒勾選的。who 是誰的，只有管理者看別人的時候才有。 */
-export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; usedAt: string | null; expiresAt: string; who?: string }
+export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; auto?: boolean; usedAt: string | null; expiresAt: string; who?: string }
 /** 平台的 AI 和我看到的一樣時的設定：before 是以前選過範圍、還沒改成一樣的，chosen 是那時選的（到期或刪除的是 null）。recent 是 AI 最近查過的表。 */
-export interface MyAi { state: 'same' | 'off' | 'before'; chosen: { database: string; tables: string[] } | null; recent: { database: string; table: string; at: string }[] }
-export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean }
+export interface MyAi { state: 'same' | 'off' | 'before'; /** 一般的表直接寫入；canAuto 是這裡准不准。 */ auto: boolean; canAuto: boolean; chosen: { database: string; tables: string[] } | null; recent: { database: string; table: string; at: string }[] }
+export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean; /** 一般的表直接寫入，不先等本人。 */ auto?: boolean }
 export const KEY_DAYS = [30, 90, 365]
 /** 程式用的金鑰剩這麼多天時提醒。 */
 export const KEY_SOON = 14
@@ -778,9 +778,9 @@ export interface ProgramNews { due: { id: string; name: string; why: 'soon' | 'e
 /** AI 用個人金鑰送來的一次修改。table 是 null 時，那張表已經刪除或看不到了。 */
 export interface KeyChange { id: string; key: string; table: string | null; action: 'insert' | 'update' | 'create'; rows: number; state: 'waiting' | 'done' | 'undone' | 'refused'; at: string; undoable: boolean }
 /** 畫面定時來問的。active 是有沒有還能用的金鑰，沒有就不必一直問；fresh 是上次問過之後，AI 直接改好的。 */
-export interface AiNews { active: boolean; /** AI 改過、建過，或有在等確認的。 */ used: boolean; latest: string; /** 最新的一則建議，變了才需要重新讀。 */ advised: string | null; waiting: KeyChange[]; fresh: KeyChange[] }
+export interface AiNews { active: boolean; /** AI 改過、建過，或有在等確認的。 */ used: boolean; latest: string; /** 最新的一則建議，變了才需要重新讀。 */ advised: string | null; waiting: KeyChange[]; /** AI 直接寫入，本人還沒說對也沒改回去的。 */ written: KeyChange[]; fresh: KeyChange[] }
 /** 等確認的內容。name 是哪一筆，新增的沒有；stale 是送來之後有人改過，確認時會跳過；repeat 是要新增的，表裡已經有一樣的；doubt 是 AI 說哪裡不確定，check 是 tabloom 覺得要留意的，都要本人決定。 */
-export interface KeyPreview { change: KeyChange; fields: string[]; rows: { /** 表裡的哪一筆；要新增的還沒有。 */ id?: string; name: string | null; /** 代號，名稱很像時才分得出是哪一筆。 */ code?: string; stale: boolean; repeat?: boolean; doubt?: string; check?: string; /** AI 抄下的原文，給本人核對。 */ source?: string; /** 依據哪幾份原檔。 */ files?: string[]; edits: FieldEdit[] }[]; /** 用到的原檔；本人自己傳的。 */ files?: { id: string; name: string; picture: boolean; cleared?: true }[]; /** AI 附上的整份原文裡，還沒有對應到任何一筆的句子。 */ missed?: string[] }
+export interface KeyPreview { change: KeyChange; fields: string[]; rows: { /** 表裡的哪一筆；要新增的還沒有。 */ id?: string; name: string | null; /** 代號，名稱很像時才分得出是哪一筆。 */ code?: string; stale: boolean; repeat?: boolean; doubt?: string; check?: string; /** AI 抄下的原文，給本人核對。 */ source?: string; /** 依據哪幾份原檔。 */ files?: string[]; edits: FieldEdit[] }[]; /** 用到的原檔；本人自己傳的。 */ files?: { id: string; name: string; picture: boolean; cleared?: true }[]; /** AI 附上的整份原文裡，還沒有對應到任何一筆的句子。 */ missed?: string[]; /** 一起先新增的，例如新客戶和他的訂單；一起決定，不能只要其中幾筆。 */ first?: { table: string; rows: KeyPreview['rows'] }[] }
 
 /** active 是 false 表示有人在 tabloom 之外移除了限制，對方看得到全部。 */
 export interface MemberLimit extends RowLimit { table: string; active: boolean }
@@ -802,7 +802,7 @@ export interface Row {
 }
 
 /** labels 是連結對象的名稱，用編號查。 */
-export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null> }
+export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null>; /** 連到這一次才要新增的那一筆。 */ fresh?: true }
 /** 整張表最近的一項修改；latest 表示之後沒有人再改過這一格，可以直接改回去。 */
 export interface TableEdit extends FieldEdit { id: string; row: string; name: string | null; at: string; by: string; via: string | null; latest: boolean }
 /** 整張表最近新增、現在還在的一筆。 */

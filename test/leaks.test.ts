@@ -425,8 +425,10 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'DELETE /api/databases/:db/my-keys/:id': () => [[[at.myKey!]]],
   'GET /api/databases/:db/member-keys': () => [[[]]],
   'DELETE /api/databases/:db/member-keys/:id': () => [[[at.myKey!]]],
+  'POST /api/databases/:db/ai-asks/open': () => [[[], { ask: 'x'.repeat(80) }]],
   'GET /api/databases/:db/ai-changes': () => [[[]], [['?after=0']]],
   'GET /api/databases/:db/ai-changes/:id': () => [[[at.waiting!]]],
+  'POST /api/databases/:db/ai-changes/:id/seen': () => [[[at.waiting!]]],
   'POST /api/databases/:db/ai-changes/:id/accept': () => [[[at.waiting!]]],
   'POST /api/databases/:db/ai-changes/:id/retarget': () => ['1', '2', '3', '4', '5'].map((to): Attempt => [[at.waiting!], { row: 0, to }]),
   'POST /api/databases/:db/ai-changes/:id/refuse': () => [[[at.waiting!]]],
@@ -732,6 +734,7 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'POST /api/v1/tables/:table/rows': ['key', { rows: [{ values: [{ field: 'x', value: 'x' }] }] }], 'PATCH /api/v1/tables/:table/rows': ['key', { rows: [{ id: '1', values: [{ field: 'x', value: 'x' }] }] }], 'GET /api/v1/tables/:table/rows/:id': ['key'],
   'POST /api/v1/tables/:table/changes': ['key', { from: '2026-01-01T00:00:00Z' }],
   'GET /api/v1/doubts': ['key'], 'POST /api/v1/tables/:table/suggestions': ['key', { suggestions: [{ item: 'x', do: 'ask', basis: 'x' }] }],
+  'POST /api/v1/tables/:table/fields': ['key', { changes: [{ do: 'add', field: 'x', kind: 'text' }] }], 'POST /api/v1/tables/:table/restore': ['key', {}], 'POST /api/v1/tables/:table/remove': ['key', { ids: ['1'] }], 'POST /api/v1/share': ['key', { people: ['x@example.com'], access: 'view' }],
   'POST /api/v1/answers/check': ['key', { answer: 'x' }], 'POST /api/v1/tell': ['key', { about: 'missing', note: 'x' }],
   'GET /api/v1/measures': ['key'], 'POST /api/v1/measures/work': ['key', { name: 'x' }], 'POST /api/v1/measures/suggest': ['key', { do: 'wrong', name: 'x' }],
   'PUT /api/v1/tables/:table/rows': ['key', { rows: [{ x: 1 }] }], 'DELETE /api/v1/tables/:table/rows': ['key', { keys: ['x'] }], 'PUT /api/v1/tables/:table/stage': ['key', { draft: false }],
@@ -1338,12 +1341,20 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
         for (const id of [at.A!, at.密C!, at.活動!]) await both('update_rows', 'PATCH', `/api/v1/tables/${t}/rows`, t, { rows: [{ id, values: [cell(f, value)] }] }, [t, f, value])
       }
     }
+    for (const f of columns) await both('change_fields', 'POST', `/api/v1/tables/${t}/fields`, t, { changes: [{ do: 'kind', field: f, kind: 'longtext' }] }, [t, f])
+    await both('change_fields', 'POST', `/api/v1/tables/${t}/fields`, t, { changes: [{ do: 'add', field: '連', kind: 'link', linkTable: t }] }, [t])
+    await both('restore_rows', 'POST', `/api/v1/tables/${t}/restore`, t, {}, [t])
+    await both('share_with', 'POST', '/api/v1/share', t, { people: ['fview@example.com'], access: 'view', tables: [t] }, [t])
+    for (const id of [at.A!, at.密C!]) {
+      await both('restore_rows', 'POST', `/api/v1/tables/${t}/restore`, t, { ids: [id] }, [t])
+      await both('remove_rows', 'POST', `/api/v1/tables/${t}/remove`, t, { ids: [id] }, [t])
+    }
     await both('create_table', 'POST', '/api/v1/tables', t, { name: `連${t}`, fields: [{ name: 'x', kind: 'link', linkTable: t }, { name: 'y', kind: 'links', linkTable: t }] }, [t])
     await both('create_table', 'POST', '/api/v1/tables', t, { name: t, fields: [{ name: 'x', kind: 'text' }] }, [t])
   }
   vi.restoreAllMocks()
   expect(found).toEqual([])
-  expect([...worked].toSorted()).toEqual(['check_answer', 'find_files', 'connect_guide', 'prepare_connection', 'list_changes', 'list_doubts', 'list_tables', 'list_measures', 'query_table', 'suggest_measure', 'tell_keeper', 'work_measure', ...(access === 'view' ? [] : ['add_rows', 'open_file', 'update_rows']), ...(access === 'edit' ? ['create_table'] : [])].toSorted())
+  expect([...worked].toSorted()).toEqual(['check_answer', 'find_files', 'connect_guide', 'prepare_connection', 'list_changes', 'list_doubts', 'list_tables', 'list_measures', 'query_table', 'suggest_measure', 'tell_keeper', 'work_measure', ...(access === 'view' ? [] : ['add_rows', 'open_file', 'update_rows', 'remove_rows', 'restore_rows']), ...(access === 'edit' ? ['create_table'] : []), /* 只有「活動」是他建的，才能提議調整欄位。 */ ...(who === 'lcreate' ? ['change_fields'] : [])].toSorted())
   expect(await guarded(who)).toEqual(before)
 }, LONG)
 

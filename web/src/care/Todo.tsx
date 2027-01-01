@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 import { canKeep, type AskedOf, type Attachment, type CellValue, type Change, type Field, type KeyChange, type News, type Reminder, type Row, type Suspect, type Suggestion, type SuspectItem, type Table, type View, type Quiet } from '../../../shared/types.ts'
 import { joins } from '../../../shared/care/missions.ts'
 import { num, reason, whyOf } from '../../../shared/care/suspects.ts'
-import { waitingText } from '../ai/ai.ts'
+import { waitingAct, waitingText } from '../ai/ai.ts'
 import { CHANGED, useApi } from '../api.ts'
 import { ConfirmDialog } from '../ui/dialogs.tsx'
 import { RemoveDialog } from '../row/RemoveDialog.tsx'
@@ -204,7 +204,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
             {/* 有人在等的先，再來是到期的，最後是不急的。 */}
             <ReportLines db={db} tables={tables} reports={said} onOpen={(r) => { location.hash = new URL(linkTo(db, r.table, r.row)).hash }} onDone={(text, undo) => setLast({ text, undo: undo && (async () => { await undo(); setLast({ text: '已改回原本的內容', undo: null }) }) })} />
             {fixes.map((f) => <Line key={f.table} text={<>同事回報「{f.table}」有 {f.count} 筆要改</>} action="看他們說的" onClick={() => onOpen({ table: f.table })} />)}
-            {waiting.map((c) => <Line key={c.id} text={<>{waitingText(c)}</>} action="看過再決定" onClick={() => onReview(c)} />)}
+            {waiting.map((c) => <Line key={c.id} text={<>{waitingText(c)}</>} action={waitingAct(c)} onClick={() => onReview(c)} />)}
             {more.map((d) => <Line key={d.key} text={<>{d.text}</>} action="去看看" onClick={d.open} />)}
             {asked.map((a) => <Line key={a.table} text={<>請確認你自己在「{a.table}」的資料</>} action="去確認" onClick={() => onOpen({ table: a.table })} />)}
             <MissingLines db={db} missing={lacking} onDone={(text, undo) => setLast({ text, undo: async () => { await undo(); setLast({ text: '已放回來', undo: null }) } })} />

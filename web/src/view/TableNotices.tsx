@@ -11,7 +11,7 @@ import { adviceKey, type Group, searchTerms, type Table, type Row, type Change }
 import { dateText } from '../../../shared/row/look.ts'
 import { leftOf, leftText, askText } from '../table/Made.tsx'
 import { GateNote } from '../access/Gate.tsx'
-import { waitingText } from '../ai/ai.ts'
+import { waitingAct, waitingText } from '../ai/ai.ts'
 import { HandedNote } from '../care/Handoff.tsx'
 import { QuietNote, isStale } from '../care/CheckDialog.tsx'
 import { goneText } from './gone.ts'
@@ -140,7 +140,7 @@ export function TableNotices({ parts }: { parts: TableParts }) {
         {mine.length > 0 && (
           <p className="banner" role="status">請確認你在這裡的資料還對不對，有 {mine.length} 筆。<button className="primary" onClick={() => setModal({ type: 'myRows' })}>看我的資料</button></p>
         )}
-        {waiting.map((c) => <p key={c.id} className="tip">{waitingText(c)}。<button className="link" onClick={() => onReview(c)}>看過再決定</button></p>)}
+        {waiting.map((c) => <p key={c.id} className="tip">{waitingText(c)}。<button className="link" onClick={() => onReview(c)}>{waitingAct(c)}</button></p>)}
         {reported.length > 0 && <p className="tip">你回報了「{reported.join('」「')}」，等 {table.ask?.by?.split('@')[0] ?? '維護的人'} 修改。</p>}
         {table.ask && keeper && (
           <p className="tip">正在請每個人確認自己的資料。<button className="link" onClick={() => setModal({ type: 'askPeople' })}>看誰回覆了</button></p>

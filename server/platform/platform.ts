@@ -24,6 +24,8 @@ export interface PlatformOptions {
   expert?: string
   /** 平台的 AI 看得到的和本人一樣，不必再勾選表格；沒有設定時，本人要先選好開放哪些。 */
   sameAccess?: boolean
+  /** 本人可以讓平台的 AI 直接寫入；tabloom 分不出是哪個 AI 來的，所以只有放虛構資料的地方才設。 */
+  autoWrite?: boolean
   /** 平台的 AI 替某個人呼叫時，他的票放在哪個標頭。 */
   userToken: string
   /** 平台給每個請求的編號放在哪個標頭。 */
@@ -59,7 +61,8 @@ export function platformFromEnv(env: Env): PlatformOptions | null {
   if (given.proof !== undefined && (typeof given.proof !== 'string' || !/^\w+$/.test(given.proof))) throw new Error('PLATFORM 的「proof」要是欄位的名稱。')
   if (given.expert !== undefined && (typeof given.expert !== 'string' || !given.expert.trim())) throw new Error('PLATFORM 的「expert」要是助手的名稱；不要用時把這一項拿掉。')
   if (given.sameAccess !== undefined && typeof given.sameAccess !== 'boolean') throw new Error('PLATFORM 的「sameAccess」只能是 true 或 false。')
-  return { ...options, ...(given.proof !== undefined && { proof: given.proof as string }), ...(given.sameAccess === true && { sameAccess: true }), ...(given.expert !== undefined && { expert: (given.expert as string).trim() }), ...(given.groups !== undefined && { groups: given.groups as string }), authority: options.authority.replace(/\/+$/, ''), userToken: options.userToken.toLowerCase(), requestId: options.requestId.toLowerCase(),
+  if (given.autoWrite !== undefined && typeof given.autoWrite !== 'boolean') throw new Error('PLATFORM 的「autoWrite」只能是 true 或 false。')
+  return { ...options, ...(given.autoWrite === true && { autoWrite: true }), ...(given.proof !== undefined && { proof: given.proof as string }), ...(given.sameAccess === true && { sameAccess: true }), ...(given.expert !== undefined && { expert: (given.expert as string).trim() }), ...(given.groups !== undefined && { groups: given.groups as string }), authority: options.authority.replace(/\/+$/, ''), userToken: options.userToken.toLowerCase(), requestId: options.requestId.toLowerCase(),
     // 寫了卻沒有內容時不啟動，免得以為有檢查。
     ...(given.issuer !== undefined && { issuer: variable('issuer') }) }
 }
@@ -86,6 +89,7 @@ export class Platform {
   get launch() { return this.#options.launch }
   get expert() { return this.#options.expert ?? null }
   get sameAccess() { return this.#options.sameAccess === true }
+  get autoWrite() { return this.#options.autoWrite === true }
   get userTokenHeader() { return this.#options.userToken }
 
   /** 平台統計與轉告錯誤時要看的欄位。編號要原樣帶回去。 */
