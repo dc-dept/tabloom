@@ -117,7 +117,7 @@ test('分享：只有管理者可以，送出時誰都還沒加入；已經在�
   expect((await open('owner', link)).body).toEqual({ about: 'share', people: ['bob@example.com'], access: 'view', tables: ['零件'], day: '2099-03-31', until: expect.any(String), key: '我的助理' })
   expect((await open('amy', link)).status).toBe(404)
   const why = async (who: string, input: object) => { const r = await share(who, input); expect(r.isError).toBe(true); return r.content[0].text as string }
-  expect(await why(await key('amy'), { people: ['bob@example.com'] })).toContain('只有加入這個資料庫的人可以管理它')
+  expect(await why(await key('amy'), { people: ['bob@example.com'] })).toContain('只有這個資料庫的負責人可以做這件事')
   expect(await why(token, { people: ['小明'] })).toContain('「小明」不是 email')
   expect(await why(token, { people: ['bob@example.com'], until: '2020-01-01' })).toContain('今天以後')
   expect(await why(token, { people: ['bob@example.com'], tables: ['薪資'] })).toContain('薪資')

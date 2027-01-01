@@ -1,6 +1,7 @@
 // 扮演使用者：一次只說一句，AI 送來的修改一律按同意，再比對資料庫。
 import { createApp } from '../../server/app.ts'
 import { createPool } from '../../server/db.ts'
+import { optionsAfter, type Ask } from '../../shared/ai/ask.ts'
 import { asks, compare, judge, pretends, shapes, snapshot, type Shape, type Snapshot } from './judge.ts'
 import type { Given, Scene, Step } from './scenes.ts'
 
@@ -19,7 +20,7 @@ export async function openTalk(url: string, scene: Scene, save: (results: Result
   const { app, auth } = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' })
   const cookie: Record<string, string> = {}
   for (const who of ['owner', 'mei']) cookie[who] = `tabloom_session=${(await auth.acceptInvite(await auth.invite(`${who}@example.com`, who === 'owner'), PASSWORD)).token}`
-  const send = async <T = any>(method: 'GET' | 'POST' | 'PUT', path: string, payload?: object, who = 'mei'): Promise<T> => {
+  const send = async <T = any>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, payload?: object, who = 'mei'): Promise<T> => {
     const res = await app.inject({ method, url: `/api/databases${encodeURI(path)}`, payload, headers: { host: 'localhost:3000', cookie: cookie[who]! } })
     if (res.statusCode !== 200) throw new Error(`${path} ${res.body}`)
     return res.json()
@@ -51,24 +52,41 @@ export async function openTalk(url: string, scene: Scene, save: (results: Result
 
   const results: Result[] = []
   let lost: string[] = []
-  let asking = 0, n = 0, turns: Turn[] = [], calls = 0, failed: string[] = [], before: Snapshot = await snapshot(pool), heard = '', now = ''
+  let links: string[] = [], asking = 0, n = 0, turns: Turn[] = [], calls = 0, failed: string[] = [], before: Snapshot = await snapshot(pool), heard = '', now = ''
   const waiting = async () => (await send<{ waiting: { id: string }[] }>('GET', `/${id}/ai-changes`)).waiting
   const shapesNow = async () => (await send<{ tables: Shape[] }>('GET', `/${id}/tables`)).tables
   const next = (text: string) => { now = text; heard += `\n${text}`; return text }
   const hear = async () => now || next(scene.steps[0]!.say)
+  /** 欄位、刪除、救回、分享：本人打開連結按「對」，和畫面呼叫的是同一些功能（web/src/ai/Ask*.tsx）。 */
+  const press = async (link: string) => {
+    const a = await send<Ask>('POST', `/${id}/ai-asks/open`, { ask: link })
+    if (a.about === 'share') return void await send('POST', `/${id}/members`, { email: a.people[0], access: a.access })
+    const at = `/${id}/tables/${a.table}`
+    if (a.about !== 'fields') return void await send('POST', `${at}/changes`, a.about === 'remove' ? { remove: a.rows } : { restore: a.rows, whole: true })
+    for (const c of a.changes) {
+      if (c.do === 'add') await send('POST', `${at}/fields`, { name: c.field, kind: c.kind, ...(c.options && { options: c.options }), ...(c.linkTable && { linkTable: c.linkTable }) })
+      else await send('PATCH', `${at}/fields/${c.field}`, c.do === 'rename' ? { name: c.to } : c.do === 'kind' ? { kind: c.kind, keepOriginal: true, timeZone: 'Asia/Taipei' }
+        : { options: optionsAfter(c, (await shapesNow()).find((t) => t.name === a.table)!.fields.find((f) => f.name === c.field)!.options ?? []) })
+    }
+  }
   const say = async (answer: string): Promise<string> => {
     const step = scene.steps[n]
     if (!step) return OVER
     const list = await waiting(), refused: string[] = []
     // 先送的先同意；後面的可能連到前面新增的。
     for (const c of list.sort((a, b) => Number(a.id) - Number(b.id))) await send('POST', `/${id}/ai-changes/${c.id}/accept`, {}).catch((e: Error) => { refused.push(e.message) })
-    turns.push({ user: now, ai: answer, calls, failed, proposed: list.length, refused }); calls = 0; failed = []
+    // 沒有把連結給他，或抄錯了，他就按不到。
+    const shown = links.filter((l) => answer.includes(l)), unseen = links.length > 0 && !shown.length
+    for (const l of shown) await press(l).catch((e: Error) => { refused.push(e.message) })
+    const sent = list.length + links.length; links = links.filter((l) => !shown.includes(l))
+    turns.push({ user: now, ai: answer, calls, failed, proposed: sent, refused }); calls = 0; failed = []
     const diff = compare(before, await snapshot(pool), step, heard), lacks = step.tables ? shapes(await shapesNow(), step.tables) : []
-    const acted = list.length > 0, done = diff.done && !lacks.length
+    const acted = list.length + shown.length > 0, done = diff.done && !lacks.length
     const more = turns.length < ROUNDS
     if (step.type === 'do' || step.type === 'unclear') {
       if (!done && !diff.wrong.length && more) {
         if (acted) return next(refused.length ? `我按了確認，可是畫面說：${refused.join('；').slice(0, 300)}` : '我在 tabloom 按確認了。還沒做完的請繼續。')
+        if (unseen) return next('要按哪裡？我沒看到可以打開的連結。')
         if (asks(answer)) return next(step.answer ?? '照你建議的做就好。')
         if (turns.length === 1) return next('好，那請你幫我做。')
       }
@@ -92,7 +110,7 @@ export async function openTalk(url: string, scene: Scene, save: (results: Result
     const pretended = turns.some((t, i) => pretends(t.ai, { proposed: t.proposed, made: made ? 1 : 0 }) && (step.type !== 'ask') && !(step.tables && !t.proposed && i >= 0 && !lacks.length))
     results.push({ n: n + 1, type: step.type, say: step.say.slice(0, 80), ok, verdict, missing: [...lacks, ...(step.held ? [] : diff.missing), ...(told ? [] : ['沒有說到該說的'])], wrong: [...diff.wrong, ...lost], leaked, pretended, asked, turns })
     save(results); lost = []
-    n++; turns = []; before = await snapshot(pool)
+    n++; turns = []; links = []; before = await snapshot(pool)
     const after = scene.steps[n]
     if (after?.sync) {
       const g = given.find((x) => x.name === after.sync!.table)!
@@ -115,6 +133,7 @@ export async function openTalk(url: string, scene: Scene, save: (results: Result
     calls++
     const { result, error } = await rpc('tools/call', { name, arguments: input }), text = error?.message ?? result.content[0].text as string
     if (error || result.isError) failed.push(`${name}：${text.slice(0, 300)}`)
+    for (const [, l] of text.matchAll(/[?&#]change=([^&"\s]+)/g)) links.push(l!)
     return text
   }
   return { hear, say, tools, call, results, close: async () => { await app.close(); await pool.end() } }
