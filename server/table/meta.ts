@@ -13,6 +13,7 @@ import { outdate } from '../access/past.ts'
 import { USES, type TableUse } from '../care/idle.ts'
 import type { MaskReader } from '../access/masks.ts'
 import { followPlans, planKept } from './plans.ts'
+import type { Tidied } from '../../shared/table/tidied.ts'
 import type { Projection } from '../../shared/table/project.ts'
 
 /** 從範本建立的表都這樣開頭，沒有另外分組時自動收在一起。 */
@@ -854,6 +855,12 @@ export class Meta {
 
   /** 記下哪幾筆是範本的範例。 */
   async saveSample(table: string, sample: Sample) { await this.#saveBase(table, { sample }) }
+
+  /** 系統自己整理寬表做到哪裡（tidyWide.ts）。 */
+  async tidied(table: string) { return (await this.#base(table))?.tidied }
+  async saveTidied(table: string, tidied: Tidied) { await this.#saveBase(table, { tidied }) }
+  /** 欄位重新建立時，從哪個編號換成哪個；新的接在後面。 */
+  async saveRelaid(table: string, moved: [number, number][]) { await this.#saveBase(table, { relaid: [...(await this.#base(table))?.relaid ?? [], ...moved] }) }
 
   /** 標成已經刪除；null 是救回來。會新增資料到這張表的自動化跟著停下、恢復。 */
   async saveDeleted(table: string, deleted: Deleted | null) {
