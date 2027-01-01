@@ -154,7 +154,6 @@ function rulesOf(t: Table) {
   return rules.length ? { rules } : {}
 }
 
-const UNLISTED = '這裡只有開放給他看的表格與欄位。沒有列出的，可能是沒有記錄，也可能是沒有開放，這裡分不出來；他問到時兩種可能都要說，不要說成沒有這張表或沒有這個欄位。'
 export async function listTables({ cat, link, write, toFill, self }: Reader) {
   const kinds = new Set<FieldKind>()
   // 封存的不列出來，但知道名稱的仍然查得到。
@@ -177,8 +176,7 @@ export async function listTables({ cat, link, write, toFill, self }: Reader) {
     ...setsOf(t), ...rulesOf(t),
   }))
   for (const t of tables) { const list = await toFill?.(cat.table(t.name)); if (list?.length) t.toFill = list }
-  // 每個人都看到同一句：說得比較仔細，就會知道有沒有看不到的。
-  return { note: UNLISTED, tables, filterOps: Object.fromEntries([...kinds].map((k) => [k, opsFor(k)])) }
+  return { tables, filterOps: Object.fromEntries([...kinds].map((k) => [k, opsFor(k)])) }
 }
 
 export interface DataQuery {
@@ -691,6 +689,8 @@ export async function tablesFor(c: Caller): Promise<object> {
   return { ...(skills.length && { skills }), ...found }
 }
 
+/** 只給 AI，其他系統的回應不變。每個人都看到同一句：說得比較仔細，就會知道有沒有看不到的。 */
+const UNLISTED = '這裡只有開放給他看的表格與欄位。沒有列出的，可能是沒有記錄，也可能是沒有開放，這裡分不出來；他問到時兩種可能都要說，不要說成沒有這張表或沒有這個欄位。'
 const WAITS = '每次都先請本人在 tabloom 確認才寫入：state 是 waiting 表示還沒寫入，請把 link 給他，按一下「對」就會寫入。'
 /** 對話前面說過的狀態可能已經改了，所以把剛改好的現況附在結果最後。 */
 const withLately = async (c: Caller, result: object) => {
@@ -700,7 +700,7 @@ const withLately = async (c: Caller, result: object) => {
 export interface Tool { name: string; title: string; description: string; inputSchema: object; accepts?: object; needs?: 'write' | 'create' | 'history' | 'tell' | 'sort' | 'connect' | 'files' | 'skills'; /** 和表格無關，不必說是哪一個資料庫。 */ apart?: true; run: (c: Caller, args: never) => Promise<object> }
 export const TOOLS: Tool[] = [
   { name: 'list_tables', title: '有哪些表格與欄位', description: '列出可以查的表格、每個欄位的意思、類型與選項；sets 是平常寫在同一格的幾欄，rules 是這張表的標準，例如什麼叫「超過規格」。不知道有哪些資料、該用哪張表或欄位叫什麼時使用，查詢與修改前先看一次；不會改資料。沒有參數。' + PARTLY,
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false }, /* 有些平台會替沒有參數的工具補一個占位的；不影響結果，不必因此拒絕。 */ accepts: { type: 'object' }, run: tablesFor },
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }, /* 有些平台會替沒有參數的工具補一個占位的；不影響結果，不必因此拒絕。 */ accepts: { type: 'object' }, run: async (c) => (c.closed ? tablesFor(c) : { note: UNLISTED, ...await tablesFor(c) }) },
   { name: 'query_table', title: '查詢表格', description: '依條件、文字找出一張表裡的資料，也可以排序、加總，用 groupBy 算每一組各多少，用 days 算相差幾天，用 related 找從來沒有的（例如從沒維修過的設備）；用 structure 把一層連一層的資料展開到最底層、算每一種總共要幾個，或反查用在哪裡（例如成品由哪些零件組成）。回傳的 summary 說明查的是什麼、共幾筆、這次列出幾筆，回答前先確認它和問題相同。',
     inputSchema: withTable(input), accepts: withTable(accepts),
     run: async (c, { table, ...q }: DataQuery & { table: string }) => withLately(c, await c.read((r) => queryTable(r, table, q, true))) },
