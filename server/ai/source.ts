@@ -35,7 +35,7 @@ const ownerText = (owner: string | undefined) => (owner ? `負責的 ${owner}` :
 export const tablesBehind = ({ cat }: Reader, table: Table, fields: Field[]) => [...new Set(fields.flatMap((f) => [
   f.rollup?.table, f.cell?.table, f.lookup && table.fields.find((x) => x.name === f.lookup!.link)?.linkTable]))].flatMap((name) => cat.tables.find((t) => t.name === name) ?? [])
 
-export async function sourceOf({ care, link, self }: Reader, table: Table, notices: { table: string; text: string; until: string; useInstead?: string }[]): Promise<Source> {
+export async function sourceOf({ care, link, self }: Reader, table: Table, notices: { table: string; text: string; until: string; useInstead?: string }[], /** 問的那段時間有哪幾個月沒有記。 */ gaps: string[] = []): Promise<Source> {
   const { who: keeper, at, outside, made } = await care(table), who = keeper && keeper === self ? SELF : keeper
   const { check } = table, late = overdue(table)
   const cautions = [
@@ -43,6 +43,7 @@ export async function sourceOf({ care, link, self }: Reader, table: Table, notic
     ...notices.filter((n) => n.table === table.name).map((n) => `維護的人貼了告示（到 ${n.until}）：${n.text}${n.useInstead ? `，請改看「${n.useInstead}」` : ''}`),
     ...(late ? [check!.at ? `約定每 ${check!.every} 天確認一次，上次確認是 ${dayOf(check!.at)}，已經過期，內容可能太舊` : `約定每 ${check!.every} 天確認一次，但還沒有人確認過內容`] : []),
     ...(table.limit ? ['只看得到這張表的一部分，數字只算看得到的，也看不出最後更新的時間'] : []),
+    ...gaps,
     ...(outside && at ? ['有別的程式直接寫入，更新時間只算在 tabloom 裡改的'] : []),
     ...(table.sampled ? ['這張表是從範本建立的，裡面可能還有編造的範例'] : []),
   ]
@@ -56,7 +57,8 @@ export async function sourceOf({ care, link, self }: Reader, table: Table, notic
 }
 
 /** 沒有查到時怎麼說。有看不到的資料時不能說成沒有，而且不能透露到底有沒有。 */
-export function nothing(table: Table, source: Source) {
+export function nothing(table: Table, source: Source, /** 那段時間整張表都沒有紀錄。 */ unrecorded = false) {
+  if (unrecorded && !table.limit) return { reason: 'none', say: `「${table.name}」這段時間沒有任何紀錄，是沒有記，不能說成 0 或沒有發生。${source.owner === SELF ? '這張表是你負責的，少了可以直接補上' : `要確認請問${ownerText(source.owner)}`}。` }
   return table.limit
     ? { reason: 'maybe_not_visible', say: `在看得到的範圍裡沒有查到。這裡只看得到「${table.name}」的一部分，所以不能說沒有這筆資料；${source.owner === SELF ? '要確認請到 tabloom 打開這張表看' : `要確認請問${ownerText(source.owner)}`}。` }
     : { reason: 'none', say: `「${table.name}」的每一筆都查過，沒有符合這些條件的。${source.owner === SELF ? '這張表是你負責的，少了可以直接補上' : `覺得應該要有的話，請問${ownerText(source.owner)}`}。` }
