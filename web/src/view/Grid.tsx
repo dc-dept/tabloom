@@ -8,7 +8,7 @@ import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo,
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../../shared/import/csv.ts'
 import { isRoom } from '../row/amount.ts'
-import { canBeUnique, canGate, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../../shared/types.ts'
+import { canBeUnique, canGate, canSeal, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../../shared/types.ts'
 import { useWaitingCells, WaitingMark } from '../access/Gate.tsx'
 import { MadeMark } from '../table/Made.tsx'
 import { canProject } from '../../../shared/table/project.ts'
@@ -155,6 +155,7 @@ interface Props {
   onNote: ((field: Field) => void) | null
   /** 改這一欄要先經過同意；不是管理者時是 null。 */
   onGate: ((field: Field) => void) | null
+  onSeal: ((field: Field) => void) | null
   /** 用這一欄拆成另一張表；不能拆時是 null。 */
   onConnect: ((field: Field) => void) | null
   /** 從另一張表挑的欄位改回自己打字；不能調整欄位時是 null。 */
@@ -200,7 +201,7 @@ const PINNED = 160, LEADS_ROOM = 230
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onRange, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onError, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onBring, onTellField, onDeleteField, onSort, onReplace, onPart, onMade, onHowMade, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onGate, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh, aim, aimField }: Props) {
+export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onRange, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onError, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onBring, onTellField, onDeleteField, onSort, onReplace, onPart, onMade, onHowMade, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onGate, onSeal, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh, aim, aimField }: Props) {
   const whoSees = useWhoSees()
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
@@ -666,7 +667,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
   const fit = (f: Field, c: number) => {
     const texts = grid.current!.querySelectorAll(`tbody tr:not(.new-row) [data-cell$="-${c}"] > :first-child${across?.part(f) ? '' : `, thead th[data-field="${CSS.escape(f.name)}"] .ellipsis`}`)
     const measure = document.createRange()
-    setWidth(f, (across?.part(f) ? 8 : 28) + Math.max(24, ...[...texts].map((el) => { measure.selectNodeContents(el); return measure.getBoundingClientRect().width + (el.closest('th') ? 43 : 12) })))
+    setWidth(f, (across?.part(f) ? 8 : 28) + Math.max(24, ...[...texts].map((el) => { measure.selectNodeContents(el); return measure.getBoundingClientRect().width + (el.closest('th') ? f.sealed ? 74 : 43 : 12) })))
   }
   /** 右邊界在畫面外時，捲過去才看得出已經變寬。 */
   const show = (f: Field) => setTimeout(() => grid.current?.querySelector(`thead th[data-field="${CSS.escape(f.name)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), 50)
@@ -931,6 +932,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
                   {across?.above(f) ? <span className="two-heads"><small>{across.above(f)!.text}</small><span className="ellipsis">{across.above(f)!.own}</span></span> : onlyText(f) ? <span className="two-heads" data-only><span className="ellipsis">{f.name}</span><small>{onlyText(f)}</small></span> : <span className="ellipsis">{across?.head(f) ?? f.name}</span>}
                   {f.note && <span className="noted" aria-hidden>ⓘ</span>}
                   {table.gate?.fields.includes(f.name) && <span className="gated" role="img" aria-label="修改要先經過同意" title="修改要先經過同意" />}
+                  {f.sealed && <span className="sealed" title="不給其他系統與 AI">機密</span>}
                   {!across && <span className="caret" aria-hidden>▾</span>}
                 </button>
                 {c === lastPin && passed.length > 0 && (
@@ -989,6 +991,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
             {onHowMade && f.ai && item('這幾欄怎麼填', onHowMade)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
             {onGate && !f.readonly && canGate(f) && item('修改要先經過同意', onGate)}
+            {onSeal && canSeal(f) && f.sealed !== 'made' && item(f.sealed ? '取消機密' : '標成機密', onSeal, f.sealed ? '現在不給其他系統與 AI' : '不給其他系統與 AI')}
             {onNote && !isBorrowed(f) && !f.primaryKey && f.kind !== 'masked' && item(f.note ? '修改說明' : '寫說明', onNote)}
             {onConnect && canConnect(f) && item('改成從另一張表挑選', onConnect)}
             {onRelease && (f.kind === 'link' || f.kind === 'links') && !f.readonly && !f.lookup && !f.primaryKey && item('改回自己打字', onRelease)}

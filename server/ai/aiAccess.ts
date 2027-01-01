@@ -66,6 +66,12 @@ export function everywhere(places: Place[], one: (database: string) => Caller, o
       throw new UserError(named.length ? `有好幾個資料庫都叫「${database}」，database 請改寫代號：${named.map((p) => p.id).join('、')}。` : `沒有「${database}」這個資料庫，或你看不到它。可以寫的有：${said(places.map((p) => p.name))}。`, named.length ? 400 : 404)
     }
     if (!several) return pick(places[0]!)
+    const { skill } = (input ?? {}) as { skill?: unknown }
+    if (typeof skill === 'string') {
+      const has = (await each((c) => c.skills!.list())).found.filter((f) => f.value.some((s) => (s as { skill: string }).skill === skill))
+      if (has.length > 1) throw new UserError(`「${skill}」在好幾個資料庫都有，請加上 database：${said(has.map((h) => h.p.name))}。`)
+      return pick(has[0]?.p ?? places[0]!)
+    }
     const tables = tablesIn(input), checking = 'answer' in ((input ?? {}) as object)
     if (!tables.length) {
       if (checking) return pick(places[0]!)
@@ -95,7 +101,9 @@ export function everywhere(places: Place[], one: (database: string) => Caller, o
     const { found, failed } = await each(async (c) => await c.measures!.list() as { measures: object[]; myWords?: object[] })
     return { measures: found.flatMap(({ p, value }) => value.measures.map((m) => ({ ...(several && { database: places.some((x) => x !== p && x.name === p.name) ? p.id : p.name }), ...m }))), ...(found.some((f) => f.value.myWords) && { myWords: found.flatMap((f) => f.value.myWords ?? []) }), ...(failed.length && { message: `${said(failed)}現在連不上，沒有列出來。回答時要說出來。` }) }
   } }
-  return { can: nowhere.can, platform: true, personal: true, spans: true, list, at, measures,
+  const skills: Caller['skills'] = { use: async (i) => (await at(i)).skills!.use(i), write: async (i) => (await at({})).skills!.write(i), list: async () =>
+    (await each((c) => c.skills!.list())).found.flatMap(({ p, value }) => value.map((s) => ({ ...(several && { database: places.some((x) => x !== p && x.name === p.name) ? p.id : p.name }), ...s }))) }
+  return { can: nowhere.can, platform: true, personal: true, spans: true, list, at, measures, skills,
     read: async (run) => (await at({})).read(run),
     save: async (table, ...rest) => (await at({ table })).save(table, ...rest), create: async (input) => (await at({})).create(input), reshape: async (table, changes) => (await at({ table })).reshape(table, changes), share: async (input) => (await at(input.tables?.[0] === undefined ? {} : { table: input.tables[0] })).share(input), remove: async (table, ids) => (await at({ table })).remove(table, ids), rescue: async (table, ids) => (await at({ table })).rescue(table, ids), doubts: async (table) => (await at({ table })).doubts(table), advise: async (table, list) => (await at({ table })).advise(table, list), tell: async (input) => (await at(input)).tell(input), files: { find: async (input) => (await at({})).files!.find(input), open: async (input) => (await at(input)).files!.open(input) }, changes: async (table, q) => (await at({ table })).changes(table, q) }
 }

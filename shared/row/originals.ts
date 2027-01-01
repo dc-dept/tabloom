@@ -39,7 +39,7 @@ export interface Found {
   rows: { table: string; id: string }[]
 }
 /** 一筆資料當初是從哪份檔案來的。 */
-export interface Basis { id: string; name: string; at: string; by: string | null; quote: string | null; whole: boolean; cleared?: true }
+export interface Basis { id: string; name: string; at: string; by: string | null; quote: string | null; whole: boolean; /** 是圖，而且打得開。 */ picture?: true; cleared?: true }
 
 export const kindOfFile = (name: string): OriginalKind =>
   /\.(png|jpe?g|gif|webp)$/i.test(name) ? 'picture' : /\.(xlsx|xlsm|xls|ods|csv|tsv)$/i.test(name) ? 'sheet' : /\.(pdf|docx|pptx|txt|md|html?|eml|log|json)$/i.test(name) ? 'words' : 'other'

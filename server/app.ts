@@ -60,8 +60,10 @@ import { signRoutes } from './row/signRoutes.ts'
 import { handoffRoutes } from './care/handoffRoutes.ts'
 import { confirmRoutes } from './notify/confirmRoutes.ts'
 import { gateRoutes } from './access/gateRoutes.ts'
+import { sealRoutes } from './access/sealRoutes.ts'
 import { missingRoutes } from './ai/missingRoutes.ts'
 import { measureRoutes } from './measure/measureRoutes.ts'
+import { skillRoutes } from './ai/skillRoutes.ts'
 import { commentRoutes } from './notify/commentRoutes.ts'
 import { formRoutes } from './view/formRoutes.ts'
 import { deliveryRoutes } from './notify/deliveryRoutes.ts'
@@ -77,8 +79,8 @@ const ROUTES = [
   outsideRoutes, signInRoutes, hostedRoutes, peopleRoutes, orgRoutes, reviewRoutes, usageRoutes, feedbackRoutes, sproutRoutes, databaseRoutes,
   playgroundRoutes, orderRoutes, memberRoutes, sharingRoutes, accountRoutes, automationRoutes, tableRoutes, stageRoutes, templateRoutes, practiceRoutes, careRoutes,
   fieldRoutes, projectionRoutes, reshapeRoutes, watchRoutes, ruleRoutes, rowRoutes, askRoutes, viewRoutes, changeRoutes, keyRoutes, programRoutes, integrationRoutes,
-  fileRoutes, originalRoutes, wideRoutes, importRoutes, historyRoutes, familyRoutes, bomRoutes, pinRoutes, acrossRoutes, signRoutes, handoffRoutes, confirmRoutes, gateRoutes,
-  missingRoutes, measureRoutes, commentRoutes, formRoutes, deliveryRoutes,
+  fileRoutes, originalRoutes, wideRoutes, importRoutes, historyRoutes, familyRoutes, bomRoutes, pinRoutes, acrossRoutes, signRoutes, handoffRoutes, confirmRoutes, gateRoutes, sealRoutes,
+  missingRoutes, measureRoutes, skillRoutes, commentRoutes, formRoutes, deliveryRoutes,
 ]
 
 export async function createApp(options: AppOptions) {

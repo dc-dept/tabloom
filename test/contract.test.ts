@@ -12,12 +12,12 @@ const SCHEMA = 'tabloom_contract_test', HOME = 'https://tabloom.example.com'
 const { hostname, port, pathname, username, password } = new URL(TEST_URL)
 const DIR = new URL('../contract/v1/', import.meta.url)
 
-interface Example { about: string; key?: 'wrong' | 'busy' | 'expired' | 'part' | 'more'; request: { method: 'GET' | 'POST'; path: string; body?: object }; status: number; headers?: Record<string, string>; body: unknown }
+interface Example { about: string; key?: 'wrong' | 'busy' | 'expired' | 'part' | 'more' | 'lists'; request: { method: 'GET' | 'POST'; path: string; body?: object }; status: number; headers?: Record<string, string>; body: unknown }
 const examples = Object.fromEntries(readdirSync(DIR).filter((f) => f.endsWith('.json')).map((f) => [f.slice(0, -5), JSON.parse(readFileSync(new URL(f, DIR), 'utf8')) as Example]))
 
 let made: Awaited<ReturnType<typeof createApp>>, db = '', cookie = '', until = ''
 /** 各種金鑰；沒有寫的用 main。 */
-const keys = { main: '', wrong: 'tabloom_wrong', busy: '', expired: '', part: '', more: '' }
+const keys = { main: '', wrong: 'tabloom_wrong', busy: '', expired: '', part: '', more: '', lists: '' }
 const at = (...parts: string[]) => ['/api/databases', db, ...parts.map(encodeURIComponent)].join('/')
 async function ok<T = any>(method: 'POST' | 'PUT' | 'GET', url: string, payload?: object): Promise<T> {
   const res = await made.app.inject({ method, url, payload, headers: { host: 'tabloom.example.com', cookie } })
@@ -43,6 +43,8 @@ beforeAll(async () => {
     create table "很多筆" (id int primary key, "名稱" text);
     create table "沒有主鍵" ("名稱" text);
     create table "沒有開放" (id int primary key, "名稱" text);
+    create table "報價" (id bigint generated always as identity primary key, "單號" text, "部門" text, "成本" numeric, "底價" numeric);
+    insert into "報價" ("單號", "部門", "成本", "底價") values ('Q-1', '業務', 60, 50), ('Q-2', '研發', 90, 80);
     insert into "地點" ("名稱") values ('一號實驗室'), ('二號實驗室');
     insert into "設備" ("名稱", "數量", "校驗日", "在用", "序號", "地點", "保管人", "採購價", "備註") values
       ('示波器', 2, '2027-03-01', true, 1001, 1, '林小安', 120000, null),
@@ -81,9 +83,20 @@ beforeAll(async () => {
   keys.part = (await open('只看北組', ['工時紀錄', '報名', '課程'], { 報名: { match: 'all', filters: [{ field: '人數', op: 'lt', value: '10' }] }, 工時紀錄: { match: 'all', filters: [{ field: '小組', op: 'is', value: '北組' }] } })).token
   keys.more = (await open('測試結果', ['測試紀錄'])).token
   await pool.query(`update tabloom.keys set expires_at = '2099-01-01T00:00:00Z' where name = '測試結果'`)
+  // 名單：小安只看得到業務的，小文看不到成本；底價是機密。
+  const people: Record<string, object> = { 1001: { match: 'all', filters: [{ field: '部門', op: 'is', value: '業務' }] }, 1002: { match: 'all', filters: [], columns: { 成本: 'hide' } }, 1003: {} }
+  for (const [sub, limit] of Object.entries(people)) {
+    const email = `p${sub}@example.com`
+    await made.auth.acceptInvite(await made.auth.invite(email, false), 'correct horse battery')
+    const { rows: [u] } = await pool.query<{ id: string }>(`update tabloom.users set oidc_issuer = 'https://sso.example.com', oidc_subject = $2 where email = $1 returning id::text`, [email, sub])
+    await ok('POST', at('members'), { email, access: 'view' })
+    if (Object.keys(limit).length) await ok('PUT', at('members', u!.id, 'limits', '報價'), limit)
+  }
+  await ok('PUT', at('tables', '報價', 'fields', '底價', 'sealed'), { sealed: true })
+  keys.lists = (await open('附名單', ['報價'])).token
 })
 afterAll(async () => {
-  for (const r of (await pool.query<{ username: string }>('select username from tabloom.keys').catch(() => ({ rows: [] }))).rows) await dropRole(pool, r.username, true)
+  for (const r of (await pool.query<{ username: string }>('select username from tabloom.keys union select username from tabloom.members where username like \'tabloom\\_%\'').catch(() => ({ rows: [] }))).rows) await dropRole(pool, r.username, true)
   await made?.app.close()
   await pool.query(`drop schema if exists ${SCHEMA} cascade`)
   await pool.end()
@@ -92,7 +105,7 @@ afterAll(async () => {
 /** 沒有設定、沒有發生時就不該出現的。回應裡有、範例沒有，也算不一樣。 */
 const ONLY_WHEN = ['nextOffset', 'notices', 'sets', 'rules', 'options', 'alsoCalled', 'cannot', 'partial', 'groups', 'groupCount', 'mustSay', 'keyExpires']
 /** 給人看的說明：約定只保證有，文字會改。 */
-const WORDS = ['error', 'how', 'when', 'cannot', 'partial', 'mustSay']
+const WORDS = ['problems', 'confidentialNote', 'error', 'how', 'when', 'cannot', 'partial', 'mustSay']
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const said = (v: unknown) => (Array.isArray(v) ? v.length > 0 && v.every((x) => typeof x === 'string' && x) : typeof v === 'string' && !!v)
 /** 只留下約定保證的：範例有寫的、不該出現卻出現的，以及一筆裡的每一欄。多出來的別的內容，對方本來就要能略過。 */
@@ -102,11 +115,19 @@ function kept(example: unknown, actual: unknown, key = ''): unknown {
   if (!isObject(example) || !isObject(actual)) return actual
   return Object.fromEntries(Object.entries(actual).filter(([k]) => key === 'values' || k in example || ONLY_WHEN.includes(k)).map(([k, v]) => [k, kept(example[k], v, k)]))
 }
-/** 每次執行都不同的換成範例的寫法：資料庫編號、告示的最後一天。 */
-const steady = (body: unknown) => JSON.parse(JSON.stringify(body).replaceAll(`${HOME}/#${db}`, `${HOME}/#3`).replaceAll(until, '2027-01-31')) as unknown
+/** 名單與版本的編號照出現的順序換成「名單 1」「版本」；同一個編號仍然是同一個。 */
+function named(body: unknown) {
+  const text = JSON.stringify(body), version = /"version":"([\w-]+)"/.exec(text)?.[1]
+  const lists = [...new Set([...text.matchAll(/"(?:whole|list)":"([\w-]+)"|"([\w-]+)":\{"people"/g)].map((m) => m[1] ?? m[2]!))]
+  return lists.reduce((t, id, i) => t.replaceAll(`"${id}"`, `"名單 ${i + 1}"`), version ? text.replace(`"${version}"`, '"版本"') : text)
+}
+/** 每次執行都不同的換成範例的寫法：資料庫編號、告示的最後一天、名單的編號。 */
+const steady = (body: unknown) => JSON.parse(named(body).replaceAll(`${HOME}/#${db}`, `${HOME}/#3`).replaceAll(until, '2027-01-31')) as unknown
 
 async function call(e: Example, app = made.app) {
-  const res = await v1(e.request.path, e.request.body, keys[e.key ?? 'main'], app, e.request.method), body = steady(res.body)
+  // 回報的日期只收最近幾天的，所以換成今天。
+  const sent = e.request.body && 'day' in e.request.body ? { ...e.request.body, day: new Date().toISOString().slice(0, 10) } : e.request.body
+  const res = await v1(e.request.path, sent, keys[e.key ?? 'main'], app, e.request.method), body = steady(res.body)
   expect({ status: res.status, headers: Object.fromEntries(Object.keys(e.headers ?? {}).map((h) => [h, res.headers[h]])), body: kept(e.body, body) }).toEqual({ status: e.status, headers: e.headers ?? {}, body: e.body })
 }
 

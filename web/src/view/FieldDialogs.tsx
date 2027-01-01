@@ -49,6 +49,7 @@ export function FieldDialogs({ parts }: { parts: TableParts }) {
         onNote={table.can.alter && modal.field && !modal.field.primaryKey ? (field) => setModal({ type: 'notes', field }) : null}
         onLook={shared ? (field) => setModal({ type: 'look', field }) : null}
         onGate={gateable ? (field) => setModal({ type: 'gate', field }) : null}
+        onSeal={gateable && !tables.some((t) => t.fields.some((f) => f.cell?.table === table.name)) ? (field) => setModal({ type: 'seal', field }) : null}
         onYear={(detail, rest) => { setModal(null); addYear(table.fields.find((f) => f.cell?.table === detail && f.cell.value === rest[0]!.value)!, rest) }}
         onTidied={(field, tidied, many) => { (async () => {
           const to = new Map(tidied.map((t) => [t.from.trim().toLowerCase(), t.to]))
@@ -122,7 +123,7 @@ export function FieldDialogs({ parts }: { parts: TableParts }) {
       {modal?.type === 'fields' && (
         <Dialog title={`「${table.name}」的欄位`} onClose={() => setModal(null)}>
           <ul className="field-list">{table.fields.filter((f) => !f.primaryKey && f.kind !== 'masked').map((f) => (
-            <li key={f.name}><span className="ellipsis">{f.name}</span>
+            <li key={f.name}><span className="ellipsis">{f.name}{f.sealed && <span className="sealed">機密</span>}</span>
               <button aria-label={`修改「${f.name}」`} onClick={() => setModal({ type: 'field', field: table.fields.find((x) => x.name === (f.lookup?.link ?? f.name))! })}>修改</button>
               {whoSees && closable(table).includes(f) && <button aria-label={`誰看得到「${f.name}」`} onClick={() => { setModal(null); whoSees(f.name) }}>誰看得到</button>}
               {!f.lookup && (!f.readonly || !!f.formula || !!f.rollup) && <><button aria-label={`通知同事「${f.name}」要拿掉`} onClick={() => setModal({ type: 'field', field: f, remove: true, tell: true })}>先通知</button><button aria-label={`刪除「${f.name}」`} onClick={() => setModal({ type: 'field', field: f, remove: true })}>刪除…</button></>}</li>

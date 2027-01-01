@@ -87,7 +87,7 @@ const tileFields = (tables: Seen, t: Tile, keep: 'seen' | 'unseen') => {
 export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
   const seen = (name: string) => !unseen(name), shown = (name: string) => !absent(name)
-  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, sets, timeline, tiles, anyone, keeper: _keeper, across, wide, search, ...rest } = config
+  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, sets, sealed: _, timeline, tiles, anyone, keeper: _keeper, across, wide, search, ...rest } = config
   const [outer, inner] = [group, subgroup].filter((name) => name !== undefined && seen(name))
   return {
     ...withFilters(rest, rest.filters.filter((f) => !blind(f))),
@@ -224,6 +224,10 @@ export type SavedField = { kind: Exclude<SavedKind, 'formula' | 'lookup' | 'roll
   | { kind: 'links'; options: { via: string; was?: number } }
   | { kind: 'cell'; options: Cell }
 
+/** 標成機密的欄位，直接連資料庫的帳號一樣讀不到；寫成和其他限制相同的樣子。 */
+const HAS_SEALED = `jsonb_array_length(coalesce(v.config -> 'sealed', '[]')) > 0`
+const SEALED = `jsonb_build_object('match', 'all', 'filters', '[]'::jsonb, 'columns', (select jsonb_object_agg(s, 'hide') from jsonb_array_elements_text(v.config -> 'sealed') s))`
+
 /**
  * 某個資料庫在 tabloom 裡的額外設定：欄位的顯示方式與檢視。
  * 存在 tabloom 自己的設定資料庫，不寫進使用者的資料庫。
@@ -254,6 +258,12 @@ export class Meta {
 
   /** 不會只有一個人看到的地方（頻道、開放的表單）用的：每一張草稿都當作沒有。 */
   forEveryone = false
+
+  /** 給其他系統與 AI 看的：標成機密的欄位都當作沒有。 */
+  outside = false
+
+  /** 假設這一欄也標成機密，看會影響哪些欄位。 */
+  supposed: { table: string; field: string } | null = null
 
   isMe = (user: string) => user === String(this.#user)
 
@@ -363,8 +373,8 @@ export class Meta {
         where l.database_id = $1 and l.table_name = $2 and m.access is not null and m.username is not null
        union all select '${KEY}' || id, '金鑰「' || name || '」', username, 'view', limits -> $2 from tabloom.keys where database_id = $1 and limits ? $2
        union all select '${GROUP}' || s.id, '群組「' || g.name || '」', s.username, s.access, s.limits -> $2 from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1 and s.limits ? $2
-       union all select '${ACCOUNT}' || a.id, '帳號「' || a.name || '」', a.username, case when d.state = 'active' then a.access else 'view' end, $3::jsonb from tabloom.accounts a join tabloom.databases d on d.id = a.database_id
-         join tabloom.views v on v.database_id = a.database_id and v.kind = 'base' and v.table_name = $2 where a.database_id = $1 and v.config -> 'closed' ? ('${ACCOUNT}' || a.id)) l order by email`, [this.#database, table, HIDDEN])
+       union all select '${ACCOUNT}' || a.id, '帳號「' || a.name || '」', a.username, case when d.state = 'active' then a.access else 'view' end, case when coalesce(v.config -> 'closed', '[]') ? ('${ACCOUNT}' || a.id) then $3::jsonb else ${SEALED} end from tabloom.accounts a join tabloom.databases d on d.id = a.database_id
+         join tabloom.views v on v.database_id = a.database_id and v.kind = 'base' and v.table_name = $2 where a.database_id = $1 and (coalesce(v.config -> 'closed', '[]') ? ('${ACCOUNT}' || a.id) or ${HAS_SEALED})) l order by email`, [this.#database, table, HIDDEN])
     return rows
   }
 
@@ -373,7 +383,8 @@ export class Meta {
     const { rows } = await this.#db.query<{ name: string }>(
       `select table_name as name from tabloom.limits where database_id = $1 and config ? 'columns'
        union select t.key from tabloom.keys, jsonb_each(limits) t where database_id = $1 and t.value ? 'columns'
-       union select t.key from tabloom.shares, jsonb_each(limits) t where database_id = $1 and t.value ? 'columns'`, [this.#database])
+       union select t.key from tabloom.shares, jsonb_each(limits) t where database_id = $1 and t.value ? 'columns'
+       union select v.table_name from tabloom.views v where v.database_id = $1 and v.kind = 'base' and ${HAS_SEALED} and exists (select from tabloom.accounts a where a.database_id = $1)`, [this.#database])
     return rows.map((r) => r.name)
   }
 
@@ -399,8 +410,9 @@ export class Meta {
   /** 設定裡存的。透過群組進來的同事，照群組的限制。 */
   async savedLimitsOf(user: string) {
     if (user.startsWith(ACCOUNT)) {
-      const { rows } = await this.#db.query<{ name: string }>(`select table_name as name from tabloom.views where database_id = $1 and kind = 'base' and config -> 'closed' ? $2`, [this.#database, user])
-      return rows.map(({ name }) => ({ name, match: 'all' as const, filters: [], hidden: true, columns: {} as Record<string, ColumnLimit> }))
+      const { rows } = await this.#db.query<{ name: string; hidden: boolean; limit: RowLimit | null }>(
+        `select v.table_name as name, coalesce(v.config -> 'closed', '[]') ? $2 as hidden, ${SEALED} as "limit" from tabloom.views v where v.database_id = $1 and v.kind = 'base' and (coalesce(v.config -> 'closed', '[]') ? $2 or ${HAS_SEALED})`, [this.#database, user])
+      return rows.map(({ name, hidden, limit }) => ({ name, match: 'all' as const, filters: [], hidden, columns: (hidden ? null : limit?.columns) ?? {} as Record<string, ColumnLimit> }))
     }
     const from = sharedIn(user)
     const { rows } = await this.#db.query<{ name: string; limit: RowLimit }>(from
@@ -455,7 +467,7 @@ export class Meta {
     const columns = made.length ? { ...chosen, ...Object.fromEntries(made.map((o) => [o.name, 'hide' as const])) } : chosen
     const limit: RowLimit = { ...rest, ...(!rest.hidden && columns && Object.keys(columns).length && { columns }) }
     const kept = limit.hidden || limit.filters.length || limit.columns
-    // 給其他程式的帳號只有看得到與看不到。
+    // 給其他程式的帳號只有看得到與看不到；看不到哪幾欄，照標成機密的。
     if (user.startsWith(ACCOUNT)) {
       const { rows: [v] } = await this.#db.query<{ closed: string[] }>(`select coalesce(config -> 'closed', '[]') as closed from tabloom.views where database_id = $1 and table_name = $2 and kind = 'base'`, [this.#database, table])
       const others = v?.closed.filter((u) => u !== user) ?? []
@@ -646,6 +658,7 @@ export class Meta {
       widths: keys(c.widths),
       totals: keys(c.totals),
       looks: keys(c.looks),
+      sealed: c.sealed && names(c.sealed),
       // 少了一個條件會標到不該標的，整個顏色拿掉。
       marks: c.marks && swap(c.marks).flatMap((m) => { const and = m.and && swap(m.and); return and?.length === m.and?.length ? [and ? { ...m, and } : m] : [] }),
       // 只剩一欄就不必寫在一起了。
@@ -830,6 +843,12 @@ export class Meta {
     const looks = (await this.#base(table))?.looks
     const { [field]: _, ...rest } = looks ?? {}
     await this.#saveBase(table, { looks: Object.keys(look).length ? { ...rest, [field]: look } : rest })
+  }
+
+  /** 標成機密或取消；給其他程式的帳號也要重新設定權限（access/sealing.ts）。 */
+  async saveSealed(table: string, field: string, on: boolean) {
+    const others = ((await this.#base(table))?.sealed ?? []).filter((f) => f !== field)
+    await this.#saveBase(table, { sealed: on ? [...others, field] : others })
   }
 
   /** 看不到的欄位的條件照舊，因為設定的人不知道它們存在。 */

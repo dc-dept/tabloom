@@ -4,9 +4,23 @@ import type { Access, AccessRequest, Awaiting, CellValue, Decided, GateConfig, G
 
 export type Terms = { access: Access; hidden?: string[]; until?: string | null }
 
+/** 標成機密之後，現在正在用這一欄的會怎樣。不是管理者的只知道有幾個，名稱是空的。 */
+export interface Sealing {
+  /** 直接連資料庫的帳號：之後讀不到也寫不進這一欄。 */
+  accounts: { count: number; names: string[] }
+  /** 給其他系統的金鑰：之後拿不到這一欄。 */
+  keys: { count: number; names: string[] }
+  /** 送出這一欄的自動化，之後會停下來。 */
+  sends: { count: number; names: string[] }
+  /** 用這一欄算出來或帶出來的，也會一起。 */
+  follows: string[]
+}
+
 export interface AccessApi {
   'GET /databases/:db/tables/:table/gate': { gives: GateSetup }
   'PUT /databases/:db/tables/:table/gate': { sends: GateConfig }
+  'GET /databases/:db/tables/:table/fields/:field/sealed': { gives: Sealing }
+  'PUT /databases/:db/tables/:table/fields/:field/sealed': { sends: { sealed: boolean } }
   'GET /databases/:db/proposals': { gives: { list: Awaiting[]; more: boolean } }
   'DELETE /databases/:db/proposals/:id': {}
   'POST /databases/:db/proposals/decide': { sends: { items: { id: string; version: string; seen?: Record<string, CellValue> }[]; ok: boolean; reason?: string }; gives: Decided }
@@ -41,5 +55,5 @@ export interface AccessApi {
   'GET /databases/:db/tables/:table/stage': { gives: TableStage }
   'PUT /databases/:db/tables/:table/stage': { sends: { draft: boolean; guests?: string[]; /** 一起變成正式的。 */ also?: string[]; /** 看過會影響誰，仍然要改回草稿。 */ agreed?: boolean } }
   'GET /databases/:db/drafts': { gives: StaleDraft[] }
-  'POST /databases/:db/tables/:table/stage/wait': {}
+  'POST /databases/:db/tables/:table/stage/wait': { sends: { /** 只給自己用，不再問。 */ alone?: boolean } | null }
 }

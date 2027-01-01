@@ -84,9 +84,9 @@ export async function staleDrafts(db: Db, cat: Catalog, { database, user }: { da
   return (await waiting(db, database)).filter((w) => decides(w, user) && canPublish(cat, w.table)).map(({ table, days, again, keeper, who }) => ({ table, days, again, mine: keeper === user, who }))
 }
 
-/** 還在準備：過一陣子再問。 */
-export async function waitDraft(db: Db, database: string, name: string) {
-  const { rowCount } = await db.query(`update tabloom.drafts set since = now() + interval '${DRAFT_WAIT - DRAFT_ASK} days', mailed = 0 where database_id = $1 and table_name = $2`, [database, name])
+/** 還在準備：過一陣子再問。alone 是只給自己用的（例如自己的名片），不再問，也不會問管理者。 */
+export async function waitDraft(db: Db, database: string, name: string, alone = false) {
+  const { rowCount } = await db.query(`update tabloom.drafts set since = now() + interval '${alone ? 36_500 : DRAFT_WAIT - DRAFT_ASK} days', mailed = 0 where database_id = $1 and table_name = $2`, [database, name])
   if (!rowCount) throw new UserError(`「${name}」已經不是草稿了，請重新整理。`, 409)
 }
 
