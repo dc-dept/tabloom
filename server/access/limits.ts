@@ -245,9 +245,10 @@ export async function keepColumns<T>(tx: pg.PoolClient, cat: Catalog, reload: ()
       for (const { field: f, key } of next.fields) {
         if (f.primaryKey || isBorrowed(f) || f.cell) continue
         const was = old.find((o) => o.key === key) ?? old.find((o) => o.field.name === f.name)
-        const how = was ? closed[was.field.name] : 'hide'
+        // 新增的欄位：個別受限的人先當作看不到；群組照系統剛剛的判斷（grades.ts 的 coverNew），一般的欄位照常看得到。
+        const how = was ? closed[was.field.name] : user.startsWith(GROUP) ? limit.columns?.[f.name] : 'hide'
         // 原本整個遮住的改成文字之後會露出頭尾，所以先藏起來。
-        if (how) columns[f.name] = how === 'mask' && (!canMask(f.kind) || (f.kind === 'text' && was!.field.kind !== 'text')) ? 'hide' : how
+        if (how) columns[f.name] = how === 'mask' && (!canMask(f.kind) || (f.kind === 'text' && !!was && was.field.kind !== 'text')) ? 'hide' : how
       }
       // 給其他程式的帳號照標成機密的；改名與刪除已經跟著改了。
       const to = { ...limit, columns: user.startsWith(ACCOUNT) ? limit.columns ?? {} : columns }

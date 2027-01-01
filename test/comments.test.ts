@@ -49,6 +49,8 @@ beforeAll(async () => {
     create table ${SCHEMA}."人員" ("代碼" text primary key, "級" text, "薪水" numeric, "連絡" text);
     create table ${SCHEMA}."借用" (id bigint generated always as identity primary key, "誰" text references ${SCHEMA}."人員" on update cascade)`)
   const created = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' })
+  // 這些測試不看敏感欄位的建議（test/grades.test.ts 在看），所以先關掉，分享給群組時才不會自動收起來。
+  await pool.query(`insert into tabloom.grade_policy (policy) values ('{"topics":[],"words":[]}')`)
   app = created.app
   for (const who of Object.keys(WHO)) cookie[who] = `tabloom_session=${(await created.auth.acceptInvite(await created.auth.invite(`${who}@example.com`, who === 'boss'), 'correct horse battery')).token}`
   db = (await ok('POST', '/api/databases', { name: '測試', host: hostname, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password })).id

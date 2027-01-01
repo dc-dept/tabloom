@@ -85,7 +85,8 @@ test('建議只給負責人與管理者看：客戶名稱與電話建議遮住�
 
 test('負責人決定收起來：透過群組進來的人看不到，個別邀請的人照舊；之後才分享到的群組也一樣', async () => {
   await group('業務部', 'dan')
-  expect(await sight('dan')).toEqual({ fields: ALL, masked: [] })
+  // 還沒有人決定過的，分享的那一下就照建議先收起來。
+  expect(await sight('dan')).toEqual({ fields: ['金額'], masked: ['客戶名稱', '電話'] })
   const { status, body } = await decide('amy', { 客戶名稱: 'mask', 電話: 'open', 身分證字號: 'hide' }) as { status: number; body: Graded }
   expect([status, body]).toEqual([200, { changed: 1, skipped: [] }])
   expect(await sight('dan')).toEqual({ fields: ['電話', '金額'], masked: ['客戶名稱'] })
@@ -112,9 +113,9 @@ test('原本比較嚴的照舊；改回大家看得到不會自動打開', async
   expect(await sight('dan')).toEqual({ fields: ['電話', '身分證字號'], masked: ['金額'] })
   expect((await decide('amy', { 客戶名稱: 'open', 金額: 'open' })).body).toEqual({ changed: 0, skipped: [] })
   expect(await sight('dan')).toEqual({ fields: ['電話', '身分證字號'], masked: ['金額'] })
-  // 之後分享到的群組照最新的決定：都看得到。
+  // 之後分享到的群組照最新的決定：決定過大家看得到的就看得到，還沒決定的照建議先收起來。
   await group('財務部', 'cat')
-  expect(await sight('cat')).toEqual({ fields: ALL, masked: [] })
+  expect(await sight('cat')).toEqual({ fields: ['客戶名稱', '金額'], masked: ['電話'] })
   expect((await decide('amy', { 沒有這欄: 'mask' })).status).toBe(409)
   expect((await decide('amy', { 客戶名稱: 'secret' })).status).toBe(400)
 })
@@ -179,7 +180,7 @@ test('為什麼他看不到：照實際的判斷說出是哪一條，負責人�
   // 透過群組進來，負責人把幾欄收起來。
   await group('業務部', 'dan')
   await decide('amy', { 客戶名稱: 'mask', 身分證字號: 'hide' })
-  expect(await ask('amy', 'dan')).toMatchObject({ sees: 'part', lines: ['群組「業務部」看這張表時，看不到「身分證字號」，「客戶名稱」遮住一部分。', '他是透過群組「業務部」進來的。'] })
+  expect(await ask('amy', 'dan')).toMatchObject({ sees: 'part', lines: ['群組「業務部」看這張表時，看不到「身分證字號」，「電話」「客戶名稱」遮住一部分。', '他是透過群組「業務部」進來的。'] })
   // 同時在兩個群組：照比較嚴的，而且說得出來。
   const { id } = await ok('POST', '/api/groups', { name: '外包組' })
   await ok('POST', `/api/groups/${id}/people`, { emails: ['dan@example.com'] })
@@ -217,4 +218,47 @@ test('擋一個群組時，同時在別組的人：多半跟著被擋住；擋�
   // 兩邊都擋，就一定看不到。
   await hide(c); await hide(a)
   expect((await tables()).includes(T)).toBe(false)
+})
+
+test('正式的表後來才加的欄位：看起來敏感的先對群組收起來，告訴加的人，等負責人決定', async () => {
+  const add = (name: string, by = owner) => ok('POST', url('tables', T, 'fields'), { name, kind: 'text' }, by)
+  // 前面的測試把分享都收掉了，重新分享給一個部門。
+  await pool.query('delete from tabloom.blocked')
+  const { id } = await ok('POST', '/api/groups', { name: '後勤部' })
+  await send('DELETE', url('members', ids.dan!))
+  await pool.query('delete from tabloom.blocked')
+  await ok('POST', `/api/groups/${id}/people`, { emails: ['dan@example.com'] })
+  await ok('POST', url('groups'), { group: id, access: 'view' })
+  const before = await sight('dan')
+  // 一般的欄位照常看得到；看起來敏感的先收起來。
+  expect(await add('備註')).toEqual({ name: '備註' })
+  expect(await add('手機')).toEqual({ name: '手機', covered: 'mask' })
+  const dan = await sight('dan')
+  expect(dan!.fields).toEqual([...before!.fields, '備註'])
+  expect(dan!.masked).toEqual([...before!.masked, '手機'])
+  // 個別邀請的人在名單上，照舊。
+  expect((await sight('ben'))!.fields).toContain('手機')
+  // 還沒有人決定，所以「誰看得到」仍然會問；負責人打開之後就不再問。
+  const asked = (await asks('amy')).body as GradeAsks
+  expect(asked.fields.find((f) => f.name === '手機')).toMatchObject({ level: 'mask', decided: null })
+})
+
+test('分享給群組的那一下：還沒有人決定過的敏感欄位也先收起來，並說出有幾欄', async () => {
+  await ok('POST', url('tables'), { name: '廠商聯絡', fields: [{ name: '廠商名稱', kind: 'text' }, { name: '聯絡電話', kind: 'text' }, { name: '品項', kind: 'text' }] })
+  await ok('POST', url('tables', '廠商聯絡', 'rows'), { values: { 廠商名稱: '大山商行', 聯絡電話: '0912-000-111', 品項: '紙箱' } })
+  const { id } = await ok('POST', '/api/groups', { name: '採購部' })
+  await send('DELETE', url('members', ids.cat!))
+  await pool.query('delete from tabloom.blocked')
+  await ok('POST', `/api/groups/${id}/people`, { emails: ['cat@example.com'] })
+  const shared = await ok('POST', url('groups'), { group: id, access: 'view' })
+  expect(shared.covered).toBeGreaterThanOrEqual(1)
+  const t = (await ok<DatabaseContents>('GET', url('tables'), undefined, who.cat)).tables.find((x) => x.name === '廠商聯絡')!
+  expect(t.fields.map((f) => f.name).filter((n) => n !== 'id')).toEqual(['廠商名稱', '品項'])
+  expect((t.masked ?? []).map((m) => m.name)).toEqual(['聯絡電話'])
+  // 仍然會問負責人；他第一次說大家看得到，群組那邊就一起打開。
+  const asked = (await ok<GradeAsks>('GET', url('tables', '廠商聯絡', 'grades'))).fields
+  expect(asked.find((f) => f.name === '聯絡電話')).toMatchObject({ level: 'mask', decided: null })
+  expect(await ok('PUT', url('tables', '廠商聯絡', 'grades'), { levels: { 聯絡電話: 'open' } })).toEqual({ changed: 1, skipped: [] })
+  const now = (await ok<DatabaseContents>('GET', url('tables'), undefined, who.cat)).tables.find((x) => x.name === '廠商聯絡')!
+  expect(now.fields.map((f) => f.name)).toContain('聯絡電話')
 })

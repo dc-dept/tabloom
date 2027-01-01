@@ -45,6 +45,9 @@ const act = (method: string, path: string) => { if (method !== 'GET' && path.sta
 export const FOLLOWED = 'tabloom:followed'
 /** 剛才的修改自動做了什麼，內容在 detail。 */
 export const AUTOMATED = 'tabloom:automated'
+/** 新增的欄位看起來敏感，先對分享到的群組收起來了；正在看的畫面要告訴加欄位的人。 */
+export const COVERED = 'tabloom:covered'
+export interface CoveredDetail { field: string; how: 'mask' | 'hide' }
 /** 自己的修改存好了；CHANGED 是連同事改的也會發出。 */
 export const SAVED = 'tabloom:saved'
 /** 還沒存完的修改。存檔途中就換到別張表時，那張表要等存完再查一次。 */
@@ -374,8 +377,11 @@ export const databaseApi = (db: string) => {
     /** 看不到或不存在的是 null。 */
     readImages: (images: (Spot & { hash: string })[], small: boolean) => request('POST /databases/:db/images/read', { db }, { small, images }),
     saveNotes: (table: string, notes: { table?: string; fields: Record<string, string> }) => request('PUT /databases/:db/tables/:table/notes', { db, table }, notes),
-    addField: (table: string, field: NewField) =>
-      request('POST /databases/:db/tables/:table/fields', { db, table }, field),
+    addField: async (table: string, field: NewField) => {
+      const made = await request('POST /databases/:db/tables/:table/fields', { db, table }, field)
+      if (made.covered) dispatchEvent(new CustomEvent<CoveredDetail>(COVERED, { detail: { field: made.name, how: made.covered } }))
+      return made
+    },
     setLookups: (table: string, link: string, fields: string[]) => request('PUT /databases/:db/tables/:table/fields/:field/lookups', { db, table, field: link }, { fields }),
     saveRollup: (table: string, name: string, rollup: Rollup, was?: string) => request('PUT /databases/:db/tables/:table/rollups', { db, table }, { name, was, rollup }),
     previewFormula: (table: string, formula: Formula) => request('POST /databases/:db/tables/:table/formulas/preview', { db, table }, formula),

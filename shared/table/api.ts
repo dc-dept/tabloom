@@ -18,7 +18,7 @@ export interface FieldChange {
 export type MadeRows = { rows: { id: string; seen: string }[] }
 
 export interface TableApi {
-  'POST /databases/:db/tables/:table/fields': { sends: NewField; gives: { name: string } }
+  'POST /databases/:db/tables/:table/fields': { sends: NewField; gives: { name: string; /** 看起來敏感，先對分享到的群組收起來了。 */ covered?: 'mask' | 'hide' } }
   'POST /databases/:db/tables/:table/formulas/preview': { sends: Formula; gives: FormulaSample[] }
   'PUT /databases/:db/tables/:table/formulas': { sends: { name: string; was?: string; formula: Formula }; gives: { name: string } }
   'GET /databases/:db/tables/:table/fields/:field/conversion': { asks: { to: EditableKind }; gives: ConvertPreview }

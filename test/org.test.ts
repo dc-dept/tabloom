@@ -65,6 +65,8 @@ const said = async (path = '/api/org/events') => (await ok<AccessEvent[]>('GET',
 beforeAll(async () => {
   await pool.query('drop schema if exists tabloom cascade')
   ;({ app, auth } = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' }))
+  // 這些測試不看敏感欄位的建議（test/grades.test.ts 在看），所以先關掉，分享給群組時才不會自動收起來。
+  await pool.query(`insert into tabloom.grade_policy (policy) values ('{"topics":[],"words":[]}')`)
   owner = await signUp('owner', true)
   amy = await signUp('amy')
   ben = await signUp('ben')

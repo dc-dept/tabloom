@@ -823,7 +823,7 @@ export interface MemberLimit extends RowLimit { table: string; active: boolean; 
 export interface Members { members: Member[]; groups: GroupShare[]; canCreateAccounts: boolean; superuser: boolean; /** 系統管理員的 email；群組要請他們建立。 */ admins: string[] }
 /** unshared 是目前的帳號沒有資格分享的表格。 */
 /** restored 是沿用他上次被移除時的限制的表格。 */
-export interface Shared { token: string | null; unshared: string[]; restored?: string[] }
+export interface Shared { token: string | null; unshared: string[]; restored?: string[]; /** 看起來敏感、還沒有人決定過而先收起來的有幾欄。 */ covered?: number }
 
 export interface Row {
   id: string | null

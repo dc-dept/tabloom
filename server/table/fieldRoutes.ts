@@ -6,6 +6,7 @@ import { Catalog } from './catalog.ts'
 import { UserError } from '../errors.ts'
 import { previewFormula, saveFormula } from './formulas.ts'
 import * as schemaOps from './schema.ts'
+import { coveredBy } from '../access/grades.ts'
 import { checkColumn, keepColumn } from '../access/seen.ts'
 import { newField, formula, zoned, object, name, type FieldParams, kind, list, rollup } from '../formats.ts'
 import type { Context } from '../editing.ts'
@@ -13,7 +14,8 @@ import type { Context } from '../editing.ts'
 export const fieldRoutes = ({ pool, app, history, projections, databases, metaOf, plans, alter, own, load, useTimeZone, mentionsUnseen, UNSEEN }: Context) => {
   app.post('/api/databases/:db/tables/:table/fields',
     { schema: { body: newField } },
-    (req) => alter(req, (mine) => { own(req, mine); if (req.body.linkTable !== undefined) mine.table(req.body.linkTable) }, async (tx, cat) => ({ name: await schemaOps.addField(tx, cat, cat.table(req.params.table), req.body) })))
+    (req) => alter(req, (mine) => { own(req, mine); if (req.body.linkTable !== undefined) mine.table(req.body.linkTable) }, async (tx, cat) => ({ name: await schemaOps.addField(tx, cat, cat.table(req.params.table), req.body) }))
+      .then((made) => { const how = coveredBy.get(req)?.[req.params.table]?.[made.name]; return how ? { ...made, covered: how } : made }))
   app.post('/api/databases/:db/tables/:table/formulas/preview', { schema: { body: formula } }, async (req) => {
     zoned(req.body)
     const { target, cat } = await load(req)
