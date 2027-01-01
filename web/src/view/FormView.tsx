@@ -258,7 +258,7 @@ const pendingOf = (fields: Field[], view: View) => {
 }
 
 /** 顯示連結並說明誰能打開。不是 https 時瀏覽器不讓網頁複製，所以連結也要能自己選取。 */
-export function ShareFormDialog({ url, table, tableFields, view, database, onChanged, onClose, onInvite }: { url: string; table: string; tableFields: Field[]; view: View; database: string; onChanged: () => Promise<void>; onClose: () => void; /** 可以邀請同事的人才有。 */ onInvite: (() => void) | null }) {
+export function ShareFormDialog({ url, table, tableFields, view, database, onChanged, onClose, onInvite, keeps }: { url: string; /** 由他決定誰可以填：管理者，或這張表的負責人。 */ keeps: boolean; table: string; tableFields: Field[]; view: View; database: string; onChanged: () => Promise<void>; onClose: () => void; /** 可以邀請同事的人才有。 */ onInvite: (() => void) | null }) {
   const api = useApi()
   const [copied, setCopied] = useState(false)
   const link = useRef<HTMLInputElement>(null)
@@ -296,7 +296,7 @@ export function ShareFormDialog({ url, table, tableFields, view, database, onCha
   }
   return (
     <Dialog title="請同事填寫" onClose={onClose}>
-      {onInvite && <fieldset className="who-fills" disabled={busy}>
+      {(onInvite || keeps) && <fieldset className="who-fills" disabled={busy}>
         <legend>誰可以填？</legend>
         <label className="toggle"><input type="radio" name="who" checked={!anyone} onChange={() => run(false)} /><span>只有受邀的同事<span className="hint">也能看到與修改「{table}」</span></span></label>
         <label className="toggle"><input type="radio" name="who" checked={anyone} onChange={() => run(true)} /><span>{company ? '每個同事，用公司帳號登入就能填' : '每個有 tabloom 帳號的人，登入就能填'}<span className="hint">只能填，看不到別人填的{!company && '；沒有帳號的，先請系統管理員給'}</span></span></label>

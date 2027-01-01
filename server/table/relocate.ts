@@ -335,7 +335,7 @@ async function copySettings(tx: pg.PoolClient, load: () => Promise<Catalog>, fre
     const table = now.table(name)
     for (const v of given.table.views) {
       if ((v.kind === 'overview') !== last) continue
-      const { anyone: _, ...config } = v.config
+      const { anyone: _, keeper: _k, ...config } = v.config
       const tiles = config.tiles?.flatMap((t): Tile[] => (!named.has(t.table) || (t.view && !views.has(t.view)) ? [] : [{ ...t, table: named.get(t.table)!, ...(t.view && { view: views.get(t.view)! }) }]))
       const next: ViewConfig = seenOnly(table, { ...config, ...(tiles && { tiles }), ...(config.across && { across: renamed(config.across) }) }, now.tables)
       views.set(v.id, (await meta.createView(name, v.kind, v.name, next, v.mine)).id)

@@ -2,24 +2,26 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { canMask } from '../../../shared/access/mask.ts'
 import { formulaDepends, type ColumnLimit, type Member, type Row, type Table } from '../../../shared/types.ts'
 import { account, databaseApi } from '../api.ts'
+import type { SeeAsk } from '../../../shared/ai/ask.ts'
 import { useAction } from '../ui/dialogs.tsx'
 import { closable, LimitDialog, savedLimit } from './LimitDialog.tsx'
 import { Eye, SeenAs } from '../account/SeenAs.tsx'
 import { asMember } from './Sharing.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
 
-/** 打開「誰看得到這一欄」；不是管理者時是 null。沒有指定哪一欄時先挑。 */
+/** 打開「誰看得到這一欄」；不是管理者、也不負責這張表時是 null。沒有指定哪一欄時先挑。 */
 const Ask = createContext<((field?: string) => void) | null>(null)
 export const useWhoSees = () => useContext(Ask)
 
 /** 藏欄位有兩種：只是自己的畫面不列出來，或是真的不給某些人看。第一種的旁邊一定要有第二種的入口。 */
-export function WhoSees({ db, owner, table, onInvite, children }: { db: string; owner: boolean; table: Table | null | undefined; onInvite: () => void; children: ReactNode }) {
+export function WhoSees({ db, owner, table, given, onGiven, onInvite, children }: { /** AI 幫他選好、要給誰看這張表。 */ given: SeeAsk | undefined; onGiven: () => void; db: string; owner: boolean; table: Table | null | undefined; onInvite: () => void; children: ReactNode }) {
   const [asked, setAsked] = useState<{ field: string | undefined } | null>(null)
-  const can = owner && !!table?.can.alter && closable(table).length > 0
+  const can = !!table?.shares && closable(table).length > 0
   return (
     <Ask value={can ? (field) => setAsked({ field }) : null}>
       {children}
-      {asked && can && <WhoSeesDialog db={db} table={table} start={asked.field} onInvite={() => { setAsked(null); onInvite() }} onClose={() => setAsked(null)} />}
+      {given && can && given.table === table.name && <WhoSeesDialog key={given.until} db={db} table={table} start={WHOLE} given={given} owner={owner} onInvite={() => { onGiven(); onInvite() }} onClose={onGiven} />}
+      {asked && can && !given && <WhoSeesDialog db={db} table={table} start={asked.field} owner={owner} onInvite={() => { setAsked(null); onInvite() }} onClose={() => setAsked(null)} />}
     </Ask>
   )
 }
@@ -29,9 +31,9 @@ const WHOLE = ' whole'
 const SAYS = { show: '看得到', mask: '遮一部分', hide: '看不到' } as const
 type As = keyof typeof SAYS
 
-function WhoSeesDialog({ db, table, start, onInvite, onClose }: { db: string; table: Table; start: string | undefined; onInvite: () => void; onClose: () => void }) {
+function WhoSeesDialog({ db, table, start, given, owner, onInvite, onClose }: { db: string; /** 管理者才能邀請；負責人只決定已經進來的人。 */ owner: boolean; table: Table; start: string | undefined; given?: SeeAsk; onInvite: () => void; onClose: () => void }) {
   const fields = closable(table)
-  const [name, setName] = useState(fields.some((f) => f.name === start) ? start! : '')
+  const [name, setName] = useState(start === WHOLE || fields.some((f) => f.name === start) ? start! : '')
   const field = fields.find((f) => f.name === name), whole = name === WHOLE
   const [members, setMembers] = useState<Member[] | null>(null)
   const [rows, setRows] = useState<Row[]>([])
@@ -41,17 +43,20 @@ function WhoSeesDialog({ db, table, start, onInvite, onClose }: { db: string; ta
   const [saved, setSaved] = useState(false)
   /** 只給某一位看其中幾筆。 */
   const [some, setSome] = useState<Member | null>(null)
-  const load = () => account.members(db).then((m) => setMembers([...m.groups.map(asMember), ...m.members.filter((x) => !x.owner)]), (e: Error) => setError(e.message))
+  const load = () => (owner ? account.members(db).then((m) => [...m.groups.map(asMember), ...m.members.filter((x) => !x.owner)]) : account.tablePeople(db, table.name).then((r) => r.members)).then(setMembers, (e: Error) => setError(e.message))
   useEffect(() => {
     void load()
     databaseApi(db).query(table.name, { match: 'all', filters: [], sorts: [], search: '', limit: 3, offset: 0 }).then((p) => setRows(p.rows), () => {})
   }, [db, table.name])
 
+  useEffect(() => { if (given && members && !saved) setPicked((p) => (Object.keys(p).length ? p : Object.fromEntries(members.filter((m) => given.people.includes(m.email)).map((m) => [m.userId, 'show' as const])))) }, [given, members])
+
   const limitOf = (m: Member) => savedLimit(table, m.limits.find((l) => l.table === table.name))
   const was = (m: Member): As => (whole ? limitOf(m).hidden ? 'hide' : 'show' : limitOf(m).columns?.[name] ?? 'show')
   const now = (m: Member) => picked[m.userId] ?? was(m)
+  const beyond = (m: Member) => m.limits.some((l) => l.table === table.name && l.beyond)
   /** 整張表都看不到、用自己的帳號，或正好用這一欄決定看得到哪幾筆的，不能在這裡改。 */
-  const fixed = (m: Member) => (!m.access ? '用自己的資料庫帳號，由資料庫管理者決定' : whole ? '' : limitOf(m).hidden ? '整張表都看不到' : limitOf(m).filters.some((f) => f.field === name) ? '用這一欄決定看得到哪幾筆，所以要看得到' : null)
+  const fixed = (m: Member) => (!m.access ? '用自己的資料庫帳號，由資料庫管理者決定' : beyond(m) ? '用你看不到的欄位決定看得到哪幾筆，要請管理者改' : whole ? '' : limitOf(m).hidden ? '整張表都看不到' : limitOf(m).filters.some((f) => f.field === name) ? '用這一欄決定看得到哪幾筆，所以要看得到' : null)
   const free = members?.filter((m) => !fixed(m)) ?? [], changed = free.filter((m) => now(m) !== was(m))
   const pick = (list: Member[], as: As) => { setSaved(false); setPicked((p) => ({ ...p, ...Object.fromEntries(list.map((m) => [m.userId, as])) })); setLast(list[0]?.userId ?? null) }
   const save = useAction(async () => {
@@ -79,11 +84,12 @@ function WhoSeesDialog({ db, table, start, onInvite, onClose }: { db: string; ta
         <div className="field-choices"><button type="button" onClick={() => setName(WHOLE)}><Eye as="show" /> <strong>整張表</strong></button>{fields.map((f) => <button type="button" key={f.name} onClick={() => setName(f.name)}><Eye as="show" /> {f.name}</button>)}</div>
       ) : error ? <p className="error" role="alert">{error}</p> : !members ? <p className="hint">正在讀取誰看得到…</p> : !members.length ? (
         <>
-          <p>還沒有別人看得到，現在只有你自己。</p>
-          <div className="actions"><button type="button" onClick={onClose}>關閉</button><button type="button" className="primary" onClick={onInvite}>邀請同事</button></div>
+          <p>{owner ? '還沒有別人看得到，現在只有你自己。' : '這個資料庫現在只有你和管理者。要加人進來，請找管理者。'}</p>
+          <div className="actions"><button type="button" onClick={onClose}>關閉</button>{owner && <button type="button" className="primary" onClick={onInvite}>邀請同事</button>}</div>
         </>
       ) : (
         <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
+          {given && !saved && (changed.length ? <p className="ai-stand">「{given.key}」幫你選好了，<strong>還沒生效</strong>。看過再按「儲存」。</p> : <p className="hint">{given.people.join('、')}已經看得到這張表，不用再改。</p>)}
           <ul className="who-sees">
             {members.map((m) => (
               <li key={m.userId}>

@@ -1,4 +1,5 @@
-import type { Clock, Delivery, DeliveryInfo, DeliveryPlan, TeamsPreview } from '../../shared/types.ts'
+import type { Clock, Delivery, DeliveryInfo, DeliveryPlan, TeamsPreview, Tile } from '../../shared/types.ts'
+import { stillForAll, tablesIn } from '../access/everyone.ts'
 import type { Db } from '../db.ts'
 import { previewOf, teamsUrl, type Channels, type Message, type Sender } from './deliver.ts'
 import { reportDigest, weekDigest, type Target } from './digest.ts'
@@ -7,10 +8,11 @@ import type { RowHistory } from '../row/history.ts'
 import { localTime, OWNER_GONE } from './teams.ts'
 
 // 每週或每月把報告與每週整理送出去。
-// 頻道裡的人不一定有權限，所以只有管理者能設定，用他的權限產生；email 只寄給這個資料庫的成員，每個人的內容用他本人的權限各自產生。
+// 頻道裡的人不一定有權限，所以由管理者設定，用他的權限產生；全公司本來就看得到的表，負責人也可以，送到頻道前再確認一次（access/everyone.ts）。
+// email 只寄給這個資料庫的成員，每個人的內容用他本人的權限各自產生。
 
-interface Row extends DeliveryPlan { id: string; database: string; owner: string; active: boolean; view: string | null; zone: string; sent_on: string; at: string | null; sent: number | null; error: string | null }
-const COLUMNS = `s.id::text, s.database_id::text as database, d.owner_id::text as owner, o.active, s.view_id::text as view, s.every, s.day, s.hour, s.span, s.detail, s.channel_id::text as channel, s.people::text[] as people, s.zone, s.sent_on::text, s.at, s.sent, s.error`
+interface Row extends DeliveryPlan { id: string; database: string; owner: string; active: boolean; view: string | null; zone: string; sent_on: string; /** 表的負責人設定的。 */ keeper: boolean; at: string | null; sent: number | null; error: string | null }
+const COLUMNS = `s.id::text, s.database_id::text as database, d.owner_id::text as owner, o.active, s.view_id::text as view, s.every, s.day, s.hour, s.span, s.detail, s.channel_id::text as channel, s.people::text[] as people, s.zone, s.sent_on::text, (select v.config #> '{keeper,delivery}' is not null from tabloom.views v where v.id = s.view_id) as keeper, s.at, s.sent, s.error`
 const FROM = 'from tabloom.deliveries s join tabloom.databases d on d.id = s.database_id join tabloom.users o on o.id = d.owner_id'
 
 const back = (day: string, n: number) => new Date(Date.parse(day) - n * 86_400_000).toISOString().slice(0, 10)
@@ -117,12 +119,12 @@ export class Deliveries {
     await this.#channels.remove(database, id)
   }
 
-  /** 這個檢視的內容會不會送到頻道：它自己是會送的報告，或放在會送的報告裡。 */
+  /** 這個檢視的內容會送到頻道的是哪幾份報告：它自己是會送的報告，或放在會送的報告裡。 */
   async toChannel(database: string, view: string) {
-    const { rowCount } = await this.#db.query(
-      `select from tabloom.deliveries s join tabloom.views v on v.id = s.view_id
+    const { rows } = await this.#db.query<{ id: string; table: string; tiles: Tile[] | null }>(
+      `select v.id::text, v.table_name as table, v.config -> 'tiles' as tiles from tabloom.deliveries s join tabloom.views v on v.id = s.view_id
         where s.database_id = $1 and s.channel_id is not null and (v.id = $2 or v.config -> 'tiles' @> jsonb_build_array(jsonb_build_object('view', $2::text)))`, [database, view])
-    return !!rowCount
+    return rows
   }
 
   /** 每分鐘執行一次。停機錯過的，啟動後補送最近的一次。 */
@@ -146,6 +148,10 @@ export class Deliveries {
       const people = (await this.#people(r.database, r.view)).filter((p) => r.people.includes(p.id))
       if (r.channel !== null) await attempt('Teams', async () => {
         if (!r.active) throw new UserError(OWNER_GONE)
+        if (r.keeper) {
+          const { cat } = await this.#open(r.database, r.owner, false), table = cat.tables.find((t) => t.views.some((v) => v.id === r.view))
+          if (table) await stillForAll(this.#db, r.database, cat, tablesIn(table.name, table.views.find((v) => v.id === r.view)!.config.tiles))
+        }
         const m = await this.#message(r.database, r.owner, r.view, r, clock, true)
         if (!m && r.view !== null) throw new UserError('報告裡沒有東西可以送。')
         if (m) await this.#sender.teams(await this.#channels.url(r.database, r.channel!), m, pauses)

@@ -71,7 +71,7 @@ export function Weekly({ db, owner, tables, onSeen }: { db: string; /** 只有�
           <button onClick={() => { setAgo(ago + 1); setOpen(true) }} disabled={ago >= 51}>前一週</button>{ago > 0 && <button onClick={() => setAgo(ago - 1)}>後一週</button>}
           {owner && <button onClick={() => { setSaid(''); setSending(true) }}>定時送出</button>}</span></h2>
       {said && <p className="notice" role="status">{said}</p>}
-      {sending && <DeliveryDialog what="weekly" name="每週整理" onClose={() => setSending(false)} onDone={setSaid} />}
+      {sending && <DeliveryDialog owner what="weekly" name="每週整理" onClose={() => setSending(false)} onDone={setSaid} />}
       {open && list.map(({ table, w }) => <WeekCard key={`${week.from} ${table.name}`} db={db} table={table} week={w} />)}
       {open && list.length > 0 && <Hint>同一格改了好幾次時，只列一週開始和結束時的內容。直接寫進資料庫的修改沒有紀錄，不在這裡。</Hint>}
     </section>

@@ -2,6 +2,7 @@ import type pg from 'pg'
 import { IDLE_DAYS, RECHECK_DAYS, type AccessTodo, type Ended, type Whom, type Review, type ReviewAnswer, type ReviewPerson } from '../../shared/account/org.ts'
 import { GRACE, type Databases } from '../database/databases.ts'
 import type { Sender } from '../notify/deliver.ts'
+import { forManager, movedIn, type Moved } from './keeping.ts'
 import { because } from './trail.ts'
 
 // 看起來不該還有的權限，列給資料庫的管理者一次確認。
@@ -35,7 +36,16 @@ export class Reviews {
     const { rows: teams } = await this.#db.query<Review['teams'][number]>(
       `select s.id::text, g.name, s.access, g.leftover_at is not null as leftover, (select count(*)::int from tabloom.group_people p join tabloom.users u on u.id = p.user_id where p.group_id = g.id and u.active) as size
          from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1 and s.asked_at is not null order by g.name`, [db])
-    return { people: rows.map(({ database_id: _, owner_id: _o, ...p }) => p), teams }
+    const moved = await this.#moved(db, rows.some((p) => p.why === 'moved' || p.why === 'back'))
+    return { people: rows.map(({ database_id: _, owner_id: _o, ...p }) => {
+      const m = moved.find((x) => x.user === p.id)
+      return { ...p, ...(m && { tables: { kept: m.tables.filter((t) => t.still).length, asked: m.tables.filter((t) => !t.still && t.keeper !== null).length, yours: m.tables.filter((t) => !t.still && t.keeper === null).map((t) => t.name) } }) }
+    }), teams }
+  }
+
+  /** 調了部門的人，每張表的負責人回答到哪裡了；資料庫連不上時當作沒有人能回答，照樣請管理者看。 */
+  async #moved(db: string, any: boolean): Promise<Moved[]> {
+    return any ? movedIn(this.#db, this.#databases, db).catch((e: Error) => { console.error(`讀不到要確認的表：${e.message}`); return [] }) : []
   }
 
   /** 只動名單上現在還在的；沒有回答的留著，下次再問。 */
@@ -76,17 +86,38 @@ export class Reviews {
     return { ...await this.ended(user), admins: rows.map((r) => r.email) }
   }
 
+  /** 每張表都有負責人在看的，不算管理者的。 */
   async todo(user: string): Promise<AccessTodo['reviews']> {
-    return (await this.#db.query<AccessTodo['reviews'][number]>(
+    const rows = (await this.#db.query<AccessTodo['reviews'][number]>(
       `select d.id::text, d.name, (p.n + s.n)::int as count, p.until from tabloom.databases d
          cross join lateral (select count(*) as n, min(until) as until from (${PEOPLE}) x where x.database_id = d.id) p
          cross join lateral (select count(*) as n from tabloom.shares s where s.database_id = d.id and s.asked_at is not null) s
         where d.owner_id = $1 and p.n + s.n > 0 order by p.until nulls last, d.name`, [user])).rows
+    const left = await Promise.all(rows.map(async (r) => {
+      const moved = await this.#moved(r.id, r.until !== null), mine = moved.filter(forManager), others = moved.length - mine.length
+      if (!others) return r
+      // 剩下的裡面，有期限的才寫日期。
+      const people = (await this.read(r.id)).people.filter((p) => !moved.some((m) => m.user === p.id && !mine.includes(m)))
+      return { ...r, count: r.count - others, until: people.flatMap((p) => p.until ?? []).sort()[0] ?? null }
+    }))
+    return left.filter((r) => r.count > 0)
   }
 
-  /** 有設定郵件伺服器時寄信給管理者，同一件只寄一次；信裡不寫是誰。 */
+  /** 有設定郵件伺服器時寄信：有負責人的表問負責人，其他的問管理者，同一件只寄一次；信裡不寫是誰。 */
   async mail() {
     if (!this.#sender.mails) return
+    const { rows: fresh } = await this.#db.query<{ id: string; name: string }>(`select d.id::text, d.name from tabloom.databases d where exists (select from tabloom.members m where m.database_id = d.id and m.share_id is null and m.user_id <> d.owner_id and m.asked_at is not null and m.asked_mail is null)`)
+    for (const d of fresh) {
+      const moved = (await this.#moved(d.id, true)).filter((m) => m.tables.some((t) => t.keeper !== null))
+      if (!moved.length) continue
+      const { rows: unsaid } = await this.#db.query<{ user: string }>('select user_id::text as user from tabloom.members where database_id = $1 and user_id = any($2) and asked_mail is null', [d.id, moved.map((m) => m.user)])
+      const asks = moved.filter((m) => unsaid.some((u) => u.user === m.user)).flatMap((m) => m.tables.flatMap((t) => (t.keeper !== null && !t.still ? [t.keeper] : [])))
+      const { rows: keepers } = await this.#db.query<{ id: string; email: string }>('select id::text, email from tabloom.users where active and id = any($1)', [[...new Set(asks)]])
+      for (const k of keepers) await this.#sender.email(k.email, { title: `「${d.name}」你負責的表，有同事調了部門`, lines: [{ text: `${asks.filter((a) => a === k.id).length} 項要你決定`, note: '以前開給他們看的表，還要不要留著。' }],
+        more: `${GRACE} 天內沒有回答，他就看不到那張表了；之後可以再開放。`, link: { text: '打開 tabloom 確認', url: `${this.#url.replace(/\/+$/, '')}/#${d.id}?todo=1` } }).catch((e: Error) => console.error(`沒有寄出權限確認的信：${e.message}`))
+      // 全部都有負責人在看的，就不用再寄給管理者。
+      await this.#db.query('update tabloom.members set asked_mail = now() where database_id = $1 and user_id = any($2)', [d.id, moved.filter((m) => !forManager(m)).map((m) => m.user)])
+    }
     const { rows } = await this.#db.query<{ id: string; name: string; email: string; n: number; timed: number }>(
       `select d.id::text, d.name, o.email, (a.n + b.n)::int as n, a.n::int as timed from tabloom.databases d join tabloom.users o on o.id = d.owner_id and o.active
          cross join lateral (select count(*) as n from tabloom.members m where m.database_id = d.id and m.share_id is null and m.user_id <> d.owner_id and m.asked_at is not null and m.asked_mail is null) a
