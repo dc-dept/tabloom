@@ -85,6 +85,13 @@ export async function suggestSpread(db: Db, cat: Catalog, table: Table): Promise
   return group && propose(cat, table, group)
 }
 
+/** 系統自己檢查時用的：只認日期，不拿別張表的名稱來猜。 */
+export async function proposeMonths(db: Db, cat: Catalog, table: Table): Promise<SpreadSuggestion | null> {
+  const text = table.fields.filter((f) => canSpread(f) && f.kind !== 'number' && periodOf(f.name))
+  const group = findSpread(table.fields, await emptyFields(db, cat, table, text))
+  return group && group.unit !== 'week' && group.unit !== 'weekday' ? propose(cat, table, group) : null
+}
+
 /** 使用者自己挑了哪幾欄。 */
 export async function proposeSpread(db: Db, cat: Catalog, table: Table, names: string[]): Promise<SpreadSuggestion> {
   const fields = names.map((n) => cat.field(table, n))
@@ -158,7 +165,7 @@ export async function previewSpread(db: Db, cat: Catalog, table: Table, spread: 
   return { rows: Number(n!.rows), cells: Number(n!.cells), link: plan.link, totals: await findTotals(db, cat, table, plan), samples: rows.map(([name, ...values]) => ({ name: name!, values: Object.fromEntries(all.map((f, i) => [f.name, values[i]!])) })) }
 }
 
-export async function spreadTable(tx: pg.PoolClient, cat: Catalog, table: Table, spread: Spread, rawName: string) {
+export async function spreadTable(tx: pg.PoolClient, cat: Catalog, table: Table, spread: Spread, rawName: string, /** 剛好等於加總的欄位照原本的，不換成自動加總；改回來時才和原本一模一樣。 */ { keepTotals = false } = {}) {
   const ref = cat.ref(table)
   // 先鎖表再檢查，確保看過的資料就是要搬的資料。
   await tx.query(`lock table ${ref} in access exclusive mode`)
@@ -166,7 +173,7 @@ export async function spreadTable(tx: pg.PoolClient, cat: Catalog, table: Table,
   const { link, by, dated, measures, keys } = plan
   const columns = measures.flatMap((m) => m.columns)
   const names = columns.map((c) => c.field)
-  const totals = await findTotals(tx, cat, table, plan)
+  const totals = keepTotals ? [] : await findTotals(tx, cat, table, plan)
 
   const counting = table.fields.find((f) => f.formula && !totals.some((t) => t.field === f.name) && formulaFields(f.formula).some((n) => names.includes(n) || totals.some((t) => t.field === n)))
   if (counting) throw new UserError(`「${counting.name}」是用這幾欄算出來的。請先刪除它，改好之後再加回來。`, 409)
@@ -210,6 +217,8 @@ export async function spreadTable(tx: pg.PoolClient, cat: Catalog, table: Table,
     const { rows } = await tx.query<{ role: string }>(`select k as role from unnest($1::name[]) k where has_any_column_privilege(k, $2::regclass, 'select')`, [roles, to])
     for (const { role } of rows) await shareCells(tx, now, role, now.table(table.name), new Set())
   }
+  // 人已經決定了，系統不用再提。
+  await cat.meta.saveTidied(table.name, { state: 'left' })
   // 這幾欄現在排在最後，所以記下原本的順序。
   if (!table.layout.order) await cat.meta.saveLayout(table.name, { ...table.layout, order: table.fields.map((f) => f.name) })
   return name
@@ -270,6 +279,10 @@ export async function unspread(tx: pg.PoolClient, cat: Catalog, table: Table, fr
   const { order, ...layout } = await cat.meta.layout(table.name)
   await tx.query(`drop table ${to}`)
   await cat.meta.forgetTable(from)
+  // 欄位重新建立，編號換了；記下來，以前的修改紀錄與刪除的資料才接得回來。之後系統也不再自己改這張表。
+  const now = new Map([...await columnNames(tx, ref)].map(([n, field]) => [field, n]))
+  await cat.meta.saveRelaid(table.name, cells.map(({ f, cell }) => [cell.key, now.get(f.name)!]))
+  await cat.meta.saveTidied(table.name, { state: 'left' })
   // 合計仍然自動加總。
   for (const { name, options } of sums) {
     await cat.meta.saveField(table.name, name, 'text')

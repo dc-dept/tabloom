@@ -524,8 +524,10 @@ test('管理者看得到誰開了哪些金鑰、可以停用；本人只看得�
 
 test('只選寬表時，明細只看得到寬表用到的欄位，不能直接改；從寬表的格子可以填', async () => {
   const T = '2026 部門費用', D = `${T}明細`
-  await ok('POST', at('import'), { name: T, fields: ['部門', '1月', '2月', '3月', '合計'], kinds: ['text', 'number', 'number', 'number', 'number'], check: false, timeZone: 'Asia/Taipei',
+  // 先不寫年份，匯入時系統才不會自己改好。
+  await ok('POST', at('import'), { name: '部門費用', fields: ['部門', '1月', '2月', '3月', '合計'], kinds: ['text', 'number', 'number', 'number', 'number'], check: false, timeZone: 'Asia/Taipei',
     rows: [['業務部', '100', '20', '', '120'], ['研發部', '50', '', '', '50']] })
+  await ok('PATCH', at('tables', '部門費用'), { name: T })
   const [{ spread: { table: _, unit: __, ...spread } }] = await ok('GET', at('tables', T, 'advice'))
   await ok('POST', at('tables', T, 'spread'), spread)
   await ok('POST', at('tables', D, 'fields'), { name: '密備註', kind: 'text' })

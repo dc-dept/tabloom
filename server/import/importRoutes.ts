@@ -12,7 +12,7 @@ import { object, cells, match, filters, sorts, name, str, list, clock, DryRun, t
 import { tableOid } from '../row/trash.ts'
 import type { Context } from '../editing.ts'
 
-export const importRoutes = ({ app, registrar, tryHeld, history, load, sendCsv, viewer, writeLogged, useTimeZone, owner, create, alter, isManager, originals }: Context) => {
+export const importRoutes = ({ app, registrar, tryHeld, history, load, sendCsv, viewer, writeLogged, useTimeZone, owner, create, alter, isManager, originals, tidyWide }: Context) => {
   app.post('/api/databases/:db/match',
     { bodyLimit: 10 * 1024 * 1024, schema: { body: object({ rows: cells(1000), headed: { type: 'boolean' } }, ['rows']) } },
     async (req) => {
@@ -96,6 +96,8 @@ export const importRoutes = ({ app, registrar, tryHeld, history, load, sendCsv, 
         return { result, name: result.table }
       }))
       await keep(req, made.table, added)
+      // 確定的當場就改，之後才不會有人先用了寬的樣子。
+      if (!req.body.check) await tidyWide.fresh(req.params.db, made.table)
       return made
     })
 
