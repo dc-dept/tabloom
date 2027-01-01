@@ -3,7 +3,7 @@ import { canSpread, periodName, periodOf, withYear } from '../../../shared/table
 import type { SpreadPreview, SpreadSuggestion, Table } from '../../../shared/types.ts'
 import { useApi } from '../api.ts'
 import { useAction } from '../ui/dialogs.tsx'
-import { Dialog, Hint } from '../ui/ui.tsx'
+import { Dialog } from '../ui/ui.tsx'
 
 const some = (names: string[]) => (names.length > 3 ? `${names[0]}、${names[1]}…${names.at(-1)}` : names.join('、'))
 
@@ -155,7 +155,6 @@ export function UnspreadDialog({ table, detail, onClose, onDone }: { table: Tabl
   return (
     <Dialog title={`「${some(names)}」改回原本的樣子`} onClose={onClose}>
       <p>填好的內容都會留在這幾欄。「{detail}」這張表會刪除，用它做的圖表與檢視也會一起刪除。</p>
-      <Hint>這幾欄以前的修改紀錄不再顯示。</Hint>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions"><button onClick={onClose}>取消</button><button className="primary" disabled={busy} onClick={run}>改回原本的樣子</button></div>
     </Dialog>

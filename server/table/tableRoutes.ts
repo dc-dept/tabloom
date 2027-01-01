@@ -9,7 +9,7 @@ import { tableOid } from '../row/trash.ts'
 import { object, name, list, newField, viewParams } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
-export const tableRoutes = ({ pool, app, prefs, databases, metaOf, load, isManager, canCreate, owner, checkArrange, viewName, newTable, alter, own }: Context) => {
+export const tableRoutes = ({ pool, app, prefs, databases, metaOf, load, isManager, canCreate, owner, checkArrange, viewName, newTable, alter, own, tidyWide }: Context) => {
   app.get('/api/databases/:db/tables', async (req): Promise<DatabaseContents> => {
     const { target, cat, access } = await load(req)
     const groups = await cat.meta.groups(cat.tables)
@@ -37,7 +37,18 @@ export const tableRoutes = ({ pool, app, prefs, databases, metaOf, load, isManag
     return {}
   })
   app.post('/api/databases/:db/tables',
-    { schema: { body: object({ name, fields: list(newField), hiddenFrom: list(name), draft: { type: 'boolean' } }, ['name']) } }, (req) => newTable(req))
+    { schema: { body: object({ name, fields: list(newField), hiddenFrom: list(name), draft: { type: 'boolean' } }, ['name']) } }, async (req) => {
+      const made = await newTable(req)
+      await tidyWide.fresh(req.params.db, made.name)
+      return made
+    })
+
+  /** 知道了：系統改成一格一筆的，或要先問的，之後不再提。 */
+  app.post('/api/databases/:db/tables/:table/tidied', async (req) => {
+    const { cat } = await load(req), table = own(req, cat)
+    if (table.tidied) await cat.meta.saveTidied(table.name, { state: 'left' })
+    return {}
+  })
 
   app.patch('/api/databases/:db/tables/:table', { schema: { body: object({ name }, ['name']) } },
     (req) => alter(req, (mine) => { own(req, mine) }, async (tx, cat) => ({ name: await schemaOps.renameTable(tx, cat, cat.table(req.params.table), req.body.name) })))

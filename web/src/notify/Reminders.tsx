@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { isStale } from '../care/CheckDialog.tsx'
 import { canKeep, type AskedOf, type DatabaseContents, type KeyChange, type Mention, type Reminder, type Report, type Notice, type WatchNews, type Quiet } from '../../../shared/types.ts'
 import { planText, type PlanNotice } from '../../../shared/table/impact.ts'
+import { whyText } from '../../../shared/table/tidied.ts'
 import { waitingText } from '../ai/ai.ts'
 import { CHANGED, type DatabaseApi } from '../api.ts'
 import { shortName } from './Comments.tsx'
@@ -130,6 +131,7 @@ export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | 
     ...notices.map((n) => ({ key: `notice ${n.id}`, text: `「${n.label}」${n.name ?? '有變動，請看一下'}`, count: 1, ...(n.by && { title: `${shortName(n.by)}修改了「${n.table}」` }), open: () => { saw([n.id]); onRow(n.table, n.row) }, seen: { id: n.id, saw } })),
     ...watched.filter((n) => tables.some((t) => t.name === n.table)).map((n) => ({ key: watchKey(n), ...watchText(n), count: 1, open: () => { saw([watchKey(n)]); onWatched(n) }, seen: { id: watchKey(n), saw }, ...(n.row === null && { mute: () => { setWatched((now) => now.filter((x) => x.id !== n.id)); void api?.unwatch(n.id).catch(() => {}).then(() => dispatchEvent(new Event(WATCHED))) } }) })),
     ...waiting.map((c) => ({ key: `ai ${c.id}`, text: waitingText(c), count: 1, open: () => onReview(c) })),
+    ...tables.filter((t) => t.tidied).map((t) => ({ key: `tidied ${t.name}`, text: t.tidied!.state === 'done' ? `「${t.name}」改成一格存一筆了` : `「${t.name}」要不要整理？`, count: 1, title: t.tidied!.why ? whyText(t.tidied!.why) : '填的方式不變，可以改回來', open: () => onOpen({ table: t.name }) })),
     ...asked.map((a) => ({ key: `ask ${a.table}`, text: `請確認你在「${a.table}」的資料`, count: a.rows.length, open: () => onOpen({ table: a.table }) })),
     ...toCheck.map((t) => ({ key: `check ${t.name}`, text: `請確認「${t.name}」的內容`, count: 1, open: () => onOpen({ table: t.name }) })),
     ...quiet.map((q) => ({ key: `quiet ${q.table}`, text: `「${q.table}」很久沒更新，還對嗎？`, count: 1, title: `${q.days} 天沒有人改了`, open: () => onOpen({ table: q.table }) })),

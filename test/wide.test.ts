@@ -48,9 +48,11 @@ const cells = async (name = T, fields = ['1月', '2月', '3月', '合計'], who?
   Object.fromEntries((await query(name, {}, who)).rows.map((r) => [r.values['部門'], fields.map((f) => r.values[f] === null ? null : String(r.values[f]))]))
 const stored = async () => (await pool.query(`select d."部門" as part, f."月份"::text as at, f."金額"::text as v from ${SCHEMA}."${D}" f join ${SCHEMA}."${T}" d on d.id = f."部門" order by f."部門", 2`)).rows.map((r) => `${r.part} ${r.at} ${r.v}`)
 
+/** 表名有年份的話，匯入時系統就會自己改好（tidyWide.test.ts）；這裡測的是人自己按，所以先不寫年份。 */
 async function wide() {
-  await ok('POST', url('import'), { name: T, fields: ['部門', '負責人', '1月', '2月', '3月', '合計'], kinds: ['text', 'text', 'number', 'number', 'text', 'number'],
+  await ok('POST', url('import'), { name: '部門費用', fields: ['部門', '負責人', '1月', '2月', '3月', '合計'], kinds: ['text', 'text', 'number', 'number', 'text', 'number'],
     check: false, timeZone: 'Asia/Taipei', rows: [['業務部', '林', '100', '0', '', '100'], ['研發部', '陳', '50', '', '', '50'], ['人資部', '王', '', '', '', '']] })
+  await ok('PATCH', url('tables', '部門費用'), { name: T })
 }
 const suggestion = async () => ((await ok<Advice[]>('GET', url('tables', T, 'advice')))[0] as { spread: SpreadSuggestion }).spread
 async function spread(change: (s: SpreadSuggestion) => object = (s) => s) {

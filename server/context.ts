@@ -18,6 +18,7 @@ import { Auth } from './account/auth.ts'
 import { Idle } from './care/idle.ts'
 import * as gone from './table/gone.ts'
 import { Plans } from './table/plans.ts'
+import { TidyWide } from './table/tidyWide.ts'
 import { markBefore } from './ai/aiAccess.ts'
 import * as practice from './learn/practice.ts'
 import { Catalog, type Held, forMe } from './table/catalog.ts'
@@ -263,6 +264,10 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   const remindAsked = async (now = new Date(), pauses = [5_000, 30_000]) => { if (sender.mails) await mailAsked(pool, url, (email, message) => sender.email(email, message, pauses), now) }
   /** 把不是改資料的事告訴幾位同事，回傳信寄到了誰。 */
   const tellPeople = (database: string, people: string[], message: Message, pauses = [5_000, 30_000]) => notice(pool, sender.mails ? (email, m) => sender.email(email, m, pauses) : null, database, people, message)
+  const tidyWide = new TidyWide({ pool, databases, metaOf, history, touch: (db) => { fresh.touch(db, true); fresh.forget(db) }, tell: tellPeople, link: (db, table) => `${url.replace(/\/+$/, '')}/#${db}/${encodeURIComponent(table)}` })
+  let tidyingWide: Promise<unknown> | null = null
+  // 剛啟動時不做：常常更新版本時，不必每次都看一遍。
+  const sweepWide = setInterval(() => { tidyingWide ??= tidyWide.sweep().catch((e: Error) => console.error(`沒有檢查完要整理的寬表：${e.message}`)).finally(() => { tidyingWide = null }) }, 3_600_000).unref()
   const inspect = () => {
     registrar.check().catch((e: Error) => console.error(`沒有檢查完資料庫的狀況：${e.message}`)).then(() => idle.check()).catch((e: Error) => console.error(`沒有檢查完哪些表沒人用：${e.message}`))
     databases.tidyGone().catch((e: Error) => console.error(`無法收回刪除的表格的權限：${e.message}`))
@@ -285,7 +290,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
 
   const playground = playgroundUrl ? new Playground({ app, auth }, pool, url, playgroundUrl, databases, registrar, (db) => { fresh.touch(db, true); fresh.forget(db) }) : null
   const daily = playground && playgroundDaily && setInterval(() => { void playground.tick() }, 60_000).unref()
-  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); if (daily) clearInterval(daily); clearInterval(notify); clearInterval(keepFiles); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await sprouts.settled(); await tidying; await originals.settled(); await registrar.flush().catch(() => {}); await idle.flush().catch(() => {}); await databases.close() })
+  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); if (daily) clearInterval(daily); clearInterval(notify); clearInterval(keepFiles); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); clearInterval(sweepWide); await tidyingWide; sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await sprouts.settled(); await tidying; await originals.settled(); await registrar.flush().catch(() => {}); await idle.flush().catch(() => {}); await databases.close() })
 
   const readCookie = (req: FastifyRequest, name: string) =>
     req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1)
@@ -318,7 +323,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
     suspects, missions, advice, missing, measures, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
     voice, wishes, siteName, assistant, backup, restart, staff, handoff, groups, org, reviews, usage, hostFile, version, feedback, sorting, ideas, playground, playgroundDaily,
     provisioner, orders, requests, automations, hooks, plans, comments, proposals, pictures, files, originals, presence, watches, openAs, ai, deliveries, teams, pins,
-    publicHost, dist, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, logger,
+    publicHost, dist, tidyWide, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, logger,
   }
 }
 export type Base = Awaited<ReturnType<typeof createBase>>
