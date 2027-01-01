@@ -1,0 +1,83 @@
+{
+"title": "系統架構總圖",
+"goal": "社區圖書館的借書系統：讀者自己找書、預約，館員少做登記，書不會不見。",
+"version": 1, "date": "2027-01-02", "source": "示範用的虛構系統，進度也是虛構的。",
+"kinds": {"gray": "人和其他系統", "blue": "AI", "teal": "借書系統", "amber": "儲存"},
+"lanes": [{"name": "人做", "color": "gray"}, {"name": "AI 做", "color": "blue"}, {"name": "自動跑", "color": "teal"}],
+"layout": [
+ ["reader", "staff"],
+ ["web", "helper"],
+ {"frame": "core", "rows": [["search", "loan", "remind"]]},
+ ["db", "covers", "city"]
+],
+"blocks": [
+ {"id": "reader", "name": "讀者", "short": "找書、借書", "color": "gray", "state": "done", "outside": true, "does": "來借書的人。從網頁自己找，或直接用說的問。"},
+ {"id": "staff", "name": "館員", "short": "上架、處理逾期", "color": "gray", "state": "done", "outside": true, "does": "管書的人。上架新書，處理逾期和遺失。"},
+ {"id": "web", "name": "網頁", "short": "所有功能都在這裡", "color": "teal", "state": "done", "does": "讀者和館員都用同一個網頁，看到的按鈕依身分不同。", "one": "從打開網頁到看到自己的頁面。",
+  "why": ["讀者和館員用同一個網頁，改一次兩邊都有。", "AI 停掉時，這裡照樣做得完。"],
+  "steps": [
+   {"id": "open", "name": "打開網頁", "lane": 0, "note": "手機和電腦都能用，不用安裝。"},
+   {"id": "who", "name": "認出是誰", "sub": "看借書證號碼", "lane": 2, "note": "用借書證號碼和密碼登入，30 天內不用再登入。", "files": ["web/login"]},
+   {"id": "again", "name": "重新輸入", "lane": 0, "note": "連續錯五次，要等十分鐘。"},
+   {"id": "page", "name": "給他的頁面", "sub": "讀者、館員不同", "lane": 2, "note": "館員多了上架和逾期兩頁。", "files": ["web/home"]}],
+  "flow": [["open", "who", "送出證號"], ["who", "again", "密碼不對"], ["who", "page", "認得"], ["again", "who", "再試一次"]],
+  "features": [{"name": "登入", "state": "done", "note": "電腦和手機都試過。", "steps": ["who"]}, {"name": "字放大", "state": "doing", "note": "電腦好了，手機還會擠到。"}]},
+ {"id": "helper", "name": "AI 館員", "short": "用說的找書", "color": "blue", "state": "doing", "does": "讀者說想看什麼，它去查館藏再回答，不自己編書名。", "one": "讀者問一句，到拿到書單。",
+  "why": ["書名只從館藏拿，不會推薦沒有的書。", "AI 不能直接借書，要讀者自己按。"], "now": "能回答找書的問題。", "next": "記得讀者上次問到哪裡。",
+  "steps": [
+   {"id": "ask", "name": "說想看什麼", "sub": "「給小學生的恐龍書」", "lane": 0, "note": "打字或語音都可以。"},
+   {"id": "turn", "name": "整理成條件", "sub": "主題、年齡", "lane": 1, "note": "把一句話變成找書的條件。"},
+   {"id": "look", "name": "查館藏", "lane": 2, "note": "和網頁用同一個找書功能，結果一樣。", "files": ["core/search"]},
+   {"id": "say", "name": "回答書單", "sub": "附上在哪一櫃", "lane": 1, "note": "只列查到的書，查不到就說沒有。"},
+   {"id": "press", "name": "按「借這本」", "lane": 0, "note": "AI 不替人按。"}],
+  "flow": [["ask", "turn", "一句話"], ["turn", "look", "找書條件"], ["look", "say", "查到的書", "data"], ["say", "press", "書單"]],
+  "features": [{"name": "用說的找書", "state": "done", "note": "試過二十個問題。", "steps": ["turn", "look", "say"]}, {"name": "接著上次聊", "state": "todo", "note": "還沒開始。"}]},
+ {"id": "core", "name": "借書系統", "short": "借還都經過這裡", "color": "teal", "state": "done", "does": "不管從網頁還是 AI 來，都走這裡同一套規則。"},
+ {"id": "search", "name": "找書", "short": "書名、主題", "color": "teal", "state": "done", "does": "給條件，回傳有哪些書、在不在架上。", "one": "從條件到排好的書單。",
+  "why": ["在架上的排前面，讀者少跑一趟。"],
+  "steps": [
+   {"id": "in", "name": "收到條件", "lane": 2, "note": "網頁和 AI 送來的格式一樣。"},
+   {"id": "store", "name": "館藏資料", "lane": 2, "store": true, "note": "每一本書一筆，同一書名可以有很多本。"},
+   {"id": "sort", "name": "排順序", "sub": "在架上的先", "lane": 2, "note": "再依出版年，新的在前。"},
+   {"id": "see", "name": "看到書單", "lane": 0, "note": "一頁二十本。"}],
+  "flow": [["in", "store", "照條件查"], ["store", "sort", "符合的書", "data"], ["sort", "see", "排好的書單", "data"]],
+  "features": [{"name": "用書名找", "state": "done", "note": "打錯一個字也找得到。", "steps": ["store"]}, {"name": "用主題找", "state": "done", "note": "二十個主題。"}]},
+ {"id": "loan", "name": "借還", "short": "一本一次一人", "color": "teal", "state": "done", "does": "管誰借了哪一本、什麼時候該還。", "one": "按下「借這本」，到書拿走。",
+  "why": ["先鎖住那一本再記錄，兩個人同時按也只有一個借得到。", "每次借還都留紀錄，書不見時查得到最後是誰。"],
+  "steps": [
+   {"id": "press", "name": "按「借這本」", "lane": 0, "note": "要先登入。"},
+   {"id": "lock", "name": "看還在不在", "sub": "先鎖住那一本", "lane": 2, "note": "鎖十秒，沒完成就放開。", "files": ["core/loan"]},
+   {"id": "queue", "name": "改成預約", "lane": 0, "note": "排隊，輪到時通知。"},
+   {"id": "write", "name": "記下借閱", "sub": "二十一天後到期", "lane": 2, "note": "假日到期順延一天。", "files": ["core/loan"]},
+   {"id": "log", "name": "借閱紀錄", "lane": 2, "store": true, "note": "保留兩年。"}],
+  "flow": [["press", "lock", "哪一本"], ["lock", "queue", "被借走了"], ["lock", "write", "還在"], ["write", "log", "一筆借閱", "data"]],
+  "features": [{"name": "借書", "state": "done", "note": "兩人同時按也試過。", "steps": ["lock", "write"]}, {"name": "預約", "state": "done", "note": "最多五本。", "steps": ["queue"]}, {"name": "續借", "state": "unknown", "note": "程式有，找不到測試紀錄。"}]},
+ {"id": "remind", "name": "提醒", "short": "快到期先通知", "color": "teal", "state": "doing", "does": "每天早上看誰的書快到期，先提醒一次。", "one": "每天早上八點自動跑一次。",
+  "why": ["到期前三天提醒，讀者還來得及續借。"],
+  "steps": [
+   {"id": "wake", "name": "早上八點醒來", "lane": 2, "note": "漏跑時，下次會補。"},
+   {"id": "find", "name": "找快到期的", "sub": "三天內", "lane": 2, "note": "已經提醒過的不再提醒。"},
+   {"id": "send", "name": "寄通知", "lane": 2, "plan": true, "note": "還沒接上簡訊，現在只寄 email。"},
+   {"id": "get", "name": "收到提醒", "lane": 0, "note": "裡面有續借的連結。"}],
+  "flow": [["wake", "find", "開始找"], ["find", "send", "名單", "data"], ["send", "get", "一則通知", "op", "off"]],
+  "features": [{"name": "email 提醒", "state": "done", "note": "試寄過。", "steps": ["find"]}, {"name": "簡訊提醒", "state": "doing", "note": "還沒接上。", "steps": ["send"]}]},
+ {"id": "db", "name": "資料庫", "short": "書和借閱", "color": "amber", "state": "done", "outside": true, "does": "書、讀者和借閱紀錄的正本。每天晚上備份一次。"},
+ {"id": "covers", "name": "封面圖庫", "short": "書的封面", "color": "amber", "state": "done", "outside": true, "does": "放封面圖片，壞掉可以重抓。"},
+ {"id": "city", "name": "市立總館", "short": "跨館借書", "color": "gray", "state": "todo", "outside": true, "does": "別的館的系統。這裡沒有的書，向總館調。"}
+],
+"links": [
+ {"from": "reader", "to": "web", "label": "找書、借書", "text": "讀者自己在網頁上找、借、預約。"},
+ {"from": "reader", "to": "helper", "label": "用說的", "text": "不知道書名時，直接說想看什麼。"},
+ {"from": "staff", "to": "web", "label": "上架", "text": "新書到了，館員在網頁上登記。"},
+ {"from": "web", "to": "core", "label": "送出要求", "text": "網頁上每個按鈕都走這條線。"},
+ {"from": "helper", "to": "search", "label": "查館藏", "text": "AI 只能查，不能借。"},
+ {"from": "core", "to": "db", "label": "存取資料", "kind": "data", "both": true, "text": "每一筆借還都存在這裡，也從這裡拿。"},
+ {"from": "core", "to": "covers", "label": "拿封面", "kind": "data", "both": false, "text": "顯示書單時才去拿。"},
+ {"from": "loan", "to": "city", "label": "調書", "live": false, "text": "還沒接上，現在由館員打電話。"}
+],
+"ways": [
+ {"name": "自己借一本書", "path": ["reader", "打開網頁找書", "web", "送出要借哪一本", "loan", "記下一筆借閱", "db"]},
+ {"name": "用說的找書", "path": ["reader", "說想看什麼", "helper", "整理成找書條件", "search", "查有哪些書", "db"]}
+],
+"log": ["第 1 版：示範用的虛構系統。"]
+}
