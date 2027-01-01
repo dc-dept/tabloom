@@ -141,7 +141,7 @@ export const viewRoutes = ({ app, databases, deliveries, teams, load, viewer, ch
     const { cat, table, gone } = await goneIn(req), found = gone.find((g) => g.id === req.params.id)
     if (!found) throw new UserError('找不到這個畫面，可能已經放回來，或刪除超過 7 天了。', 404)
     if (!found.owner) checkArrange(table)
-    if (!await databases.isOwner(req.params.db, req.me!.id) && await deliveries.toChannel(req.params.db, found.id)) throw new UserError('這會自動送到 Teams 的頻道，所以只有管理者能放回來。', 403)
+    if (!await databases.isOwner(req.params.db, req.me!.id) && (await deliveries.toChannel(req.params.db, found.id)).length) throw new UserError('這會自動送到 Teams 的頻道，所以只有管理者能放回來。', 403)
     const view = await cat.meta.createView(table.name, found.kind, found.name, found.config, !!found.owner, found.id)
     return { ...view, name: seenName(cat, table, { ...view, owner: found.owner }), config: seenOnly(table, view.config, cat.tables) }
   })
