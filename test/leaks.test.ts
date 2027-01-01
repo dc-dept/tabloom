@@ -964,7 +964,7 @@ test('fview：看得到全部，但什麼都不能改', async () => {
   // 誰都能開自己的金鑰，能做的不會超過本人；也能說哪一筆有錯、留言，只留下他寫的話，資料不變。
   // 結束或退回自己的練習，只動自己的進度和自己練習的表。
   // 申請讓系統查，一般的表馬上能用，但不會超過他自己看得到的；只能管自己的。
-  expect.soft(view.allowed.filter((r) => !isRead(r) && !/\/(my-keys|programs|integrations(\/:id)?)$/.test(r) && !['DELETE /api/databases/:db/practice', 'PUT /api/databases/:db/practice', 'POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/reports/seen', 'POST /api/databases/:db/missing', 'POST /api/databases/:db/tables/:table/rows/:id/comments', 'PUT /api/databases/:db/measures/words', 'POST /api/databases/:db/measures/words/forget', 'POST /api/databases/:db/measures/:id/checks'].includes(r))).toEqual([])
+  expect.soft(view.allowed.filter((r) => !isRead(r) && !/\/(my-keys|programs|integrations(\/:id)?)$/.test(r) && !['DELETE /api/databases/:db/practice', 'PUT /api/databases/:db/practice', 'POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/reports/seen', 'POST /api/databases/:db/ai-changes/:id/seen', 'POST /api/databases/:db/missing', 'POST /api/databases/:db/tables/:table/rows/:id/comments', 'PUT /api/databases/:db/measures/words', 'POST /api/databases/:db/measures/words/forget', 'POST /api/databases/:db/measures/:id/checks'].includes(r))).toEqual([])
   expect(await guarded('fview')).toEqual(before)
 }, LONG)
 
