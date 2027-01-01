@@ -18,10 +18,12 @@ import { Popover } from '../ui/ui.tsx'
 /** 表名。寫過說明的，按一下就看到這張表記了什麼；手機沒有滑鼠，不能只放在 title。 */
 function TableName({ table, onEdit }: { table: Table; onEdit: (() => void) | null }) {
   const [open, setOpen] = useState(false), close = useCallback(() => setOpen(false), [])
-  if (!table.note) return <h1 className="ellipsis">{table.name}</h1>
+  // 手機上長的表名縮小、分成兩行，才看得出是哪一張。
+  const long = table.name.length > 7 || undefined
+  if (!table.note) return <h1 className="ellipsis" data-long={long}>{table.name}</h1>
   return (
     <div className="anchor named">
-      <h1><button type="button" aria-expanded={open} title={table.note} onClick={() => setOpen(!open)}><span className="ellipsis">{table.name}</span><span className="noted" aria-hidden>ⓘ</span></button></h1>
+      <h1 data-long={long}><button type="button" aria-expanded={open} title={table.note} onClick={() => setOpen(!open)}><span className="ellipsis">{table.name}</span><span className="noted" aria-hidden>ⓘ</span></button></h1>
       {open && <Popover onClose={close} className="about-table"><p>{table.note}</p>{onEdit && <button type="button" className="link" onClick={() => { close(); onEdit() }}>修改說明</button>}</Popover>}
     </div>
   )
