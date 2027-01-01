@@ -18,6 +18,8 @@ export interface Source {
   cite: string
   /** 程式定時寫入的表：給 AI 看的，不必說給人聽。 */
   again?: string
+  /** 剛才送的修改寫進去了沒有：給 AI 看的。 */
+  sent?: string
 }
 
 export const dayOf = (at: string) => { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
@@ -86,7 +88,7 @@ const LONGEST = 1_500
  * 寫成一小段英數字，AI 照抄時才不容易斷掉。
  */
 export function answerCode({ match, filters, related, days, search, sorts, totals, groupBy }: DataQuery): string | undefined {
-  const q = [filters?.map((f) => [f.field, f.op, ...(f.value === undefined ? [] : [f.value])]), match === 'any' ? 1 : 0, search?.trim() || 0, totals?.map((t) => [t.field, t.op]), groupBy, sorts?.map((x) => [x.field, x.desc ? 1 : 0]), related, days]
+  const q = [filters?.map((f) => [f.field, f.op, ...(f.than !== undefined ? [null, f.than] : f.value === undefined ? [] : [f.value])]), match === 'any' ? 1 : 0, search?.trim() || 0, totals?.map((t) => [t.field, t.op]), groupBy, sorts?.map((x) => [x.field, x.desc ? 1 : 0]), related, days]
     .map((part) => (Array.isArray(part) && !part.length ? 0 : part ?? 0))
   if (!q.some((part, i) => i !== 1 && part)) return undefined
   while (!q.at(-1)) q.pop()
@@ -98,7 +100,7 @@ export function readAnswer(code: string): unknown {
   try {
     const [filters, any, search, totals, groupBy, sorts, related, days] = JSON.parse(Buffer.from(code, 'base64url').toString('utf8')) as any[]
     return {
-      ...(filters && { filters: filters.map(([field, op, value]: unknown[]) => ({ field, op, ...(value !== undefined && { value }) })) }), ...(any && { match: 'any' }), ...(search && { search }),
+      ...(filters && { filters: filters.map(([field, op, value, than]: unknown[]) => ({ field, op, ...(value !== undefined && value !== null && { value }), ...(than !== undefined && { than }) })) }), ...(any && { match: 'any' }), ...(search && { search }),
       ...(totals && { totals: totals.map(([field, op]: unknown[]) => ({ field, op })) }), ...(groupBy && { groupBy }), ...(sorts && { sorts: sorts.map(([field, desc]: unknown[]) => ({ field, desc: !!desc })) }), ...(related && { related }), ...(days && { days }),
     }
   } catch { return null }
