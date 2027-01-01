@@ -110,3 +110,36 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：擋一個群組�
     expect(await hugo.locator('.side-tables').getByText('客戶名單').count()).toBe(0)
   } finally { await world.close() }
 })
+
+test.each([['電腦', false], ['手機', true]] as const)('%s：正式的表後來加「手機」欄位，當場說先收起來了，一般的欄位不會說', { timeout: 90_000 }, async (_device, phone) => {
+  const world = await newWorld()
+  try {
+    const { pool } = world
+    await world.call('POST', '/tables', { name: '客戶名單', fields: [{ name: '客戶名稱', kind: 'text' }] })
+    await world.call('POST', '/tables/客戶名單/rows', { values: { 客戶名稱: '大山商行' } })
+    const { rows: [g] } = await pool.query<{ id: string }>(`insert into tabloom.groups (name) values ('業務部') returning id::text`)
+    await world.call('POST', '/groups', { group: g!.id, access: 'view', hidden: [] })
+    const limit = async () => (await world.call('GET', '/members')).groups.flatMap((x: { limits: { table: string; columns?: object }[] }) => x.limits.filter((l) => l.table === '客戶名單').map((l) => l.columns))
+    const page = await world.open(browser, { phone }); page.setDefaultTimeout(6000)
+    const shot = async (name: string) => { if (process.env.UX_SHOT) await page.screenshot({ path: `${process.env.UX_SHOT}-${name}${phone ? '-phone' : ''}.png` }) }
+    if (phone) await page.getByRole('button', { name: /表格清單|選單/ }).first().click().catch(() => {})
+    await page.locator('.side-tables').getByText('客戶名單').click()
+    const add = async (name: string) => {
+      // 手機上「＋ 新增欄位」在一筆資料的最下面。
+      const button = phone ? page.locator('.panel .add-field') : page.getByText('＋ 新增欄位').first()
+      if (phone && !await button.isVisible()) await page.getByText('大山商行').first().click()
+      await button.click()
+      const dialog = page.locator('dialog[open]').filter({ has: page.getByLabel('名稱') }).last()
+      await dialog.getByLabel('名稱').fill(name)
+      await dialog.locator('.actions .primary').click()
+      await dialog.waitFor({ state: 'detached' })
+    }
+    await add('備註')
+    await page.waitForTimeout(1200)
+    expect(await page.getByText(/看起來是敏感資料/).count()).toBe(0)
+    await add('聯絡手機')
+    await page.getByText('「聯絡手機」看起來是敏感資料，部門與全公司先只看得到一部分。').waitFor()
+    await shot('later')
+    expect(await limit()).toEqual([{ 聯絡手機: 'mask' }])
+  } finally { await world.close() }
+})

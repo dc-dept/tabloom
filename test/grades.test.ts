@@ -218,3 +218,26 @@ test('擋一個群組時，同時在別組的人：多半跟著被擋住；擋�
   await hide(c); await hide(a)
   expect((await tables()).includes(T)).toBe(false)
 })
+
+test('正式的表後來才加的欄位：看起來敏感的先對群組收起來，告訴加的人，等負責人決定', async () => {
+  const add = (name: string, by = owner) => ok('POST', url('tables', T, 'fields'), { name, kind: 'text' }, by)
+  // 前面的測試把分享都收掉了，重新分享給一個部門。
+  await pool.query('delete from tabloom.blocked')
+  const { id } = await ok('POST', '/api/groups', { name: '後勤部' })
+  await send('DELETE', url('members', ids.dan!))
+  await pool.query('delete from tabloom.blocked')
+  await ok('POST', `/api/groups/${id}/people`, { emails: ['dan@example.com'] })
+  await ok('POST', url('groups'), { group: id, access: 'view' })
+  const before = await sight('dan')
+  // 一般的欄位照常看得到；看起來敏感的先收起來。
+  expect(await add('備註')).toEqual({ name: '備註' })
+  expect(await add('手機')).toEqual({ name: '手機', covered: 'mask' })
+  const dan = await sight('dan')
+  expect(dan!.fields).toEqual([...before!.fields, '備註'])
+  expect(dan!.masked).toEqual([...before!.masked, '手機'])
+  // 個別邀請的人在名單上，照舊。
+  expect((await sight('ben'))!.fields).toContain('手機')
+  // 還沒有人決定，所以「誰看得到」仍然會問；負責人打開之後就不再問。
+  const asked = (await asks('amy')).body as GradeAsks
+  expect(asked.fields.find((f) => f.name === '手機')).toMatchObject({ level: 'mask', decided: null })
+})

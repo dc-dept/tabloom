@@ -9,7 +9,9 @@ import type { DatabaseParams, DbRequest } from '../formats.ts'
 import { tableOid, tableOids } from '../row/trash.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { GROUP } from '../table/meta.ts'
-import { closableFields } from './limits.ts'
+import type pg from 'pg'
+import { syncGates } from './gates.ts'
+import { applyLimit, closableFields, type Managed } from './limits.ts'
 
 // 欄位等級：系統照全公司的原則建議，這張表的負責人決定（docs/permissions.md）。
 // 名單是個別邀請的人；透過群組（部門、全公司）進來的不在名單上。
@@ -83,6 +85,33 @@ export function cover(limit: RowLimit | undefined, columns: Record<string, Colum
   const free = more.filter(([name]) => !limit?.filters.some((f) => f.field === name))
   if (!free.length) return null
   return { match: limit?.match ?? 'all', filters: limit?.filters ?? [], columns: { ...now, ...Object.fromEntries(free) } }
+}
+
+/**
+ * 正式的表後來才加的欄位：系統覺得敏感的，先對分享到的每個群組（部門、全公司）收起來，等負責人在「誰看得到」決定。
+ * 不記成決定，所以「誰看得到」仍然會問。個別邀請的人在名單上，照舊。cat 是加好欄位之後、管理者看到的。
+ * 回傳收起來的那幾欄；沒有就是空的。呼叫的人在交易結束後要 databases.sync，同時在兩組的人才會重新排。
+ */
+export async function coverNew(tx: pg.PoolClient, cat: Catalog, memberOf: (to: string) => Promise<Managed>, name: string, added: string[]): Promise<Record<string, ColumnLimit>> {
+  const table = cat.table(name), settings = cat.meta.db, database = cat.meta.database
+  if (table.draft || cat.cellsIn(name).length) return {}
+  const { rows: shares } = await settings.query<{ id: string }>('select id::text from tabloom.shares where database_id = $1 order by id', [database])
+  if (!shares.length) return {}
+  const closable = closableFields(table), grades = gradeFields(name, closable.map((f) => ({ name: f.name, kind: f.kind })), await readPolicy(settings))
+  const columns = Object.fromEntries(closable.filter((f) => added.includes(f.name)).flatMap((f) => {
+    const level = fitLevel(grades.get(f.name)!.level, waysOf(table, f.kind))
+    return level === 'open' ? [] : [[f.name, level] as const]
+  }))
+  if (!Object.keys(columns).length) return {}
+  const saved = await cat.meta.savedLimits(name)
+  for (const { id } of shares) {
+    const to = GROUP + id, next = cover(saved.find((l) => l.user === to)?.limit, columns)
+    if (!next) continue
+    await cat.meta.saveLimit(name, to, next)
+    await applyLimit(tx, cat, table, next, await memberOf(to))
+  }
+  await syncGates(tx, settings, database, cat.schema)
+  return columns
 }
 
 export const createGrades = ({ pool, load, sharing, fresh }: Context) => {
