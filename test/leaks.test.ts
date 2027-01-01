@@ -662,7 +662,7 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'POST /api/v1/tables/:table/rows': ['key', { rows: [{ values: [{ field: 'x', value: 'x' }] }] }], 'PATCH /api/v1/tables/:table/rows': ['key', { rows: [{ id: '1', values: [{ field: 'x', value: 'x' }] }] }], 'GET /api/v1/tables/:table/rows/:id': ['key'],
   'POST /api/v1/tables/:table/changes': ['key', { from: '2026-01-01T00:00:00Z' }],
   'GET /api/v1/doubts': ['key'], 'POST /api/v1/tables/:table/suggestions': ['key', { suggestions: [{ item: 'x', do: 'ask', basis: 'x' }] }],
-  'POST /api/v1/tables/:table/fields': ['key', { changes: [{ do: 'add', field: 'x', kind: 'text' }] }], 'POST /api/v1/tables/:table/restore': ['key', {}], 'POST /api/v1/share': ['key', { people: ['x@example.com'], access: 'view' }],
+  'POST /api/v1/tables/:table/fields': ['key', { changes: [{ do: 'add', field: 'x', kind: 'text' }] }], 'POST /api/v1/tables/:table/restore': ['key', {}], 'POST /api/v1/tables/:table/remove': ['key', { ids: ['1'] }], 'POST /api/v1/share': ['key', { people: ['x@example.com'], access: 'view' }],
   'POST /api/v1/answers/check': ['key', { answer: 'x' }], 'POST /api/v1/tell': ['key', { about: 'missing', note: 'x' }],
   'PUT /api/v1/tables/:table/rows': ['key', { rows: [{ x: 1 }] }], 'DELETE /api/v1/tables/:table/rows': ['key', { keys: ['x'] }], 'PUT /api/v1/tables/:table/stage': ['key', { draft: false }],
   'POST /mcp': ['key', { jsonrpc: '2.0', id: 1, method: 'tools/list' }],
