@@ -1,6 +1,8 @@
 import { useId, type ReactNode } from 'react'
 import { beast, cloth, cub, type Cloth } from './beast.ts'
 import { CLOTH_OF, SIGNS, YEARS } from './signs.tsx'
+import { BALLOON, WORLDS } from './world.tsx'
+import { PLACES, TASTE_CLOTH, TASTES } from './seasons.tsx'
 import { isGlory, SKINS, type Worn } from '../../../shared/learn/sprout.ts'
 
 // 絨絨獸：身體在 beast.ts，這裡是造型與怎麼疊在一起。都是自己畫的 SVG，畫布是 200 × 200。顏色不跟著深色模式變，像一張貼紙。
@@ -24,7 +26,7 @@ export type Mood = 'calm' | 'happy' | 'cheer'
 const FACES = { 'face-wink': 'wink', 'face-sleepy': 'doze', 'face-round': null, 'face-shades': 'shades' } as const
 
 const HATS: Record<string, ReactNode> = {
-  ...SIGNS, ...YEARS,
+  ...SIGNS, ...YEARS, ...TASTES,
   'hat-straw': <><ellipse cx="100" cy="68" rx="52" ry="11" fill="#f0cd7d" /><path d="M72 66Q72 36 100 36T128 66Q100 74 72 66Z" fill="#f7dc98" /><path d="M72 58Q100 67 128 58V66Q100 74 72 66Z" fill="#d9604f" /></>,
   'hat-bow': <g transform="rotate(14 124 62)"><path d="M124 62L104 48Q98 62 104 76ZM124 62L144 48Q150 62 144 76Z" fill="#f2789f" /><circle cx="124" cy="62" r="6.5" fill="#d9557f" /></g>,
   'hat-cap': <><path d="M66 70Q66 38 100 38T134 70Q100 62 66 70Z" fill="#3d7fd0" /><path d="M112 65Q150 60 160 74Q136 78 112 71Z" fill="#2c62a8" /><circle cx="100" cy="38" r="4" fill="#2c62a8" /><circle cx="92" cy="54" r="7" fill="#fff" /></>,
@@ -57,6 +59,7 @@ const WEARS: Record<string, { behind?: ReactNode; front: ReactNode }> = {
 }
 /** 背後的，肩膀在 (150, 236)。 */
 const BACKS: Record<string, ReactNode> = {
+  'back-balloon': BALLOON,
   'back-wings': <Both><path d="M118 236C86 176 44 168 26 188C38 194 36 210 50 214C48 228 64 230 68 240C84 242 100 250 118 254Z" fill={url('wing')} stroke="#9cc8f0" strokeWidth="2" /></Both>,
   'back-snow': <g stroke="#b9def8" strokeWidth="5" strokeLinecap="round" fill="none">{[0, 45, 90, 135, 180, 225, 270, 315].map((a) => <path key={a} d="M150 100V34M150 62l-14-14M150 62l14-14M150 82l-11-11M150 82l11-11" transform={`rotate(${a} 150 170)`} />)}<circle cx="150" cy="170" r="104" stroke="#8fc3f2" strokeWidth="3" /></g>,
   'back-petal': <Both><path d="M124 240C92 168 40 140 16 164C10 190 60 226 120 250Z" fill={url('petal')} /><path d="M120 246C78 226 34 234 30 256C40 278 92 276 122 258Z" fill={url('petal')} /><path d="M116 238Q74 186 32 172M114 252Q74 248 44 256" fill="none" stroke="#fff" strokeWidth="3" opacity=".8" /></Both>,
@@ -91,6 +94,7 @@ const SCENES: Record<string, ReactNode> = {
   'scene-game': <><rect width="200" height="200" fill="#241f3d" /><g stroke="#ff5fa2" strokeWidth="1.5" opacity=".7"><path d="M0 150H200M0 162H200M0 178H200M100 150V200M70 150L40 200M130 150L160 200M40 150L-20 200M160 150L220 200" /></g><g fill="#58e6d9"><path d="M20 30h8v8h8v8h-8v8h-8v-8h-8v-8h8zM168 40h8v8h-8zM180 52h8v8h-8z" /></g><g fill="#ffd45c"><path d="M150 18h16v4h4v16h-4v4h-16v-4h-4V22h4z" /></g><path d="M156 24h4v12h-4z" fill="#b98512" /></>,
   'scene-snow': <><rect width="200" height="200" fill="#b9d6f2" /><path d="M0 128L42 74L76 116L122 62L200 134V200H0Z" fill="#dcebfa" /><path d="M42 74l-14 18 10-3 6 6 7-7 7 2ZM122 62l-16 19 11-3 6 7 8-8 11 3Z" fill="#fff" /><path d="M0 164Q100 146 200 164V200H0Z" fill="#fff" /><path d="M22 168l12-34 12 34ZM168 170l10-28 10 28Z" fill="#6fa88f" /><path d="M27 154q7 4 14 0l-7-20ZM172 158q6 3 12 0l-6-16Z" fill="#fff" /><g fill="#fff">{[[18, 26, 3], [52, 44, 2], [86, 20, 2.4], [148, 28, 3], [182, 56, 2.4], [14, 92, 2], [188, 104, 3], [70, 70, 2]].map(([x, y, r]) => star(x!, y!, r))}</g></>,
   'scene-sakura': <><rect width="200" height="200" fill="#fde3ec" /><circle cx="100" cy="96" r="78" fill="#fff2f6" /><path d="M-4 200Q14 130 4 60M4 100Q30 74 60 34" fill="none" stroke="#9a6a5c" strokeWidth="9" strokeLinecap="round" /><g fill="#f9b3c8"><circle cx="6" cy="34" r="30" /><circle cx="44" cy="20" r="26" /><circle cx="78" cy="10" r="19" /><circle cx="22" cy="68" r="17" /></g><g fill="#ffd0de"><circle cx="0" cy="22" r="19" /><circle cx="38" cy="10" r="17" /><circle cx="18" cy="56" r="10" /></g><path d="M0 172Q100 160 200 172V200H0Z" fill="#c9e3b4" /><g fill="#f59ab6">{[[122, 34], [160, 62], [142, 20], [184, 110], [18, 128], [176, 30], [170, 184], [30, 186]].map(([x, y]) => <ellipse key={x} cx={x} cy={y} rx="4" ry="2.4" transform={`rotate(${x! * 7} ${x} ${y})`} />)}</g></>,
+  ...PLACES, ...WORLDS,
   'scene-lantern': <><rect width="200" height="200" fill="#5b1f3d" /><circle cx="100" cy="98" r="82" fill="#7d2c48" /><path d="M0 26Q50 48 100 28T200 24" fill="none" stroke="#f2c14e" strokeWidth="2" />{[[22, 34, 1], [58, 38, 0.8], [146, 26, 0.8], [180, 24, 1]].map(([x, y, k]) => <g key={x} transform={`translate(${x} ${y}) scale(${k})`}><path d="M0 0v8M0 38v12" stroke="#f2c14e" strokeWidth="2.5" /><ellipse cy="23" rx="17" ry="15" fill="#f0524b" /><path d="M-7 9q-6 14 0 28M7 9q6 14 0 28" fill="none" stroke="#ffb08a" strokeWidth="1.8" /><path d="M-8 8H8M-8 38H8" stroke="#ffd45c" strokeWidth="4" strokeLinecap="round" /></g>)}<path d="M0 172Q100 160 200 172V200H0Z" fill="#3e1430" /><g fill="#ffe08a">{[[30, 118], [168, 112], [14, 146], [186, 142], [84, 16], [118, 14]].map(([x, y]) => star(x!, y!))}</g></>,
   'scene-rainbow': <><rect width="200" height="200" fill="#d5effb" /><g fill="none" strokeWidth="9">{['#f28b82', '#fbbc62', '#fde37a', '#9ed99b', '#8bc4ee', '#c0a6ec'].map((c, i) => <circle key={c} cx="100" cy="132" r={118 - i * 9} stroke={c} />)}</g><path d="M0 160Q100 140 200 160V200H0Z" fill="#a9dba0" /><g fill="#fff"><circle cx="18" cy="140" r="15" /><circle cx="36" cy="146" r="12" /><circle cx="182" cy="140" r="15" /><circle cx="164" cy="146" r="12" /></g></>,
 }
@@ -99,7 +103,7 @@ const SCENES: Record<string, ReactNode> = {
 const CLOTHS: Record<string, Cloth> = {
   'hat-crown': { ...cloth('#2b2350', '#e8782a', '#ffe6b0'), edge: '#d9a441', pic: '#d9a441' },
   'wear-cape': cloth('#2f2a78', '#e9a93a', '#f1ecff'), 'hat-beanie': cloth('#4a68b8', '#ef7f6d', '#f3f7ff'), 'wear-scarf': cloth('#4a68b8', '#e9a93a', '#f3f7ff'), 'hat-wreath': cloth('#a8476a', '#f2a93f', '#fff0f4'), 'wear-sakura': cloth('#a8476a', '#7fb873', '#fff0f4'),
-  ...CLOTH_OF,
+  ...CLOTH_OF, ...TASTE_CLOTH,
 }
 const HAT = 'translate(0 -30) scale(.95) translate(-100 -66)', PHONES = 'translate(0 6) scale(1.02) translate(-100 -94)', NECK = 'scale(.44) translate(-150 -264)', BACK = 'translate(0 -8) scale(.6) translate(-150 -236)'
 const GLORY = new Set(SKINS.filter(isGlory).map((k) => k.id))
