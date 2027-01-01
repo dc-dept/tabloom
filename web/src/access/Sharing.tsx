@@ -93,9 +93,9 @@ export function ShareGroup({ database, tables, shared, admin, admins, onManage, 
   const all = group !== undefined && isEveryone(group)
   useEffect(() => { if (all) setAccess('view') }, [all])
   const share = useAction(async () => {
-    const { unshared, restored } = await account.shareGroup(database, id, access, hidden)
+    const { unshared, restored, covered } = await account.shareGroup(database, id, access, hidden)
     setId(''); setHidden([])
-    await onDone(`「${group!.name}」的 ${group!.size} 個人登入後就會看到。${restored?.length ? '以前分享過，沿用當時藏起來的內容，請在下面確認。' : ''}${unshared.length ? `你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。` : ''}`)
+    await onDone(`「${group!.name}」的 ${group!.size} 個人登入後就會看到。${restored?.length ? '以前分享過，沿用當時藏起來的內容，請在下面確認。' : ''}${covered ? `${covered} 欄看起來敏感，先收起來了，負責人確認後才打開。` : ''}${unshared.length ? `你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。` : ''}`)
   }, () => {})
   const manage = admin ? <button type="button" className="link" onClick={onManage}>管理群組</button> : null
   // 群組是大家共用的，只有系統管理員能改；說清楚找誰，才不會一直找按鈕。

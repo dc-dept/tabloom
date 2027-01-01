@@ -11,6 +11,7 @@ import { UserError } from './errors.ts'
 import type { Entry } from './row/history.ts'
 import { checkStage, linkedDrafts, outsiders, settle } from './access/drafts.ts'
 import { applyLimit, keepColumns, touchesUnseen, type Managed } from './access/limits.ts'
+import { coverAdded, coveredBy } from './access/grades.ts'
 import { GROUP, seenName } from './table/meta.ts'
 import * as rows from './row/rows.ts'
 import * as schemaOps from './table/schema.ts'
@@ -52,8 +53,15 @@ export const createEditing = ({
   }
 
   /** 調整之後，每個人看不到的仍然看不到。 */
-  const keeping = async <T>(tx: pg.PoolClient, cat: Catalog, run: () => Promise<T>) => {
-    const result = await keepDeciding(tx, cat, () => keepColumns(tx, cat, () => Catalog.load(tx, cat.schema, cat.meta), run))
+  const keeping = async <T>(tx: pg.PoolClient, cat: Catalog, run: () => Promise<T>, req?: object) => {
+    const reload = () => Catalog.load(tx, cat.schema, cat.meta)
+    const result = await keepDeciding(tx, cat, () => keepColumns(tx, cat, reload, async () => {
+      const done = await run()
+      // 正式的表後來才加的欄位沒有經過「草稿變正式」那一關：看起來敏感的先對群組收起來，等負責人決定。
+      const covered = await coverAdded(tx, cat, reload, (to) => databases.memberOf(cat.meta.database, to))
+      if (req && Object.keys(covered).length) coveredBy.set(req, covered)
+      return done
+    }))
     // 欄位改名、換類型之後，要同意才能改的還是那幾欄。
     await syncGates(tx, cat.meta.db, cat.meta.database, cat.schema)
     return result
@@ -65,7 +73,12 @@ export const createEditing = ({
    * 有些調整只改 tabloom 的設定，PostgreSQL 不會擋，所以用自己帳號執行的人也要檢查。
    */
   const alter = async <T>(req: DbRequest & { body?: unknown }, check: (mine: Catalog) => void, run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
-    try { return await alterAs(req, check, run) } catch (e) {
+    try {
+      const result = await alterAs(req, check, run)
+      // 群組多了限制，同時在別組的人要重新看照哪一組。
+      if (coveredBy.has(req)) await databases.sync({ database: (req.params as DatabaseParams).db })
+      return result
+    } catch (e) {
       const said = e instanceof UserError ? hushed([e.message])[0]! : null
       throw said !== null && said !== (e as Error).message && !await isManager(req) ? new UserError(said, (e as UserError).status) : e
     }
@@ -88,14 +101,14 @@ export const createEditing = ({
       await save?.(cat.meta.db, await Catalog.load(tx, cat.schema, cat.meta))
       return result
     }
-    if (!manager || !mine) return change(req, (tx, cat) => { check(cat); return told(tx, cat, () => keeping(tx, cat, () => run(tx, cat))) })
+    if (!manager || !mine) return change(req, (tx, cat) => { check(cat); return told(tx, cat, () => keeping(tx, cat, () => run(tx, cat), req)) })
     let all: Catalog | undefined
     try {
       return await transaction(pool, (settings) => restructure(manager.pool, async (tx) => {
         const cat = all = await Catalog.load(tx, manager.schema, metaOf(settings, db, manager.user))
         const mine = await databases.username(db, req.me!.id)
         if (mine) await actFor(tx, mine)
-        return told(tx, cat, () => keeping(tx, cat, () => run(tx, cat)))
+        return told(tx, cat, () => keeping(tx, cat, () => run(tx, cat), req))
       }))
     } catch (e) {
       throw all && e instanceof UserError && mentionsUnseen(e.message, mine, all, req) ? new UserError(UNSEEN, 409) : e

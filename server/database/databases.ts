@@ -982,7 +982,7 @@ export class Databases {
         await settings.query(
           `insert into tabloom.members (database_id, user_id, access, until) values ($1, $2, $3, $4)
            on conflict (database_id, user_id) do update set access = excluded.access, until = excluded.until, share_id = null`, [id, member.id, access, until])
-        return this.#restore(settings, pool, schema, id, ownerId, { user: member.id, username: credentials.username, email: member.email, access }, member.id, hidden, open)
+        return (await this.#restore(settings, pool, schema, id, ownerId, { user: member.id, username: credentials.username, email: member.email, access }, member.id, hidden, open)).restored
       })
       await this.#save(id, member.id, credentials)
       await this.#syncGates(id)
@@ -1002,12 +1002,14 @@ export class Databases {
   async #restore(settings: pg.PoolClient, pool: pg.Pool, schema: string, id: string, ownerId: string, member: Managed, who: string, hidden: string[], open: string[] = []) {
     const meta = new Meta(settings, id, ownerId), before = (await settings.query('select from tabloom.past_limits where database_id = $1 and who = $2 limit 1', [id, who])).rowCount
     // 負責人決定收起來的欄位：透過群組進來的人不在名單上，一開始就看不到。個別邀請的人照邀請的人選的。
-    const graded = member.user.startsWith(GROUP) && (await settings.query(`select from tabloom.graded where database_id = $1 and level <> 'open' limit 1`, [id])).rowCount
-    if (!before && !hidden.length && !graded) return []
+    // 系統覺得敏感、還沒有人決定過的也先收起來，等負責人確認。
+    const graded = member.user.startsWith(GROUP)
+    if (!before && !hidden.length && !graded) return { restored: [], covered: 0 }
     return transaction(pool, async (tx) => {
       const cat = await Catalog.load(tx, schema, meta, null, true), all = (await reviveMember(settings, id, who, cat, tx)).filter((p) => !(p.limit.hidden && open.includes(p.table)))
       const past = [...all.filter((p) => !hidden.includes(p.table)), ...hidden.map((name) => ({ table: cat.table(name).name, limit: { match: 'all', filters: [], hidden: true } as RowLimit }))]
-      for (const [table, columns] of graded ? await coveredIn(settings, tx, cat, id) : []) {
+      const sensitive = graded ? await coveredIn(settings, tx, cat, id, member.access === 'view') : null
+      for (const [table, columns] of sensitive?.found ?? []) {
         const at = past.findIndex((p) => p.table === table), next = cover(past[at]?.limit, columns)
         if (next) past.splice(at < 0 ? past.length : at, at < 0 ? 0 : 1, { table, limit: next })
       }
@@ -1022,7 +1024,7 @@ export class Databases {
         await applyLimit(tx, cat, t, closed, member)
       }
       await forget(settings, id, who)
-      return all.flatMap((p) => (cat.aside.some((g) => g.table === p.table) ? [] : [p.table]))
+      return { restored: all.flatMap((p) => (cat.aside.some((g) => g.table === p.table) ? [] : [p.table])), covered: sensitive?.undecided ?? 0 }
     })
   }
 
@@ -1419,17 +1421,17 @@ export class Databases {
     if (group.used) throw new UserError(`已經分享給「${group.name}」了，直接在下面改權限就好。`, 409)
     const { pool, schema } = await this.#admin(id, ownerId)
     const { unshared, ...credentials } = await createRole(pool, schema, 'group', access, await this.#closed(id), await this.#pairings(id))
-    let restored: string[]
+    let restored: string[], covered: number
     try {
       await this.#test(target, credentials).catch((e) => {
         throw e instanceof UserError ? new UserError(`已經可以建立帳號，但新帳號連不上資料庫：${e.message}`, 409) : e
       })
-      restored = await transaction(this.#db, async (settings) => {
+      ;({ restored, covered } = await transaction(this.#db, async (settings) => {
         const { rows: [s] } = await settings.query<{ id: string }>(
           'insert into tabloom.shares (database_id, group_id, username, password_encrypted, access) values ($1, $2, $3, $4, $5) returning id::text',
           [id, groupId, credentials.username, this.#secrets.encrypt(credentials.password, `${id}/${credentials.username}`), access])
         return this.#restore(settings, pool, schema, id, ownerId, { user: GROUP + s!.id, username: credentials.username, email: `群組「${group.name}」`, access }, TEAM + groupId, hidden)
-      })
+      }))
     } catch (e) {
       await dropRole(pool, credentials.username).catch(() => {})
       if ((e as { code?: string }).code === '23505') throw new UserError(`已經分享給「${group.name}」了，直接在下面改權限就好。`, 409)
@@ -1437,7 +1439,7 @@ export class Databases {
     }
     await this.#syncGone(id).catch(() => {})
     await this.sync({ database: id })
-    return { unshared, ...(restored.length && { restored }) }
+    return { unshared, ...(restored.length && { restored }), ...(covered && { covered }) }
   }
 
   /** 部門調整時，把同一份權限也給另一個群組。先收好限制再建立，所以沿用的方式和「再分享一次」相同。 */

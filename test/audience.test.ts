@@ -43,6 +43,8 @@ beforeAll(async () => {
   await clear()
   await pool.query('drop schema if exists tabloom cascade')
   const created = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' })
+  // 這些測試不看敏感欄位的建議（test/grades.test.ts 在看），所以先關掉，分享給群組時才不會自動收起來。
+  await pool.query(`insert into tabloom.grade_policy (policy) values ('{"topics":[],"words":[]}')`)
   ;({ app, auth } = created)
   for (const name of ['owner', ...PEOPLE]) cookie[name] = `tabloom_session=${(await created.auth.acceptInvite(await created.auth.invite(`${name}@example.com`, name === 'owner'), 'correct horse battery')).token}`
   for (const r of (await pool.query<{ id: string; email: string }>('select id::text, email from tabloom.users')).rows) ids[r.email.split('@')[0]!] = r.id

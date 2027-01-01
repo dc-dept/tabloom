@@ -60,21 +60,36 @@ export async function savePolicy(db: Db, { topics, words }: GradePolicy, by: str
 const waysOf = (table: Table, kind: Table['fields'][number]['kind']): Level[] => (canMask(kind) && table.primaryKey ? ['open', 'mask', 'hide'] : ['open', 'hide'])
 
 /**
- * 負責人決定要收起來的欄位：新加入的人或群組一開始就照這樣，不會先看得到。
- * cat 是管理者看到的；回傳每張表要加上的欄位限制。
+ * 新分享到的群組一開始就要收起來的欄位：負責人決定收起來的，加上系統覺得敏感、還沒有人決定過的（照建議先收，等負責人確認）。
+ * 這樣不會先看得到。cat 是管理者看到的；回傳每張表要加上的欄位限制，undecided 是其中還沒有人決定過的有幾欄。
+ * 還是草稿的表不管：沒受邀的人本來就看不到，變成正式時會問。
  */
-export async function coveredIn(settings: Db, tx: Db, cat: Catalog, database: string): Promise<Map<string, Record<string, ColumnLimit>>> {
-  const { rows } = await settings.query<{ oid: string; field: string; level: ColumnLimit }>(
-    `select table_oid::text as oid, field_name as field, level from tabloom.graded where database_id = $1 and level <> 'open'`, [database])
-  const found = new Map<string, Record<string, ColumnLimit>>()
-  if (!rows.length) return found
-  const tables = cat.tables.filter((t) => !cat.cellsIn(t.name).length), oids = await tableOids(tx, cat, tables)
+export async function coveredIn(settings: Db, tx: Db, cat: Catalog, database: string, /** 還沒有人決定過的也照建議收起來；只對只能看的群組這樣做，能改的群組是一起填資料的人。 */ suggest: boolean): Promise<{ found: Map<string, Record<string, ColumnLimit>>; undecided: number }> {
+  const { rows } = await settings.query<{ oid: string; field: string; level: Level }>('select table_oid::text as oid, field_name as field, level from tabloom.graded where database_id = $1', [database])
+  const found = new Map<string, Record<string, ColumnLimit>>(), policy = await readPolicy(settings)
+  const tables = cat.tables.filter((t) => !t.draft && !cat.cellsIn(t.name).length), oids = await tableOids(tx, cat, tables)
+  let undecided = 0
   for (const t of tables) {
-    const closable = closableFields(t), ways = (name: string) => waysOf(t, closable.find((f) => f.name === name)!.kind)
-    const columns = Object.fromEntries(rows.filter((r) => r.oid === String(oids.get(t.name)) && closable.some((f) => f.name === r.field)).map((r) => [r.field, fitLevel(r.level, ways(r.field)) as ColumnLimit]))
+    const closable = closableFields(t), done = new Map(rows.filter((r) => r.oid === String(oids.get(t.name))).map((r) => [r.field, r.level]))
+    // 和「誰看得到」的建議同一套：抽幾筆看內容的樣子，內容不離開伺服器。
+    const real = closable.filter((f) => !f.formula && f.kind !== 'link')
+    let samples: Record<string, unknown>[] = []
+    if (real.length) {
+      // 讀不到也照名稱判斷；失敗的查詢不能讓整個交易作廢。
+      await tx.query('savepoint sample')
+      try { samples = (await tx.query<Record<string, unknown>>(`select ${real.map((f) => `${quote(f.name)}::text`).join(', ')} from ${cat.ref(t)} limit ${SAMPLES}`)).rows; await tx.query('release savepoint sample') } catch { await tx.query('rollback to savepoint sample') }
+    }
+    const grades = gradeFields(t.name, closable.map((f) => ({ name: f.name, kind: f.kind, samples: samples.flatMap((r) => (typeof r[f.name] === 'string' && r[f.name] ? [r[f.name] as string] : [])) })), policy)
+    const columns: Record<string, ColumnLimit> = {}
+    for (const f of closable) {
+      const level = fitLevel(done.get(f.name) ?? (suggest ? grades.get(f.name)!.level : 'open'), waysOf(t, f.kind))
+      if (level === 'open') continue
+      columns[f.name] = level
+      if (!done.has(f.name)) undecided++
+    }
     if (Object.keys(columns).length) found.set(t.name, columns)
   }
-  return found
+  return { found, undecided }
 }
 
 /** 把要收起來的欄位加到原本的限制上；原本比較嚴的照舊。整張都看不到的不用動。 */
@@ -88,14 +103,15 @@ export function cover(limit: RowLimit | undefined, columns: Record<string, Colum
 }
 
 /**
- * 正式的表後來才加的欄位：系統覺得敏感的，先對分享到的每個群組（部門、全公司）收起來，等負責人在「誰看得到」決定。
+ * 正式的表後來才加的欄位：系統覺得敏感的，先對分享到、只能看的每個群組（部門、全公司）收起來，等負責人在「誰看得到」決定。
+ * 能改的群組是一起填資料的人，收起來他們就沒辦法填，所以不動。
  * 不記成決定，所以「誰看得到」仍然會問。個別邀請的人在名單上，照舊。cat 是加好欄位之後、管理者看到的。
  * 回傳收起來的那幾欄；沒有就是空的。呼叫的人在交易結束後要 databases.sync，同時在兩組的人才會重新排。
  */
 export async function coverNew(tx: pg.PoolClient, cat: Catalog, memberOf: (to: string) => Promise<Managed>, name: string, added: string[]): Promise<Record<string, ColumnLimit>> {
   const table = cat.table(name), settings = cat.meta.db, database = cat.meta.database
   if (table.draft || cat.cellsIn(name).length) return {}
-  const { rows: shares } = await settings.query<{ id: string }>('select id::text from tabloom.shares where database_id = $1 order by id', [database])
+  const { rows: shares } = await settings.query<{ id: string }>(`select id::text from tabloom.shares where database_id = $1 and access = 'view' order by id`, [database])
   if (!shares.length) return {}
   const closable = closableFields(table), grades = gradeFields(name, closable.map((f) => ({ name: f.name, kind: f.kind })), await readPolicy(settings))
   const columns = Object.fromEntries(closable.filter((f) => added.includes(f.name)).flatMap((f) => {
@@ -113,6 +129,24 @@ export async function coverNew(tx: pg.PoolClient, cat: Catalog, memberOf: (to: s
   await syncGates(tx, settings, database, cat.schema)
   return columns
 }
+
+/** 這次調整多出來的欄位，每張表各自判斷；before 是調整前、now 是調整後管理者看到的。新的表不管，它還是草稿。 */
+export async function coverAdded(tx: pg.PoolClient, before: Catalog, reload: () => Promise<Catalog>, memberOf: (to: string) => Promise<Managed>): Promise<Record<string, Record<string, ColumnLimit>>> {
+  const { rowCount } = await before.meta.db.query(`select from tabloom.shares where database_id = $1 and access = 'view' limit 1`, [before.meta.database])
+  if (!rowCount) return {}
+  const now = await reload(), found: Record<string, Record<string, ColumnLimit>> = {}
+  for (const t of now.tables) {
+    const was = before.tables.find((x) => x.name === t.name)
+    const added = was ? t.fields.filter((f) => !was.fields.some((x) => x.name === f.name)).map((f) => f.name) : []
+    if (!added.length) continue
+    const columns = await coverNew(tx, now, memberOf, t.name, added)
+    if (Object.keys(columns).length) found[t.name] = columns
+  }
+  return found
+}
+
+/** 這個請求先收起來了哪些欄位，回應時告訴加欄位的人。 */
+export const coveredBy = new WeakMap<object, Record<string, Record<string, ColumnLimit>>>()
 
 export const createGrades = ({ pool, load, sharing, fresh }: Context) => {
   const dbOf = (req: DbRequest) => (req.params as DatabaseParams).db
@@ -150,18 +184,23 @@ export const createGrades = ({ pool, load, sharing, fresh }: Context) => {
     })
     const columns = Object.fromEntries(fit.filter(([, level]) => level !== 'open')) as Record<string, ColumnLimit>
     const oid = await tableOid(target, cat, table)
+    // 還沒有人決定過的欄位，群組那邊是系統照建議先收起來的；負責人第一次說大家看得到，就一起打開。決定過再改回來的不會自動打開。
+    const { rows: before } = await pool.query<{ field: string }>('select field_name as field from tabloom.graded where database_id = $1 and table_oid = $2', [db, oid])
+    const opened = fit.filter(([field, level]) => level === 'open' && !before.some((b) => b.field === field)).map(([field]) => field)
     // 先記下來：這時候才加入的人也會照著收起來。
     for (const [field, level] of fit) {
       await pool.query(`insert into tabloom.graded (database_id, table_oid, field_name, level, by_id) values ($1, $2, $3, $4, $5)
         on conflict (database_id, table_oid, field_name) do update set level = excluded.level, by_id = excluded.by_id, at = now()`, [db, oid, field, level, req.me!.id])
     }
     const result: Graded = { changed: 0, skipped: [] }
-    if (Object.keys(columns).length) {
+    if (Object.keys(columns).length || opened.length) {
       // 個別邀請的人在名單上，照舊；透過群組（部門、全公司）進來的先收起來，要給哪個群組看，到「誰看得到」打開。
       for (const m of (await sharing.people(req, name)).members.filter((x) => x.userId.startsWith(GROUP))) {
         const was = m.limits.find((l) => l.table === name)
         if (was?.beyond) { result.skipped.push({ who: m.email, why: '他看得到哪幾筆是用你看不到的欄位決定的，要請管理者處理' }); continue }
-        const next = cover(was && { match: was.match, filters: was.filters, ...(was.hidden && { hidden: true }), ...(was.columns && { columns: was.columns }) }, columns)
+        const kept = was?.columns && Object.fromEntries(Object.entries(was.columns).filter(([c]) => !opened.includes(c))), reopened = !!was?.columns && !was.hidden && Object.keys(kept!).length < Object.keys(was.columns).length
+        const base = was && { match: was.match, filters: was.filters, ...(was.hidden && { hidden: true }), ...(kept && Object.keys(kept).length && { columns: kept }) }
+        const next = cover(base, columns) ?? (reopened ? base! : null)
         if (!next) {
           const used = Object.keys(columns).filter((c) => was?.filters.some((f) => f.field === c))
           if (used.length && !was?.hidden) result.skipped.push({ who: m.email, why: `用「${used.join('、')}」決定他看得到哪幾筆，所以一定看得到` })
