@@ -17,7 +17,7 @@ export interface Owner { database: string; user: string; every?: boolean }
 
 interface Payload {
   label: string | null
-  /** to_jsonb 的原文；不經過 JavaScript 解析，大數字才不會失真。 */
+  /** row_to_json 的原文；不經過 JavaScript 解析，大數字才不會失真，也不用 jsonb，json 欄位才不會被重排。 */
   row: string
   /** 刪除當時的欄位。用編號對應，之後改名也找得到。 */
   columns: { attnum: number; name: string }[]
@@ -70,16 +70,17 @@ export class Trash {
       const { rows } = await this.#db.query<{ payload: Buffer; user_id: string }>('select payload, user_id::text from tabloom.trash where id = any($1) and database_id = $2', [restore, owner.database])
       const kept = rows.flatMap((r) => this.#open(r.payload, { ...owner, user: r.user_id }) ?? [])
       // 刪的時候看得到全部的人，現在不一定還看得到。
-      needed ||= kept.some((p) => p.deep)
+      // 這一筆自己連到他看不到的資料時，也要由系統接回，不然那一格會變空白。
+      needed ||= kept.some((p) => p.deep) || await this.#notManager(target, cat)
       system ||= kept.some((p) => p.system)
     }
     if (!needed) return null
     const hands = await this.#hands(target, owner)
-    if (!hands && system && !owner.every && await this.#notManager(target, cat)) throw new UserError('連著的資料有些你看不到，請管理者處理。', 409)
+    if (!hands && system && await this.#notManager(target, cat)) throw new UserError('連著的資料有些你看不到，請管理者處理。', 409)
     return hands
   }
 
-  async #notManager(target: pg.Pool, cat: Catalog) {
+  async #notManager(target: Db, cat: Catalog) {
     const { rows: [me] } = await target.query<{ role: string }>('select current_user::text as role')
     return me!.role !== await cat.meta.keeper()
   }
@@ -116,7 +117,7 @@ export class Trash {
     }
 
     const { rows: kept } = await tx.query<{ id: string; row: string; label: string | null }>(
-      `select r.${pk}::text as id, to_jsonb(r)::text as row, r.${quote(table.labelField ?? table.primaryKey!)}::text as label
+      `select r.${pk}::text as id, row_to_json(r)::text as row, r.${quote(table.labelField ?? table.primaryKey!)}::text as label
          from ${cat.ref(table)} r where r.${pk} = ${key}`, [ids])
     const columns = [...await columnNames(tx, cat.ref(table))].map(([attnum, name]) => ({ attnum, name }))
     const links = new Map<string, Payload['links']>(kept.map((f) => [f.id, []]))
@@ -144,7 +145,7 @@ export class Trash {
     const wide = new Map((spread.size ? await getRows(tx, cat, table, ids) : []).map((r) => [r.id!, r.values]))
     for (const [detail, link] of spread) {
       const { rows } = await tx.query<{ id: string; rows: string[] }>(
-        `select d.${quote(link)}::text as id, array_agg(to_jsonb(d)::text) as rows from ${cat.ref(detail)} d where d.${quote(link)} = ${key} group by 1`, [ids])
+        `select d.${quote(link)}::text as id, array_agg(row_to_json(d)::text) as rows from ${cat.ref(detail)} d where d.${quote(link)} = ${key} group by 1`, [ids])
       const oid = await tableOid(tx, cat, detail)
       const columns = [...await columnNames(tx, cat.ref(detail))].map(([attnum, name]) => ({ attnum, name }))
       const names = table.fields.filter((f) => f.cell?.table === detail).map((f) => f.name)
@@ -306,14 +307,20 @@ export class Trash {
     const current = await columnNames(tx, cat.ref(table))
     const renamed = nameMaps(payloads, current)
     const pk = quote(table.primaryKey!)
-    const { names, values } = columnsBack(cat, table, payloads, current)
+    const deep = payloads.flatMap((p) => p.deep ?? []), as = hands?.cat ?? cat
+    const lend = <T>(run: () => Promise<T>) => (hands ? hands.lend(tx, run) : run())
+    // 管理者看得到每一張表，才知道連到的對象現在在不在；其他人只看自己看得到的。
+    const put = deep.length || hands || !await this.#notManager(tx, cat) ? await lend(() => putBack(tx, as, deep, { table: as.table(table.name), columns: payloads.map((p) => p.columns), rows: payloads.map((p) => p.row) })) : null
+    const off = put && await lend(() => put.ahead())
+    const first = off ? renamed.map((map, i) => (off[i]!.length ? JSON.stringify((JSON.parse(map) as { was: string; now: string }[]).filter((c) => !off[i]!.includes(c.now))) : map)) : renamed
+    const { names, values } = columnsBack(cat, table, payloads, current, !!put)
     // 一句寫入全部，同時刪除又互相連結的資料才能一起回來。
     const { rows: restored } = await tx.query<{ id: string }>(
       `with r as materialized (
          select p.* from unnest($1::text[], $2::text[]) as t(old, map), lateral ${populate(cat, table, 't')} as p
        )
        insert into ${cat.ref(table)} (${names.map(quote).join(', ')}) overriding system value
-       select ${values.join(', ')} from r returning ${pk}::text as id`, [payloads.map((p) => p.row), renamed])
+       select ${values.join(', ')} from r returning ${pk}::text as id`, [payloads.map((p) => p.row), first])
 
     // 只補回現在還是空白的連結；刪除後改連到別筆的保留新的。
     const pkColumn = [...current].find(([, name]) => name === table.primaryKey)![0]
@@ -385,17 +392,27 @@ export class Trash {
     }
     await this.#onlyHeld(tx, cat, table, payloads, restored.map((r) => r.id), idOf)
     const deletedAt = new Map(payloads.map((p, i) => [idOf(p), rows[i]!.deleted_at]))
-    const deep = payloads.filter((p) => p.deep)
     let back: Restored['back'] = [], lost = 0
-    if (deep.length) {
-      const at = hands?.cat ?? cat, put = () => putBack(tx, at, deep.map((p) => p.deep!), { table: at.table(table.name), columns: payloads.map((p) => p.columns), rows: payloads.map((p) => p.row) })
-      const done = hands ? await hands.lend(tx, put) : await put()
+    if (put) {
+      const done = await lend(() => put.rest())
       // 刪除的時間用最早的那一次：它們的紀錄都從那時候開始接。
       const since = rows.map((r) => r.deleted_at).sort()[0]!
       back = [...done.back].map(([name, ids]) => ({ table: name, rows: ids.map((id) => ({ id, deletedAt: since })) }))
       lost = done.lost
     }
-    return { rows: restored.map((r) => ({ id: r.id, deletedAt: deletedAt.get(r.id)! })), back, lost }
+    const same = names.filter((n) => table.fields.some((f) => f.name === n))
+    return { rows: restored.map((r) => ({ id: r.id, deletedAt: deletedAt.get(r.id)! })), back, lost, was: payloads.map((p, i) => ({ id: idOf(p), row: p.row, map: renamed[i]!, names: same })) }
+  }
+
+  /** 救回之後，哪幾欄和刪除前不一樣：連到的已經不在，或表上有別的系統加的程式改了內容。全部都放回去之後才比。 */
+  async differs(tx: Db, cat: Catalog, table: Table, was: Restored['was']): Promise<string[]> {
+    if (!was.length || !was[0]!.names.length) return []
+    const pk = quote(table.primaryKey!)
+    const { rows } = await tx.query<{ name: string }>(
+      `select distinct a.key as name from unnest($1::text[], $2::text[], $3::text[]) as t(id, old, map), lateral ${populate(cat, table, 't')} as p
+         join ${cat.ref(table)} r on r.${pk}::text = p.${pk}::text, lateral json_each_text(row_to_json(p)) a join lateral json_each_text(row_to_json(r)) b on b.key = a.key
+        where a.key = any($4) and a.value is distinct from b.value`, [was.map((w) => w.id), was.map((w) => w.row), was.map((w) => w.map), was[0]!.names])
+    return was[0]!.names.filter((n) => rows.some((r) => r.name === n))
   }
 
   /** 刪除時只是文字的代號，不能因為那一欄後來換成圖片，或名稱給了圖片欄位，就變成打得開的圖片。 */
@@ -423,6 +440,8 @@ export interface Restored {
   back: { table: string; rows: { id: string; deletedAt: string }[] }[]
   /** 幾筆因為一定要連的對象已經不在，沒有放回去。 */
   lost: number
+  /** 刪除前的內容，交給 differs 比對。 */
+  was: { id: string; row: string; map: string; names: string[] }[]
 }
 
 /** 和要救回的那幾筆一起刪掉的。 */
@@ -435,15 +454,15 @@ const valueIn = (p: Payload, attnum: number) => JSON.parse(p.row)[p.columns.find
 export const nameMaps = (payloads: Pick<Payload, 'columns'>[], current: ReadonlyMap<number, string>) =>
   payloads.map((p) => JSON.stringify(p.columns.flatMap((c) => (current.has(c.attnum) ? [{ was: c.name, now: current.get(c.attnum) }] : []))))
 /** 把保留的內容 from.old 依 from.map 換回現在的一筆資料。 */
-export const populate = (cat: Catalog, table: Table | string, from: string) => `jsonb_populate_record(null::${cat.ref(table)},
-  (select jsonb_object_agg(n.now, ${from}.old::jsonb -> n.was) from jsonb_to_recordset(${from}.map::jsonb) as n(was text, now text)))`
+export const populate = (cat: Catalog, table: Table | string, from: string) => `json_populate_record(null::${cat.ref(table)},
+  (select json_object_agg(n.now, ${from}.old::json -> n.was) from jsonb_to_recordset(${from}.map::jsonb) as n(was text, now text)))`
 
 /** 要放回哪幾欄，以及每一欄的內容。 */
-function columnsBack(cat: Catalog, table: Table, payloads: Pick<Payload, 'columns'>[], current: ReadonlyMap<number, string>) {
+function columnsBack(cat: Catalog, table: Table, payloads: Pick<Payload, 'columns'>[], current: ReadonlyMap<number, string>, /** 對象在不在已經由 putBack 看過。 */ sure = false) {
   const names = [...current.values()].filter((name) => payloads.some((p) => p.columns.some((c) => current.get(c.attnum) === name)))
   const values = names.map((name) => {
     const f = table.fields.find((x) => x.name === name)
-    if (f?.kind !== 'link' || f.required) return `r.${quote(name)}`
+    if (sure || f?.kind !== 'link' || f.required) return `r.${quote(name)}`
     // 原本連到的資料可能後來也被刪除了；這時留空白，不要因此整筆救不回來。
     const linked = cat.table(f.linkTable!)
     const exists = `exists (select from ${cat.ref(linked)} l where l.${quote(linked.primaryKey!)} = r.${quote(name)})`

@@ -105,7 +105,7 @@ export async function collect(tx: pg.PoolClient, cat: Catalog, table: string, pk
   const at = (t: string) => `${t}.tableoid::text || '/' || ${t}.ctid::text`
   const key = (oid: string) => all.find((e) => e.child === oid && e.pk.length === 1)?.pk_names[0]
   const start = [...known].find(([, t]) => t.name === table)![0]
-  const { rows: roots } = await tx.query<Found>(`select t.${quote(pk)}::text as root, to_jsonb(t)::text as row, ${at('t')} as at, null as id from ${cat.ref(table)} t where t.${quote(pk)}::text = any($1) order by 1 ${lock('t')}`, [ids])
+  const { rows: roots } = await tx.query<Found>(`select t.${quote(pk)}::text as root, row_to_json(t)::text as row, ${at('t')} as at, null as id from ${cat.ref(table)} t where t.${quote(pk)}::text = any($1) order by 1 ${lock('t')}`, [ids])
   const seen = new Set(roots.map((r) => r.at)), cascaded: { oid: string; rows: Found[] }[] = [], links: { edge: Edge; rows: Found[] }[] = []
   let count = 0
   let level: [string, Found[]][] = [[start, roots]]
@@ -113,7 +113,7 @@ export async function collect(tx: pg.PoolClient, cat: Catalog, table: string, pk
     const next = new Map<string, Found[]>()
     for (const [oid, parents] of level) for (const edge of all.filter((e) => e.parent === oid)) {
       const child = cat.ref(known.get(edge.child)!.name), from = [parents.map((p) => p.root), parents.map((p) => p.row)]
-      const row = edge.type === 'c' ? 'to_jsonb(c)' : `jsonb_build_object(${[...new Map([...edge.pk, ...edge.key].map((n, i) => [n, [...edge.pk_names, ...edge.names][i]!]))].map(([n, name]) => `'${n}', c.${quote(name)}`).join(', ')})`
+      const row = edge.type === 'c' ? 'row_to_json(c)' : `jsonb_build_object(${[...new Map([...edge.pk, ...edge.key].map((n, i) => [n, [...edge.pk_names, ...edge.names][i]!]))].map(([n, name]) => `'${n}', c.${quote(name)}`).join(', ')})`
       const own = edge.type === 'c' && key(edge.child)
       const { rows } = await tx.query<Found>(
         `select p.root, ${row}::text as row, ${at('c')} as at, ${own ? `c.${quote(own)}::text` : 'null'} as id
@@ -158,16 +158,20 @@ async function tableNames(tx: Db, schema: string) {
   return new Map(rows.map((r) => [r.oid, { name: r.name }]))
 }
 
-interface Key { child: string; parent: string; names: string[]; to: string[]; /** 這幾欄之中可以空白的。 */ open: string[] }
+interface Key { child: string; parent: string; /** parent 的編號。 */ of: string; names: string[]; to: string[]; /** 這幾欄之中可以空白的。 */ open: string[] }
 
-/**
- * 把連帶動到的放回去；要在刪的那幾筆已經放回去之後。blank 是剛放回去的那幾筆，當時連到的對象那時還沒回來的接回去。
- * 有一筆和現在的資料衝突就整個不做，留著下次再救。回傳放回了哪些，以及幾筆因為必填的對象已經不在而沒有放。
- */
-export async function putBack(tx: pg.PoolClient, cat: Catalog, deep: Deep[], root: { table: Table; columns: Column[][]; rows: string[] }): Promise<{ back: Map<string, string[]>; lost: number }> {
+export interface PutBack {
+  /** 刪的那幾筆放回去之前：它們必填的對象也是跟著刪掉的，就先放回。回傳每一筆哪幾欄要先空著，對象還沒回來。 */
+  ahead(): Promise<string[][]>
+  /** 刪的那幾筆放回去之後：其他的放回來，先空著的連結接好。回傳放回了哪些，以及幾筆因為必填的對象已經不在而沒有放。 */
+  rest(): Promise<{ back: Map<string, string[]>; lost: number }>
+}
+
+/** 把連帶動到的放回去，root 是刪的那幾筆。有一筆和現在的資料衝突就整個不做，留著下次再救。 */
+export async function putBack(tx: pg.PoolClient, cat: Catalog, deep: Deep[], root: { table: Table; columns: Column[][]; rows: string[] }): Promise<PutBack> {
   const known = await tableNames(tx, cat.schema), back = new Map<string, string[]>()
   const { rows: keys } = await tx.query<Key>(
-    `select r.conrelid::text as child, format('%I.%I', pn.nspname, t.relname) as parent, ${NAMES('r.conrelid', 'r.conkey')} as names, ${NAMES('r.confrelid', 'r.confkey')} as to,
+    `select r.conrelid::text as child, r.confrelid::text as of, format('%I.%I', pn.nspname, t.relname) as parent, ${NAMES('r.conrelid', 'r.conkey')} as names, ${NAMES('r.confrelid', 'r.confkey')} as to,
             array(select a.attname::text from pg_attribute a where a.attrelid = r.conrelid and a.attnum = any(r.conkey) and not a.attnotnull) as open
        from pg_constraint r join pg_class c on c.oid = r.conrelid join pg_namespace n on n.oid = c.relnamespace join pg_class t on t.oid = r.confrelid join pg_namespace pn on pn.oid = t.relnamespace
       where n.nspname = $1 and r.contype = 'f' and r.conparentid = 0`, [cat.schema])
@@ -190,28 +194,44 @@ export async function putBack(tx: pg.PoolClient, cat: Catalog, deep: Deep[], roo
     batches.push({ oid, name, pair: some.every((s) => s.pair), keys: keys.filter((k) => k.child === oid), now: [...now.values()].filter((n) => some.some((s) => s.columns.some((c) => now.get(c.attnum) === n))),
       rows: some.flatMap((s, i) => s.rows.map((row, j) => ({ row, map: maps[i]!, id: s.ids?.[j] ?? null }))) })
   }
+  const { rows: pks } = await tx.query<{ oid: string; names: string[] }>(`select p.conrelid::text as oid, ${NAMES('p.conrelid', 'p.conkey')} as names from pg_constraint p join pg_class c on c.oid = p.conrelid join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and p.contype = 'p'`, [cat.schema])
+  const pkOf = (oid: string) => pks.find((p) => p.oid === oid)?.names ?? []
   // 必填的對象可能也在這一批裡，所以放得進去的先放，放到沒有新的為止。
   const waiting = new Map(batches.map((b) => [b, b.rows])), placed = new Map<Batch, Batch['rows']>()
-  for (let more = true; more;) {
-    more = false
-    for (const [b, rows] of waiting) {
-      if (!rows.length) continue
-      const need = b.keys.filter((k) => !k.open.length), ref = cat.ref(b.name)
-      const { rows: ready } = await tx.query<{ n: number }>(
-        `select t.n::int as n from unnest($1::text[], $2::text[]) with ordinality as t(old, map, n), lateral ${populate(cat, b.name, 't')} as r ${need.length ? `where ${need.map(there).join(' and ')}` : ''}`, [rows.map((r) => r.row), rows.map((r) => r.map)])
-      if (!ready.length) continue
-      const now = new Set(ready.map((r) => r.n - 1)), some = rows.filter((_, i) => now.has(i))
-      const values = b.now.map((n) => { const loose = b.keys.filter((k) => k.open.includes(n)); return loose.length ? `case when ${loose.map(there).join(' and ')} then r.${quote(n)} end` : `r.${quote(n)}` })
-      await tx.query(
-        `insert into ${ref} (${b.now.map(quote).join(', ')}) overriding system value select ${values.join(', ')} from unnest($1::text[], $2::text[]) as t(old, map), lateral ${populate(cat, b.name, 't')} as r${b.pair ? ' on conflict do nothing' : ''}`,
-        [some.map((r) => r.row), some.map((r) => r.map)])
-      placed.set(b, [...placed.get(b) ?? [], ...some])
-      waiting.set(b, rows.filter((_, i) => !now.has(i)))
-      more = true
+  const place = async (/** 沒有主鍵的，之後就接不回先空著的連結。 */ keyed: boolean) => {
+    for (let more = true; more;) {
+      more = false
+      for (const [b, rows] of waiting) {
+        if (!rows.length || keyed && !pkOf(b.oid).length) continue
+        const need = b.keys.filter((k) => !k.open.length), ref = cat.ref(b.name)
+        const { rows: ready } = await tx.query<{ n: number }>(
+          `select t.n::int as n from unnest($1::text[], $2::text[]) with ordinality as t(old, map, n), lateral ${populate(cat, b.name, 't')} as r ${need.length ? `where ${need.map(there).join(' and ')}` : ''}`, [rows.map((r) => r.row), rows.map((r) => r.map)])
+        if (!ready.length) continue
+        const now = new Set(ready.map((r) => r.n - 1)), some = rows.filter((_, i) => now.has(i))
+        const values = b.now.map((n) => { const loose = b.keys.filter((k) => k.open.includes(n)); return loose.length ? `case when ${loose.map(there).join(' and ')} then r.${quote(n)} end` : `r.${quote(n)}` })
+        await tx.query(
+          `insert into ${ref} (${b.now.map(quote).join(', ')}) overriding system value select ${values.join(', ')} from unnest($1::text[], $2::text[]) as t(old, map), lateral ${populate(cat, b.name, 't')} as r${b.pair ? ' on conflict do nothing' : ''}`,
+          [some.map((r) => r.row), some.map((r) => r.map)])
+        placed.set(b, [...placed.get(b) ?? [], ...some])
+        waiting.set(b, rows.filter((_, i) => !now.has(i)))
+        more = true
+      }
     }
   }
-  for (const [b, rows] of waiting) if (!b.pair) lost += rows.length
-  for (const [b, rows] of placed) if (!b.pair && rows[0]!.id !== null) back.set(b.name, rows.map((r) => r.id!))
+  const own = [...known].find(([, t]) => t.name === root.table.name)![0], ownMaps = nameMaps(root.columns.map((columns) => ({ columns })), await columnNames(tx, cat.ref(root.table)))
+  const mine = keys.filter((k) => k.child === own), params = [root.rows, ownMaps]
+  /** 對象現在在，或是一起放回去的其中一筆。 */
+  const near = (k: Key) => (k.of === own ? `(${there(k)} or exists (select from unnest($1::text[], $2::text[]) as t(old, map), lateral ${populate(cat, root.table, 't')} as q where ${k.names.map((n, i) => `q.${quote(k.to[i]!)} = r.${quote(n)}`).join(' and ')}))` : there(k))
+  const ahead = async () => {
+    const need = mine.filter((k) => !k.open.length), loose = mine.filter((k) => k.open.length)
+    if (need.length && waiting.size) {
+      const { rows } = await tx.query(`select from unnest($1::text[], $2::text[]) as t(old, map), lateral ${populate(cat, root.table, 't')} as r where not (${need.map(near).join(' and ')}) limit 1`, params)
+      if (rows.length) await place(true)
+    }
+    if (!loose.length) return root.rows.map(() => [])
+    const { rows } = await tx.query<{ off: boolean[] }>(`select array[${loose.map((k) => `not ${near(k)}`).join(', ')}] as off from unnest($1::text[], $2::text[]) with ordinality as t(old, map, n), lateral ${populate(cat, root.table, 't')} as r order by t.n`, params)
+    return rows.map((r) => loose.flatMap((k, i) => (r.off[i] ? k.open : [])))
+  }
 
   /** 剛放回去、連結先空著的，對象回來之後再接上。 */
   const rejoin = async (oid: string, name: string, rows: { row: string; map: string }[], pk: string[]) => {
@@ -222,24 +242,27 @@ export async function putBack(tx: pg.PoolClient, cat: Catalog, deep: Deep[], roo
         [rows.map((r) => r.row), rows.map((r) => r.map)])
     }
   }
-  const { rows: pks } = await tx.query<{ oid: string; names: string[] }>(`select p.conrelid::text as oid, ${NAMES('p.conrelid', 'p.conkey')} as names from pg_constraint p join pg_class c on c.oid = p.conrelid join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and p.contype = 'p'`, [cat.schema])
-  const pkOf = (oid: string) => pks.find((p) => p.oid === oid)?.names ?? []
-  for (const [b, rows] of placed) await rejoin(b.oid, b.name, rows, pkOf(b.oid))
-  const own = [...known].find(([, t]) => t.name === root.table.name)![0], ownMaps = nameMaps(root.columns.map((columns) => ({ columns })), await columnNames(tx, cat.ref(root.table)))
-  await rejoin(own, root.table.name, root.rows.map((row, i) => ({ row, map: ownMaps[i]! })), pkOf(own))
+  const rest = async () => {
+    await place(false)
+    for (const [b, rows] of waiting) if (!b.pair) lost += rows.length
+    for (const [b, rows] of placed) if (!b.pair && rows[0]!.id !== null) back.set(b.name, rows.map((r) => r.id!))
+    for (const [b, rows] of placed) await rejoin(b.oid, b.name, rows, pkOf(b.oid))
+    await rejoin(own, root.table.name, root.rows.map((row, i) => ({ row, map: ownMaps[i]! })), pkOf(own))
 
-  // 變空白的連結接回來；刪除後改連到別筆的保留新的。
-  for (const l of deep.flatMap((d) => d.links)) {
-    const name = known.get(String(l.table))?.name
-    if (!name) continue
-    const now = await columnNames(tx, cat.ref(name)), at = (n: number) => now.get(n)
-    if (![...l.pk, ...l.key].every(at)) continue
-    const [pk, key, set] = [l.pk, l.key, l.set].map((ns) => ns.map((n) => quote(at(n)!))) as [string[], string[], string[]]
-    const target = keys.filter((k) => k.child === String(l.table) && k.names.length === key.length && key.every((n) => k.names.map(quote).includes(n)))
-    const [map] = nameMaps([{ columns: [...new Set([...l.pk, ...l.key])].map((n) => ({ attnum: n, name: String(n) })) }], now)
-    await tx.query(
-      `update ${cat.ref(name)} s set ${set.map((n) => `${n} = r.${n}`).join(', ')} from unnest($1::text[]) as x(old), lateral (select x.old, $2::text as map) as t, lateral ${populate(cat, name, 't')} as r
-        where ${pk.map((n) => `s.${n} = r.${n}`).join(' and ')} and ${set.map((n) => `s.${n} is null`).join(' and ')}${key.filter((n) => !set.includes(n)).map((n) => ` and s.${n} = r.${n}`).join('')}${target.map((k) => ` and ${there(k)}`).join('')}`, [l.rows, map])
+    // 變空白的連結接回來；刪除後改連到別筆的保留新的。
+    for (const l of deep.flatMap((d) => d.links)) {
+      const name = known.get(String(l.table))?.name
+      if (!name) continue
+      const now = await columnNames(tx, cat.ref(name)), at = (n: number) => now.get(n)
+      if (![...l.pk, ...l.key].every(at)) continue
+      const [pk, key, set] = [l.pk, l.key, l.set].map((ns) => ns.map((n) => quote(at(n)!))) as [string[], string[], string[]]
+      const target = keys.filter((k) => k.child === String(l.table) && k.names.length === key.length && key.every((n) => k.names.map(quote).includes(n)))
+      const [map] = nameMaps([{ columns: [...new Set([...l.pk, ...l.key])].map((n) => ({ attnum: n, name: String(n) })) }], now)
+      await tx.query(
+        `update ${cat.ref(name)} s set ${set.map((n) => `${n} = r.${n}`).join(', ')} from unnest($1::text[]) as x(old), lateral (select x.old, $2::text as map) as t, lateral ${populate(cat, name, 't')} as r
+          where ${pk.map((n) => `s.${n} = r.${n}`).join(' and ')} and ${set.map((n) => `s.${n} is null`).join(' and ')}${key.filter((n) => !set.includes(n)).map((n) => ` and s.${n} = r.${n}`).join('')}${target.map((k) => ` and ${there(k)}`).join('')}`, [l.rows, map])
+    }
+    return { back, lost }
   }
-  return { back, lost }
+  return { ahead, rest }
 }

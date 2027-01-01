@@ -208,7 +208,8 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       /** 連帶回來的與放不回去的筆數。 */
       const followed: Restored['back'] = []
       let lost = 0
-      const bring = async (at: Table, ids: string[]) => { const done = await trash.restore(tx, cat, at, ids, owner, hands); followed.push(...done.back); lost += done.lost; return done.rows }
+      const was = new Map<Table, Restored['was']>()
+      const bring = async (at: Table, ids: string[]) => { const done = await trash.restore(tx, cat, at, ids, owner, hands); followed.push(...done.back); lost += done.lost; was.set(at, [...was.get(at) ?? [], ...done.was]); return done.rows }
       const restored = change.restore?.length ? await bring(table, change.restore) : []
       // 先有被連的，連過來的才接得回去。
       const back: { table: Table; rows: { id: string; deletedAt: string }[] }[] = []
@@ -270,6 +271,10 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       logged.push(...await history.save(tx, cat, table, log, owner, via))
       const together = [...also.map((a) => ({ table: a.table.name, ...(a.kept.length ? { restore: a.kept } : { remove: back.find((b) => b.table === a.table)?.rows.map((r) => r.id) ?? [] }) })),
         ...back.filter((b) => !also.some((a) => a.table === b.table)).map((b) => ({ table: b.table.name, remove: b.rows.map((r) => r.id) }))]
+      for (const [at, rows] of was) {
+        const fields = await trash.differs(tx, cat, at, rows)
+        if (fields.length) left.push({ why: `「${at.name}」救回來了，但${fields.map((f) => `「${f}」`).join('')}和刪除前不一樣：連到的資料已經不在，或資料庫裡的其他程式改了它。` })
+      }
       if (lost) left.push({ why: hands ? '連著的資料裡，有些一定要連的對象已經不在了，所以沒有一起回來。' : `跟著刪掉的有 ${lost.toLocaleString()} 筆，一定要連的對象已經不在了，所以沒有一起回來。` })
       return { rows, skipped, ...(came.length && { along: came.map((a) => ({ table: a.table.name, label: a.label })) }), ...(left.length && { left }), undo: kept && { update: undo, remove: [...restored.map((r) => r.id), ...added], restore: kept, ...(others.length && { others }), ...(together.length && { also: together }), ...(change.same && { same: change.same }) } }
     })

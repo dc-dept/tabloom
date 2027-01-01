@@ -466,7 +466,7 @@ export function TableView(props: TableViewProps) {
     // 等前面的修改都存好，才知道要還原哪一個。
     queue.last = queue.last.then(run).then(async (result) => {
       if (result?.to) return reopenAt(result.to, `已復原：${result.undone}`, null)
-      setNotice(result?.undone && !result.skipped ? { text: `已復原：${result.undone}`, undo: false, redo: true } : null)
+      setNotice(result?.undone && !result.skipped ? { text: [`已復原：${result.undone}`, ...(result.left ?? []).map((l) => l.why)].join('。'), undo: false, redo: true } : null)
       setError(result?.skipped ? `有 ${result.skipped} 筆後來又被改過，保留現在的內容。` : '')
       // 打開著的那一筆也要換成復原後的內容。
       setPanel((p) => { const row = p?.row && result?.rows.find((r) => r.id === p.row!.id); return row ? { ...p, row } : p })
