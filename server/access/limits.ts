@@ -5,7 +5,7 @@ import { formulaDepends, isBorrowed, type Access, type ColumnLimit, type Field, 
 import { CELLS_PREFIX, ROWS_PREFIX as PREFIX, type Catalog } from '../table/catalog.ts'
 import { quote, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
-import { followFilters, GROUP, KEY } from '../table/meta.ts'
+import { ACCOUNT, followFilters, GROUP, KEY } from '../table/meta.ts'
 import { filterSql } from '../row/rows.ts'
 import { Params } from '../row/params.ts'
 
@@ -245,7 +245,8 @@ export async function keepColumns<T>(tx: pg.PoolClient, cat: Catalog, reload: ()
         // 原本整個遮住的改成文字之後會露出頭尾，所以先藏起來。
         if (how) columns[f.name] = how === 'mask' && (!canMask(f.kind) || (f.kind === 'text' && was!.field.kind !== 'text')) ? 'hide' : how
       }
-      const to = { ...limit, columns }
+      // 給其他程式的帳號照標成機密的；改名與刪除已經跟著改了。
+      const to = { ...limit, columns: user.startsWith(ACCOUNT) ? limit.columns ?? {} : columns }
       await now.meta.saveLimit(table.name, user, to)
       await applyLimit(tx, now, table, to, member)
     }

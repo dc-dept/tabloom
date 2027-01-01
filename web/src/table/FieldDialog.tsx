@@ -1,6 +1,6 @@
 import { canProject } from '../../../shared/table/project.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { emptyConfig, canBeUnique, canGate, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type Row, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table, type LinkBack, mostlyIn, type NameMatch } from '../../../shared/types.ts'
+import { emptyConfig, canBeUnique, canGate, canSeal, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type Row, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table, type LinkBack, mostlyIn, type NameMatch } from '../../../shared/types.ts'
 import { FillChoice, HowMany } from '../care/Advice.tsx'
 import { clock, useApi } from '../api.ts'
 import { saveSheet } from '../ui/files.ts'
@@ -59,6 +59,7 @@ interface Props {
   onNote?: ((field: Field) => void) | null
   /** 改這一欄要先經過同意。 */
   onGate?: ((field: Field) => void) | null
+  onSeal?: ((field: Field) => void) | null
   /** 改每個選項的顏色。 */
   onLook?: ((field: Field) => void) | null
   /** 拿掉了幾個選項；可能還有資料在用。 */
@@ -71,7 +72,7 @@ interface Props {
   onTidied: (field: Field, tidied: { from: string; to: string }[], many: boolean) => void
 }
 
-export function FieldDialog({ split, onMake, table, tables, seen, field, naming, computing, bringing, connect, tell, remove, onClose, onDone, onRules, onNote, onGate, onLook, onDropped, onMerged, onTidied, onYear, onTold }: Props) {
+export function FieldDialog({ split, onMake, table, tables, seen, field, naming, computing, bringing, connect, tell, remove, onClose, onDone, onRules, onNote, onGate, onSeal, onLook, onDropped, onMerged, onTidied, onYear, onTold }: Props) {
   const api = useApi(), origin = useOrigin()
   const [name, setName] = useState(field?.name ?? naming ?? '')
   // null 表示還沒選過，依名稱自動判斷。
@@ -481,6 +482,7 @@ export function FieldDialog({ split, onMake, table, tables, seen, field, naming,
         {field && !converting && table.rules.filter((r) => ruleFields(r).includes(field.name)).map((r) => <p className="hint" key={r.name}>規則：{ruleText(r)}</p>)}
         {field && onNote && !converting && <button type="button" className="link" onClick={() => onNote(field)}>{field.note ? '改這一欄的說明…' : '寫這一欄的說明…'}</button>}
         {field && onGate && !field.readonly && canGate(field) && !converting && <button type="button" className="link" onClick={() => onGate(field)}>{table.gate?.fields.includes(field.name) ? '改這一欄要先經過同意（更改）' : '改這一欄要先經過同意…'}</button>}
+        {field && onSeal && canSeal(field) && field.sealed !== 'made' && !converting && <button type="button" className="link" onClick={() => onSeal(field)}>{field.sealed ? '取消機密…' : '標成機密，不給其他系統與 AI…'}</button>}
         {field && onRules && canBeUnique(field) && !converting && <button type="button" className="link" onClick={() => onRules(field)}>避免重複或撞期…</button>}
         {converting && !connecting && kind === 'links' && (
           <div className="notice" role="status">

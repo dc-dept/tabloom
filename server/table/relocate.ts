@@ -8,6 +8,7 @@ import { isUp } from '../../shared/row/sign.ts'
 import { SAMPLE_PREFIX } from '../../shared/learn/templates.ts'
 import { canBeUnique, canKeep, emptyConfig, formulaFields, isBorrowed, ruleFields, seesAll, splitMulti, type EditableKind, type Field, type NewRule, type Table, type Tile, type ViewConfig } from '../../shared/types.ts'
 import { Catalog } from './catalog.ts'
+import { sealAccounts } from '../access/sealing.ts'
 import { narrowedIn } from '../notify/comments.ts'
 import { begin, quote, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
@@ -313,6 +314,8 @@ async function copySettings(tx: pg.PoolClient, load: () => Promise<Catalog>, fre
     const table = now.table(name), order = (was.layout.order ?? was.fields.map((f) => f.name)).filter((n) => table.fields.some((f) => f.name === n))
     await meta.saveLayout(name, { ...was.layout, order: [...table.fields.map((f) => f.name).filter((n) => !order.includes(n)), ...order] })
     for (const f of was.fields) if (f.look && table.fields.some((x) => x.name === f.name)) await meta.saveLook(name, f.name, f.look)
+    for (const f of was.fields) if (f.sealed === 'own' && table.fields.some((x) => x.name === f.name)) await meta.saveSealed(name, f.name, true)
+    if (was.fields.some((f) => f.sealed === 'own')) await sealAccounts(tx, now, table)
     if (was.marks.length) await meta.saveMarks(table, seenOnly(table, { ...emptyConfig(), marks: was.marks }, now.tables).marks ?? [], now.tables)
     await saveNotes(tx, now, table, { ...(was.note && { table: was.note }), fields: Object.fromEntries(was.fields.flatMap((f) => (f.note && table.fields.some((x) => x.name === f.name && !isBorrowed(x)) ? [[f.name, f.note]] : []))) })
     const key = was.fields.find((f) => f.primaryKey && f.required)

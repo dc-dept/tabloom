@@ -55,6 +55,7 @@ export function checkAutomation(cat: Catalog, table: Table, { filters, notify, c
   }
   if (send) {
     if (!send.fields.length) throw new UserError('請選要送出哪些欄位。')
+    for (const f of send.fields) if (cat.field(table, f).sealed) throw new UserError(`「${f}」是機密，不能送給其他系統。`)
     for (const f of send.fields) if (!canSend(cat.field(table, f))) throw new UserError(`「${f}」不能送給其他系統。`)
   }
   if (!create) return

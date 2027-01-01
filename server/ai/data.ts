@@ -166,6 +166,7 @@ export async function listTables({ cat, link, write, toFill }: Reader) {
         ...(write && (f.readonly ? { readOnly: true } : f.required && { required: true })),
       }
     }).concat((t.masked ?? []).map((m) => ({ name: m.name, type: 'masked', ...describe([m.note, '內容已經遮住一部分，只能照樣顯示，不能拿來查詢、排序或統計']) }))),
+    ...(t.withheld && { confidential: t.withheld, confidentialNote: '這幾欄標成機密，不給其他系統與 AI；要看請本人打開 link。' }),
     ...setsOf(t), ...rulesOf(t),
   }))
   for (const t of tables) { const list = await toFill?.(cat.table(t.name)); if (list?.length) t.toFill = list }

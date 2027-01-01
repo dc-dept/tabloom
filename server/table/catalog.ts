@@ -1,7 +1,7 @@
 import type { SavedKind } from '../../shared/table/kinds.ts'
 import { labelFieldOf } from '../../shared/import/csv.ts'
 import { canProject } from '../../shared/table/project.ts'
-import { bandNames, canGate, canLookUp, canSingleOut, DEMO, formulaKind, markFilters, OPS, rollupOps, ruleFields, type CellValue, type Field, type FieldKind, type Formula, type MaskedField, type Numbering, type Awaiting, type Deleted, type Rule, type Table, type View } from '../../shared/types.ts'
+import { bandNames, canGate, canLookUp, canSingleOut, DEMO, formulaFields, formulaKind, markFilters, OPS, rollupOps, ruleFields, type CellValue, type Field, type FieldKind, type Formula, type MaskedField, type Numbering, type Awaiting, type Deleted, type Rule, type Table, type View } from '../../shared/types.ts'
 import { canMask } from '../../shared/access/mask.ts'
 import { quote, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
@@ -42,6 +42,8 @@ interface ColumnRow {
   /** 整筆讀得到、也能放回去。 */
   whole: boolean
   readable: boolean
+  /** 由資料庫算出來的欄位用到哪幾欄。 */
+  needs: string[] | null
 }
 
 /** 整張表的事只算一次，不要逐欄重算；資料庫可能有好幾百張表。用到新的系統目錄時，structure.ts 的代號也要加上它。 */
@@ -109,7 +111,11 @@ const COLUMNS = `
          c.links -> a.attnum::text ->> 0 as link_table, c.links -> a.attnum::text ->> 1 as link_column,
          coalesce(has_column_privilege(c.oid, a.attnum, 'insert') or has_column_privilege(c.oid, a.attnum, 'update'), false) as writable,
          c.can_insert, c.can_update, c.can_delete, c.can_alter, c.restorable, c.whole,
-         coalesce(has_column_privilege(c.oid, a.attnum, 'select'), true) as readable
+         coalesce(has_column_privilege(c.oid, a.attnum, 'select'), true) as readable,
+         case when a.attgenerated <> '' then array(
+           select b.attname::text from pg_attrdef e join pg_depend p on p.classid = 'pg_attrdef'::regclass and p.objid = e.oid and p.refclassid = 'pg_class'::regclass and p.refobjid = a.attrelid
+             join pg_attribute b on b.attrelid = a.attrelid and b.attnum = p.refobjsubid
+            where e.adrelid = a.attrelid and e.adnum = a.attnum and b.attnum <> a.attnum) end as needs
     from tables c
     left join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
     left join pg_type t on t.oid = a.atttypid
@@ -231,6 +237,34 @@ interface Loaded {
   /** 對方刪掉一筆時，這張表用這一欄連著的會跟著刪掉。 */
   falls: ReadonlySet<string>
 }
+/**
+ * 在 tabloom 裡，標出哪些欄位是機密、哪些用到機密的內容；從外面來查時，改成說出有哪幾欄沒有給，
+ * 對方才知道不是沒有這項資料。他本來就看不到的不說。
+ */
+function markSealed(tables: Table[], sealed: ReadonlyMap<string, ReadonlySet<string>>, secret: ColumnRow[], withheld: ColumnRow[] | null, limits: ReadonlyMap<string, { columns: Record<string, unknown> }>) {
+  if (withheld) {
+    for (const table of tables) {
+      const names = withheld.filter((c) => c.table_name === table.name && sealed.get(table.name)!.has(c.field_name!) && !Object.hasOwn(limits.get(table.name)?.columns ?? {}, c.field_name!)).map((c) => c.field_name!)
+      if (names.length) table.withheld = names
+    }
+    return
+  }
+  for (const table of tables) for (const f of table.fields) {
+    if (sealed.get(table.name)?.has(f.name)) f.sealed = 'own'
+    else if (secret.some((c) => c.table_name === table.name && c.field_name === f.name)) f.sealed = 'made'
+  }
+  const closed = (table: string | undefined, name: string | undefined) => name !== undefined && !!tables.find((t) => t.name === table)?.fields.find((f) => f.name === name)?.sealed
+  const made = (table: Table, f: Field) => closed(table.name, f.ai?.from) || (f.cell && closed(f.cell.table, f.cell.value))
+    || (f.lookup && (closed(table.name, f.lookup.link) || closed(table.fields.find((x) => x.name === f.lookup!.link)?.linkTable, f.lookup.field)))
+    || (f.rollup && [f.rollup.link, f.rollup.total?.field, f.rollup.during?.field, f.rollup.only?.field].some((n) => closed(f.rollup!.table, n)))
+    || (f.formula && formulaFields(f.formula).some((n) => closed(table.name, n)))
+  // 算出來的還能再拿去算，所以標到沒有新的為止。
+  for (let more = true; more;) {
+    more = false
+    for (const table of tables) for (const f of table.fields) if (!f.sealed && made(table, f)) { f.sealed = 'made'; more = true }
+  }
+}
+
 const fallKey = (table: string, field: string) => JSON.stringify([table, field])
 
 async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null, whole: boolean): Promise<Loaded> {
@@ -264,7 +298,11 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   // 能調整它的人才救得回來。
   const mine = aside.filter((g) => every.some((c) => c.table_name === g.table && (c.can_alter || managed.get(g.table) === g.oid)))
   // 看不到的欄位只用來判斷這張表是不是完整的，之後的每一步都當作沒有這一欄。設定要藏起來的，就算有人在別處開放了也不顯示。
-  const dark = (c: ColumnRow) => !c.readable || (c.field_name !== null && !c.pk && Object.hasOwn(limits.get(c.table_name)?.columns ?? {}, c.field_name))
+  // 從外面來查的，機密的欄位也當作沒有；算出來的用到它，看得到結果就推得回去，所以一起。
+  const sealed = new Map(views.flatMap((v) => (v.kind === 'base' && v.config.sealed?.length ? [[v.table_name, new Set(v.config.sealed)] as const] : [])))
+  if (meta.supposed) sealed.set(meta.supposed.table, new Set([...sealed.get(meta.supposed.table) ?? [], meta.supposed.field]))
+  const secret = (c: ColumnRow) => { const names = sealed.get(c.table_name); return !!names && c.field_name !== null && !c.pk && (names.has(c.field_name) || !!c.needs?.some((n) => names.has(n))) }
+  const dark = (c: ColumnRow) => !c.readable || (meta.outside && secret(c)) || (c.field_name !== null && !c.pk && Object.hasOwn(limits.get(c.table_name)?.columns ?? {}, c.field_name))
   // AI 從看不到的原文產生的欄位也一樣，就算資料庫的權限被人在別處改過。
   const made = await meta.projections()
   const blind = new Map(made.filter((p) => columns.some((c) => c.table_name === p.table && c.field_name === p.field && dark(c))).map((p) => [p, new Set(p.outputs.map((o) => o.name))]))
@@ -370,11 +408,12 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   for (const { table: name, name: field, via, was } of pairings) {
     const table = tables.get(name)
     const [from, to] = rows.filter((c) => c.table_name === via)
+    if (meta.outside && sealed.get(name)?.has(field)) continue
     if (!table?.primaryKey || from?.link_table !== name || !to?.link_table || !primaryKeys.has(to.link_table) || table.fields.some((f) => f.name === field)) continue
     table.fields.push({ name: field, ...(from.table_note && { note: from.table_note }), kind: 'links', pgType: 'text', primaryKey: false, required: false, linkTable: to.link_table, via: { table: via, from: from.field_name!, to: to.field_name!, was },
       readonly: !(from.can_insert && from.can_delete) || !(table.can.insert || table.can.update) })
   }
-  for (const { table, name, via } of pairings) if (tables.get(table)?.fields.some((f) => f.name === name && f.via)) tables.delete(via)
+  for (const { table, name, via } of pairings) if (tables.get(table)?.fields.some((f) => f.name === name && f.via) || (meta.outside && sealed.get(table)?.has(name))) tables.delete(via)
   if (only) for (const via of paired) if (!only.has(rows.find((c) => c.table_name === via)?.table_oid ?? '')) tables.delete(via)
   // 「1月、2月…」這種攤開的欄位：內容是明細表裡的一筆，類型和選項都跟著明細表。
   for (const { table: name, name: field, cell } of spread) {
@@ -434,6 +473,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     const order = [...saved.get(table.name)?.keys() ?? []], late = table.fields.filter((f) => f.lookup || f.rollup || f.live)
     if (late.length > 1) table.fields = [...table.fields.filter((f) => !late.includes(f)), ...late.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))]
   }
+  if (sealed.size) markSealed([...tables.values()], sealed, rows.filter(secret), meta.outside ? kept.filter((c) => c.readable && secret(c)) : null, limits)
   for (const r of rules) {
     const table = tables.get(r.table_name)
     const rule = table && readRule(r)

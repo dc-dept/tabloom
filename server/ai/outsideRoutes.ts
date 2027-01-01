@@ -51,10 +51,12 @@ function writable(schema: object, { keyword, instancePath }: { keyword: string; 
 export const outsideRoutes = (ctx: Context) => {
   const perform = writer(ctx)
   const {
-  pool, url, platform, auth, memberKeys, registrar, databases, idle, handouts, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
+  pool, url, platform, auth, memberKeys, registrar, databases, idle, handouts, programs, metaOf: insideOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
   projections, prefs, suspects, advice, missing, measures, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
   automate, changed, propose, setStage, linkTo, canCreate, newTable, makes, originals, pictures, files,
   } = ctx, connect = connecting(ctx)
+  /** 從這裡出去的一律看不到標成機密的欄位。insideOf 只給程式寫入時找欄位用，讀到的內容不能回給對方。 */
+  const metaOf: Context['metaOf'] = (...from) => { const meta = insideOf(...from); meta.outside = true; return meta }
   /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
   const used = new Map<string, { minute: number; count: number }>()
 
@@ -162,6 +164,14 @@ export const outsideRoutes = (ctx: Context) => {
         return handing(database, 'write', p.id)({ db: tx, cat, link: rowLink(database), care: (t) => careOf(pool, tx, cat, t, who) }, run)
       })
     }
+    /** 機密的欄位程式可以寫進來，只是讀不回去；所以找欄位與認出同一筆時用完整的結構，回給對方的只有筆數。 */
+    const placing = async <T>(run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
+      const { pool: target, schema } = await databases.connect(database, me.id)
+      return transaction(target, async (tx) => {
+        await tx.query('set transaction read only')
+        return run(tx, await Catalog.load(tx, schema, insideOf(pool, database, me.id), await oidsOf(tx, schema, p.tables.map((t) => t.table))))
+      })
+    }
     const no = (text: string) => async (): Promise<never> => { throw new UserError(text, 403) }
     /** 寫入時用本人看得到的全部結構，出錯時不能說出金鑰沒有開放的。 */
     const quiet = async <T>(name: string, body: unknown, run: () => Promise<T>): Promise<T> => {
@@ -183,14 +193,14 @@ export const outsideRoutes = (ctx: Context) => {
       tell: no('程式用的金鑰不能回報問題，請本人在 tabloom 處理。'), doubts: no(NOT_ALLOWED), advise: no(NOT_ALLOWED), reshape: no('程式不能調整欄位，請本人在 tabloom 的表格上做。'), remove: no('程式用的金鑰請改用 DELETE /api/v1/tables/{表名}/rows。'), rescue: no('程式不能救回刪掉的資料，請本人在 tabloom 那張表的「最近刪除的資料」救回。'), share: no('程式不能分享，請本人在 tabloom 的「邀請同事、設定權限」做。'),
       put: async (name, sent) => {
         const grant = grantOf(p, name), params = { db: database, table: grant.table }
-        const batch = await read(async ({ db, cat }) => readBatch(db as pg.PoolClient, cat, at(cat, grant.table), grant, sent))
+        const batch = await placing(async (tx, cat) => readBatch(tx, cat, at(cat, grant.table), grant, sent))
         const { followed: _, proposed, added, updated, same } = await quiet(grant.table, sent, () => writeLogged({ params, me }, (tx, cat, t, log) => putRows(tx, cat, t, grant.match, batch, log), p.name)) as { followed?: true; proposed?: number; added: number; updated: number; same: number }
         if (added || updated) fresh.touch(database, false)
         return { added, updated, same, ...(proposed && { waiting: proposed, message: `有 ${proposed} 筆要負責人同意才會生效，已經送出。` }) }
       },
       drop: p.remove ? async (name, keys) => {
         const grant = grantOf(p, name), req = { params: { db: database, table: grant.table }, me }
-        const { ids, missing: gone } = await read(async ({ db, cat }) => findKeys(db as pg.PoolClient, cat, at(cat, grant.table), grant, keys))
+        const { ids, missing: gone } = await placing(async (tx, cat) => findKeys(tx, cat, at(cat, grant.table), grant, keys))
         const none = gone.length ? { notFound: gone } : {}
         if (!ids.length) return { deleted: 0, ...none }
         return quiet(grant.table, keys, async () => {

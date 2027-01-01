@@ -13,6 +13,7 @@ import { emptyConfig, type View } from '../../../shared/types.ts'
 import { AskDialog, MyRowsDialog } from '../notify/AskDialog.tsx'
 import { rowTitle } from '../ui/format.ts'
 import { GateDialog } from '../access/Gate.tsx'
+import { SealDialog } from '../access/Seal.tsx'
 import { SignDialog } from '../row/Sign.tsx'
 import { StageDialog } from '../access/StageDialog.tsx'
 import { CheckDialog } from '../care/CheckDialog.tsx'
@@ -88,6 +89,7 @@ export function ViewDialogs({ parts }: { parts: TableParts }) {
         }} onOpenRow={(id, note) => { api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: id }], sorts: [], search: '', offset: 0, limit: 1 }).then(({ rows: [row] }) => { setModal(null); if (row) setPanel({ row, settle: note }) }, fail) }} />}
       {modal?.type === 'myRows' && mine.length > 0 && <MyRowsDialog table={table} rows={mine} onClose={() => setModal(null)} onAnswered={(text) => say(text, false)}
         onEdit={table.can.update ? (row) => { setModal(null); setPanel({ row }) } : null} />}
+      {modal?.type === 'seal' && <SealDialog table={table} field={modal.field} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
       {modal?.type === 'gate' && <GateDialog table={table} field={modal.field?.name} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
       {modal?.type === 'sign' && <SignDialog table={table} tables={tables} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
       {modal?.type === 'hand-draft' && <HandDraft table={table.name} days={stale?.days ?? 0} me={me} onClose={() => setModal(null)} onDone={async () => { setModal(null); await reload(); say('已經換人負責', false) }} />}

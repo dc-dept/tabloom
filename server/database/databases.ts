@@ -12,6 +12,7 @@ import { syncGates, TEAM } from '../access/gates.ts'
 import { explainConnectError, UserError } from '../errors.ts'
 import { settle } from '../access/drafts.ts'
 import { applyLimit, detached, dropLimits, hiddenTables, limitedTables, openColumns, type Managed } from '../access/limits.ts'
+import { sealAccounts } from '../access/sealing.ts'
 import { Catalog } from '../table/catalog.ts'
 import { ACCOUNT, GROUP, KEY, Meta } from '../table/meta.ts'
 import { changeAccess, changePassword, createReader, createRole, dropRole, grant, myRole, readableBy, setExpiry, setLogin, setReadable, takeOver, useSchema } from '../access/roles.ts'
@@ -440,6 +441,8 @@ export class Databases {
   async #changeAccess(id: string, pool: pg.Pool, schema: string, { username, user }: { username: string; user: string | null }, access: Access) {
     return changeAccess(pool, schema, username, access, await this.#hidden(id, username), await this.#pairings(id), async (tx) => {
       const meta = new Meta(this.#db, id, await this.owner(id))
+      // 給其他程式的帳號，不給的是標成機密的欄位。
+      user ??= (await meta.roles()).find((r) => r.username === username)?.user ?? null
       if (!user || !(await meta.limitsOf(user)).some((l) => Object.keys(l.columns).length)) return
       const cat = await Catalog.load(tx, schema, meta, null, true)
       for (const table of cat.tables) {
@@ -457,7 +460,7 @@ export class Databases {
                        union select t.key from tabloom.shares s, jsonb_each(s.limits) t where s.database_id = $1 and s.username = $2 and t.value ->> 'hidden' = 'true')
        select name from hidden union select f.options ->> 'table' from tabloom.fields f join hidden h on h.name = f.table_name where f.database_id = $1 and f.kind = 'cell'`, [id, username])
     const meta = new Meta(this.#db, id, await this.owner(id)), who = (await meta.roles()).find((r) => r.username === username)?.user
-    const closed = who?.startsWith(ACCOUNT) ? (await meta.savedLimitsOf(who)).map((l) => l.name) : []
+    const closed = who?.startsWith(ACCOUNT) ? (await meta.savedLimitsOf(who)).filter((l) => l.hidden).map((l) => l.name) : []
     const details = closed.length ? [...await meta.fields()].flatMap(([table, fields]) => (closed.includes(table) ? [...fields.values()].flatMap((f) => (f.kind === 'cell' ? [f.options.table] : [])) : [])) : []
     const drafts = (await meta.drafts()).filter((d) => who === undefined || !d.open.includes(who)).map((d) => d.name)
     return [...new Set([...rows.map((r) => r.name), ...closed, ...details, ...drafts, ...await this.#gone(id, who ?? null)])]
@@ -546,6 +549,11 @@ export class Databases {
         [id, name, credentials.username, access, asked?.user ?? null, asked?.days ?? null])
       made = a!.id
       if (a!.until) await setExpiry(pool, credentials.username, a!.until)
+      const meta = new Meta(this.#db, id, await this.owner(id)), sealed = (await meta.savedLimitsOf(ACCOUNT + made)).filter((l) => !l.hidden).map((l) => l.name)
+      if (sealed.length) await transaction(pool, async (tx) => {
+        const cat = await Catalog.load(tx, schema, meta)
+        for (const table of cat.tables) if (sealed.includes(table.name)) await sealAccounts(tx, cat, table, ACCOUNT + made)
+      })
     } catch (e) {
       await this.#db.query('delete from tabloom.accounts where username = $1 and database_id = $2', [credentials.username, id])
       await dropRole(pool, credentials.username).catch(() => {})
@@ -585,12 +593,12 @@ export class Databases {
       inUse(row)
       const { pool, schema } = await this.#admin(id, userId), user = ACCOUNT + accountId, everything: RowLimit = { match: 'all', filters: [] }
       await transaction(this.#db, (settings) => transaction(pool, async (tx) => {
-        const meta = new Meta(settings, id, userId), cat = await Catalog.load(tx, schema, meta), closed = (await meta.savedLimitsOf(user)).map((l) => l.name)
+        const meta = new Meta(settings, id, userId), cat = await Catalog.load(tx, schema, meta), closed = (await meta.savedLimitsOf(user)).filter((l) => l.hidden).map((l) => l.name)
         for (const table of new Set(open)) {
           const at = cat.table(table)
           if (!closed.includes(table)) continue
           await meta.saveLimit(table, user, everything)
-          await applyLimit(tx, cat, at, everything, { user, username: account.username, email: `帳號「${name}」`, access })
+          await applyLimit(tx, cat, at, { ...everything, columns: (await meta.savedLimitsOf(user)).find((l) => l.name === table)?.columns }, { user, username: account.username, email: `帳號「${name}」`, access })
         }
       }))
     }
@@ -704,7 +712,7 @@ export class Databases {
   async appsOf(db: Db, cat: Catalog, table: string) {
     const draft = (await cat.meta.drafts()).find((d) => d.name === table)
     const saved = await cat.meta.savedLimits(table)
-    const accounts = (await cat.meta.roles()).filter((r) => r.user.startsWith(ACCOUNT) && !saved.some((l) => l.user === r.user)).map((r) => r.email)
+    const accounts = (await cat.meta.roles()).filter((r) => r.user.startsWith(ACCOUNT) && !saved.some((l) => l.user === r.user && l.limit.hidden)).map((r) => r.email)
     return [...accounts, ...(await this.#keysOf(this.#db, db, cat)).filter((k) => (draft ? draft.keys.includes(k.id) : k.tables.includes(table))).map((k) => `金鑰「${k.name}」`)]
   }
 

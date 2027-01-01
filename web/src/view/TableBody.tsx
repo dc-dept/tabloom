@@ -256,6 +256,7 @@ export function TableBody({ parts }: { parts: TableParts }) {
             onNextCell={table.can.alter ? (field, next, rest) => { if (rest?.length) addYear(field, rest); else if (next) addCell(field, next); else setModal({ type: 'field', field: null }) } : null}
             onUnspread={table.can.alter ? (field) => setModal({ type: 'unspread', field }) : null}
             onGate={gateable ? (field) => setModal({ type: 'gate', field }) : null}
+            onSeal={gateable && !tables.some((t) => t.fields.some((f) => f.cell?.table === table.name)) ? (field) => setModal({ type: 'seal', field }) : null}
             onNote={table.can.alter ? (field) => setModal({ type: 'notes', field }) : null}
             onRules={table.can.alter && table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null} onDeleteField={(field) => setModal({ type: 'field', field, remove: true })} onTellField={(field) => setModal({ type: 'field', field, remove: true, tell: true })} onEditField={(field) => setModal({ type: 'field', field: table.fields.find((f) => f.name === field.lookup?.link) ?? field })} />}
         </AddOption>
