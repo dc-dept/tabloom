@@ -12,7 +12,7 @@ import { checkSealable, sealAccounts } from './sealing.ts'
 export const sealRoutes = ({ pool, app, databases, load, metaOf }: Context) => {
   /** 和「這張表有多重要」一樣，由這張表的負責人或資料庫的管理者決定。回傳他是不是管理者。 */
   const requireLead = async (db: string, table: string, me: string) => {
-    if (!(await approversOf(pool, db, table)).some((a) => a.keeper && a.user === me)) throw new UserError('只有這張表的負責人和資料庫的管理者能決定哪一欄是機密。', 403)
+    if (!(await approversOf(pool, db, table)).some((a) => a.keeper && a.user === me)) throw new UserError('只有這張表的負責人和資料庫的管理者能決定哪一欄不給其他系統。', 403)
     return await databases.owner(db) === me
   }
   type Req = DbRequest & { params: { db: string; table: string; field: string } }
