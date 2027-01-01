@@ -94,7 +94,10 @@ let at: Record<string, string>
 
 /** 建到一半的時間，用來回看當時的樣子。 */
 let born = 0
+/** 第幾輪；上一輪逾時後還在背景送的要停下來，不然會算到這一輪。 */
+let round = 0
 async function build() {
+  round++
   if (db) await ok('DELETE', `/api/databases/${db}`)
   await drop()
   await pool.query(`create schema ${SCHEMA}`)
@@ -778,11 +781,12 @@ const unsaid = (raw: string, typed: string[]) => JSON.stringify({ unseen: (JSON.
 /** 每一種都試，回傳成功的 API 與外洩的內容。 */
 async function sweep(who: string, secret: RegExp | null, only = (_route: string) => true) {
   const found = new Set<string>()
-  const allowed: string[] = []
+  const allowed: string[] = [], mine = round
   for (const [route, attempts] of Object.entries(ATTEMPTS)) {
     if (!only(route)) continue
     const [method, pattern] = route.split(' ') as [Method, string]
     const tryOne = async ([params, body]: Attempt) => {
+      if (round !== mine) throw new Error('這一輪已經結束了。')
       const query = params.at(-1)?.startsWith('?') ? params.at(-1)! : ''
       let i = 0
       const path = pattern.replace(':db', db).replace(/:\w+/g, () => encodeURIComponent(params[i++]!)) + query
