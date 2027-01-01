@@ -22,6 +22,7 @@ import type { Meta } from '../table/meta.ts'
 export const COMPARED = ['users', 'invites', 'groups', 'group_members', 'members', 'blocked', 'shares', 'limits', 'managers', 'databases', 'drafts', 'gates', 'keys', 'accounts', 'programs',
   'program_tables', 'member_keys', 'feedback_keys', 'feedback_sorter', 'hooks', 'automations', 'teams', 'deliveries', 'skill_readers', 'graded', 'renames'] as const
 
+// access_now 另外帶著 closed（哪幾張表不給哪些帳號）與 sealed（哪幾欄是機密），兩樣都記在表格的設定裡。每個資料庫帳號都讀得到函式的內容，所以說明寫在這裡。
 /** 用 applyOnce 執行，要在建立設定表之後。restored_now 由還原的程式寫進剛換上的備份，now 是空的表示沒有還原前的可以比。 */
 export const RESTORED = `
     create table if not exists tabloom.renames (
@@ -54,7 +55,6 @@ export const RESTORED = `
         execute format('select coalesce(jsonb_agg(to_jsonb(x) - ''password_encrypted''), ''[]'') from tabloom.%I x', t) into list;
         found := found || jsonb_build_object(t, list);
       end loop;
-      -- 哪幾張表不給哪些帳號、哪幾欄是機密，記在表格的設定裡。
       return found || jsonb_build_object('closed', (select coalesce(jsonb_agg(jsonb_build_object('database_id', v.database_id, 'table_name', v.table_name, 'who', v.config -> 'closed')), '[]')
         from tabloom.views v where v.kind = 'base' and jsonb_array_length(coalesce(v.config -> 'closed', '[]')) > 0),
         'sealed', (select coalesce(jsonb_agg(jsonb_build_object('database_id', v.database_id, 'table_name', v.table_name, 'fields', v.config -> 'sealed')), '[]')
