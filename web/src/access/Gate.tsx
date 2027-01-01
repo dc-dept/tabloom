@@ -254,55 +254,63 @@ export function RowWaiting({ db, table, row, onDone }: { db: string; table: Tabl
 }
 
 type Draft = GateConfig & { off: boolean }
-const EMPTY: Draft = { off: false, fields: 'all', add: true, del: true, only: null, people: [] }
+const ALL: Draft = { off: false, fields: 'all', add: true, del: true, only: null, people: [] }
 
-/** 這張表的哪些修改要先經過負責人同意。 */
+/** 每一種修改都要同意，也沒有另外指定誰。 */
+const isPlain = (c: GateConfig) => c.fields === 'all' && c.add && c.only === null && !c.people.length
+
+/** 這張表有多重要：一般的直接改，重要的負責人同意後才會改。要細分欄位或指定誰同意時才展開。 */
 export function GateDialog({ table, field, onClose, onDone }: { table: Table; /** 從那一欄的選單打開的，先勾好。 */ field?: string; onClose: () => void; onDone: (text: string) => Promise<void> }) {
   const api = useApi()
   const [setup, setSetup] = useState<GateSetup | null>(null)
-  const [draft, setDraft] = useState<Draft>(EMPTY)
+  const [draft, setDraft] = useState<Draft>({ ...ALL, off: !field })
+  const [more, setMore] = useState(!!field)
   const [error, setError] = useState('')
-  useEffect(() => { api.gate(table.name).then((s) => { setSetup(s); const now = s.config ? { ...s.config, off: false } : field ? { ...EMPTY, fields: [] } : EMPTY; setDraft(field && now.fields !== 'all' && !now.fields.includes(field) ? { ...now, fields: [...now.fields, field] } : now) }, (e: Error) => setError(e.message)) }, [api, table.name, field])
+  useEffect(() => { api.gate(table.name).then((s) => { setSetup(s); const now = s.config ? { ...s.config, off: false } : field ? { ...ALL, fields: [] } : { ...ALL, off: true }; if (s.config && !isPlain(s.config)) setMore(true); setDraft(field && now.fields !== 'all' && !now.fields.includes(field) ? { ...now, fields: [...now.fields, field] } : now) }, (e: Error) => setError(e.message)) }, [api, table.name, field])
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
   const { off, fields, add, del, only, people } = draft
   const own = table.fields.filter((f) => !f.readonly && !f.primaryKey && canGate(f)), some = fields !== 'all'
   const nothing = some && !fields.length && !add && !del
   const save = useAction(async () => {
+    if (off && !setup?.config) return
     await api.saveGate(table.name, off ? { fields: [], add: false, del: false, only: null, people: [] } : { fields, add, del: del || !some || fields.length > 0, only, people })
-    await onDone(off ? '改好了，修改會直接生效' : `設定好了，同事${[some ? fields.length > 0 && `改${names(fields)}` : '修改', add && '新增'].filter(Boolean).join('、') || '刪除'}要先經過同意`)
+    await onDone(off ? '改成一般了，修改會直接生效' : `設定好了，同事${[some ? fields.length > 0 && `改${names(fields)}` : '修改', add && '新增'].filter(Boolean).join('、') || '刪除'}要先經過同意`)
   }, onClose)
   const members = setup?.members ?? [], always = members.filter((m) => m.always)
   const toggle = (list: string[], id: string, on: boolean) => (on ? [...list, id] : list.filter((x) => x !== id))
   return (
-    <Dialog use="gate" title={`「${table.name}」的修改要不要先經過同意`} onClose={onClose}>
+    <Dialog use="gate" title={`「${table.name}」有多重要`} onClose={onClose}>
       <form className="gate-form" onSubmit={(e) => { e.preventDefault(); save.run() }}>
-        <Hint>要同意的修改會先送給負責人，表上維持原本的內容，同意後才會換。貼上、匯入、表單、AI 和其他程式都一樣。</Hint>
         {/* 讀到原本的設定以前不能選，不然選好的會被蓋掉。 */}
-        <fieldset className="rule-kinds" disabled={!setup}><legend>哪些修改要先同意</legend>
-          {setup?.config && <label className="toggle"><input type="radio" name="gate" checked={off} onChange={() => set({ off: true })} />都不用，直接生效</label>}
-          <label className="toggle"><input type="radio" name="gate" checked={!off && !some} onChange={() => set({ off: false, fields: 'all' })} />每一欄都要</label>
-          <label className="toggle"><input type="radio" name="gate" checked={!off && some} onChange={() => set({ off: false, fields: some ? fields : [] })} />只有這幾欄</label>
-          {!off && some && <div className="picks">{own.map((f) => <label className="toggle" key={f.name}><input type="checkbox" checked={fields.includes(f.name)} onChange={(e) => set({ fields: toggle(fields, f.name, e.target.checked) })} />{f.name}</label>)}</div>}
-          {!off && <label className="toggle"><input type="checkbox" checked={add} onChange={(e) => set({ add: e.target.checked })} />新增一筆也要</label>}
-          {!off && !add && (some && fields.length > 0 || !some) && <Hint>沒有勾的話，新增時可以自己填這幾欄。</Hint>}
-          {!off && (some && !fields.length ? <label className="toggle"><input type="checkbox" checked={del} onChange={(e) => set({ del: e.target.checked })} />刪除一筆也要</label>
-            : <Hint>刪除一筆也要同意，不然刪掉再重新新增就能繞過。</Hint>)}
+        <fieldset className="rule-kinds" disabled={!setup}><legend className="unseen">重要程度</legend>
+          <label className="toggle"><input type="radio" name="level" checked={off} onChange={() => set({ off: true })} /><span><strong>一般</strong><span className="hint">能改的人直接改，改完通知負責人。</span></span></label>
+          <label className="toggle"><input type="radio" name="level" checked={!off} onChange={() => set({ off: false })} /><span><strong>重要</strong><span className="hint">負責人同意後才會改，AI 和匯入也一樣。</span></span></label>
         </fieldset>
-        {!off && <>
-          <fieldset className="rule-kinds" disabled={!setup}><legend>誰改的要先同意</legend>
+        {!off && !more && <button type="button" className="link" onClick={() => setMore(true)}>只管其中幾欄、誰可以同意</button>}
+        {!off && more && <>
+          <fieldset className="rule-kinds" disabled={!setup}><legend>哪些修改要先同意</legend>
+            <label className="toggle"><input type="radio" name="gate" checked={!some} onChange={() => set({ fields: 'all' })} />每一欄都要</label>
+            <label className="toggle"><input type="radio" name="gate" checked={some} onChange={() => set({ fields: some ? fields : [] })} />只有這幾欄</label>
+            {some && <div className="picks">{own.map((f) => <label className="toggle" key={f.name}><input type="checkbox" checked={fields.includes(f.name)} onChange={(e) => set({ fields: toggle(fields, f.name, e.target.checked) })} />{f.name}</label>)}</div>}
+            <label className="toggle"><input type="checkbox" checked={add} onChange={(e) => set({ add: e.target.checked })} />新增一筆也要</label>
+            {!add && (some && fields.length > 0 || !some) && <Hint>沒有勾的話，新增時可以自己填這幾欄。</Hint>}
+            {some && !fields.length ? <label className="toggle"><input type="checkbox" checked={del} onChange={(e) => set({ del: e.target.checked })} />刪除一筆也要</label>
+              : <Hint>刪除一筆也要同意，不然刪掉再重新新增就能繞過。</Hint>}
+          </fieldset>
+          {setup?.whole && <fieldset className="rule-kinds"><legend>誰改的要先同意</legend>
             <label className="toggle"><input type="radio" name="gate-who" checked={only === null} onChange={() => set({ only: null })} />每個人，除了下面可以同意的人</label>
             <label className="toggle"><input type="radio" name="gate-who" checked={only !== null} onChange={() => set({ only: only ?? [] })} />只有這幾位</label>
             {only !== null && <div className="picks">{members.filter((m) => !m.always).map((m) => <label className="toggle" key={m.id}><input type="checkbox" checked={only.includes(m.id)} disabled={people.includes(m.id)} onChange={(e) => set({ only: toggle(only, m.id, e.target.checked) })} />{m.email}</label>)}</div>}
-          </fieldset>
+          </fieldset>}
           <fieldset className="rule-kinds"><legend>誰可以同意</legend>
-            <Hint>負責人和代理人都勾起來，任何一位同意就生效。他們自己改的會直接生效。</Hint>
+            <Hint>負責人一定可以；勾起來的是代理人，任何一位同意就生效。他們自己改的會直接生效。</Hint>
             <div className="picks">
               {always.map((m) => <label className="toggle" key={m.id}><input type="checkbox" checked disabled />{m.email}<span className="hint">管理這張表，一定可以</span></label>)}
               {members.filter((m) => !m.always).map((m) => <label className="toggle" key={m.id}><input type="checkbox" checked={people.includes(m.id) && !m.why} disabled={!!m.why} onChange={(e) => set({ people: toggle(people, m.id, e.target.checked), ...(e.target.checked && only && { only: only.filter((x) => x !== m.id) }) })} />{m.email}{m.why && <span className="hint">{m.why}</span>}</label>)}
             </div>
           </fieldset>
-          {!!setup?.accounts && only === null && <p className="notice warn">給其他程式用的帳號也不能直接改這些內容，寫入時會被擋下。</p>}
         </>}
+        {!off && !!setup?.accounts && only === null && <p className="notice warn">給其他程式用的帳號也不能直接改這些內容，寫入時會被擋下。</p>}
         {(error || save.error) && <p className="error" role="alert">{error || save.error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

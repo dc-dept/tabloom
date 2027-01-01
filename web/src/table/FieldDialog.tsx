@@ -617,7 +617,7 @@ function ShowFields({ from, fields, value, onChange }: { from: string; fields: F
 }
 
 /** 換了寫法的例子，讓人確認沒有讀錯。 */
-function Rewritten({ preview: { read = [], units = [] } }: { preview: ConvertPreview }) {
+export function Rewritten({ preview: { read = [], units = [] } }: { preview: ConvertPreview }) {
   if (!read.length && !units.length) return null
   return (
     <ul className="hint split-notes">

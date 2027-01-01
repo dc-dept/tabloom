@@ -30,6 +30,25 @@ export async function keepers(db: Db, database: string) {
   return { owner: owner!, assigned, of: (table: string, oid: number): Keeper => { const a = assigned(table, oid); return a?.here ? a : owner! } }
 }
 
+/** 負責人關掉某張表的通知，記在 prefs；沒有記的就是要通知。 */
+export const quietKey = (oid: string | number) => `unwatch:${oid}`
+const ZONE = process.env.TZ || 'Asia/Taipei'
+
+/**
+ * 別人要改這張表時，替負責人訂閱整張表；換人負責之後，原本那位自動訂的就拿掉，自己訂的留著。要在寫下修改紀錄之前呼叫。
+ * 從他上次看過「別人改了什麼」的時候算起：訂閱的表不再列在那裡，還沒看過的才不會漏掉。
+ */
+export async function tellKeeper(db: Db, database: string, table: string, oid: number, by: string) {
+  await db.query(
+    `with keeper as (select coalesce((select a.user_id from (${ASSIGNED}) a where a.database_id = d.id and a.table_name = $2 and (a.oid is null or a.oid = $3) and a.here limit 1), d.owner_id) as id from tabloom.databases d where d.id = $1),
+       gone as (delete from tabloom.watches w using keeper k where w.auto and w.database_id = $1 and w.table_oid = $3 and w.user_id <> k.id)
+     insert into tabloom.watches (database_id, user_id, table_oid, zone, auto, seen_at)
+       select $1, k.id, $3, $4, true, coalesce((select s.at from tabloom.seen s where s.database_id = $1 and s.user_id = k.id), now() - interval '7 days') from keeper k
+        where k.id <> $5 and not exists (select from tabloom.watches w where w.database_id = $1 and w.user_id = k.id and w.table_oid = $3 and w.row_id is null)
+          and not exists (select from tabloom.prefs p where p.database_id = $1 and p.user_id = k.id and p.key = $6)
+     on conflict do nothing`, [database, table, oid, ZONE, by, quietKey(oid)])
+}
+
 /** 誰負責、最後一次修改是什麼時候。只看得到一部分的人不知道別的部分有沒有人改，所以不告訴他時間。 */
 export async function careOf(db: Db, target: Db, cat: Catalog, table: Table, { database, user }: { database: string; user: string }): Promise<Care> {
   const oid = await tableOid(target, cat, table)

@@ -365,6 +365,8 @@ export interface Tile { table: string; view?: string; total?: ChartConfig['total
 /** 至少要到（least），或不能超過（most）。 */
 export interface Goal { kind: 'least' | 'most'; value: number }
 export const canChartTotal = (f: Field) => f.kind === 'number' && !f.primaryKey && !f.formula?.running
+/** 數得出有幾種不同的，例如幾家客戶。 */
+export const canDistinct = (f: Field) => !f.primaryKey && ['text', 'select', 'link', 'person', 'date', 'number'].includes(f.kind)
 export const canChart = (kind: FieldKind) => canGroup(kind) || kind === 'datetime'
 
 /** key 是 null 表示空白；日期是那一段時間的第一天。label 是連結對象的名稱。 */
@@ -513,10 +515,10 @@ export interface Mention { id: string; table: string; row: string; label: string
 /** 哪些修改要負責人同意。only 是 null 表示每個人改都要，否則只有這些人；people 是管理者與建立這張表的人以外，可以同意的人。 */
 export interface GateConfig { fields: 'all' | string[]; add: boolean; del: boolean; only: string[] | null; people: string[] }
 /** 對目前這個人來說：holds 表示他改的要先經過同意，approve 表示他可以同意別人改的。who 是可以同意的人。 */
-export interface Gate { fields: string[]; add: boolean; del: boolean; holds: boolean; approve: boolean; who: string[] }
+export interface Gate { fields: string[]; add: boolean; del: boolean; holds: boolean; approve: boolean; /** 我是負責人或管理者，可以改這些設定。 */ lead?: true; who: string[] }
 /** why 是不能同意的原因；always 是一定可以同意的人。 */
 export interface GateMember { id: string; email: string; always: boolean; why: string | null }
-export interface GateSetup { config: GateConfig | null; members: GateMember[]; /** 給其他程式用、能修改的帳號有幾個。 */ accounts: number }
+export interface GateSetup { config: GateConfig | null; members: GateMember[]; /** 給其他程式用、能修改的帳號有幾個。 */ accounts: number; /** 管理者；負責人不能改成只有某幾位要先同意。 */ whole: boolean }
 /** 送出、等負責人同意的修改。不是我送的、我也不能同意的，只看得到是哪幾格，不列出內容（open 是 false）。 */
 export interface Awaiting {
   id: string; /** 對方再改內容就會不同；決定時要附上看到的是哪一版。 */ version: string; table: string; action: 'edit' | 'add' | 'del'
@@ -631,6 +633,8 @@ export interface Table {
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */
   restorable: boolean
+  /** 可能有他看不到的資料連到這裡；刪除時由系統一起備份。 */
+  unseen?: true
 }
 
 /** 檢視、提醒與「全部資料」的排版大家共用，只來查資料的人不能更動。沒有主鍵的表格不能改資料，但擁有的人仍然可以調整。 */
@@ -754,10 +758,10 @@ export interface AppConnection { name: string; host: string; port: number; datab
 export interface AccessKey { id: string; name: string; tables: string[]; usedAt: string | null; /** 只開放一部分的表格。 */ limits: MemberLimit[]; /** 以前選過、後來拿掉的表格原本的限制；再選回來時沿用。 */ past: MemberLimit[] }
 
 /** 個人金鑰：能做的是本人的權限，再減去沒勾選的。who 是誰的，只有管理者看別人的時候才有。 */
-export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; usedAt: string | null; expiresAt: string; who?: string }
+export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; auto?: boolean; usedAt: string | null; expiresAt: string; who?: string }
 /** 平台的 AI 和我看到的一樣時的設定：before 是以前選過範圍、還沒改成一樣的，chosen 是那時選的（到期或刪除的是 null）。recent 是 AI 最近查過的表。 */
-export interface MyAi { state: 'same' | 'off' | 'before'; chosen: { database: string; tables: string[] } | null; recent: { database: string; table: string; at: string }[] }
-export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean }
+export interface MyAi { state: 'same' | 'off' | 'before'; /** 一般的表直接寫入；canAuto 是這裡准不准。 */ auto: boolean; canAuto: boolean; chosen: { database: string; tables: string[] } | null; recent: { database: string; table: string; at: string }[] }
+export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean; /** 一般的表直接寫入，不先等本人。 */ auto?: boolean }
 export const KEY_DAYS = [30, 90, 365]
 /** 程式用的金鑰剩這麼多天時提醒。 */
 export const KEY_SOON = 14
@@ -774,9 +778,9 @@ export interface ProgramNews { due: { id: string; name: string; why: 'soon' | 'e
 /** AI 用個人金鑰送來的一次修改。table 是 null 時，那張表已經刪除或看不到了。 */
 export interface KeyChange { id: string; key: string; table: string | null; action: 'insert' | 'update' | 'create'; rows: number; state: 'waiting' | 'done' | 'undone' | 'refused'; at: string; undoable: boolean }
 /** 畫面定時來問的。active 是有沒有還能用的金鑰，沒有就不必一直問；fresh 是上次問過之後，AI 直接改好的。 */
-export interface AiNews { active: boolean; /** AI 改過、建過，或有在等確認的。 */ used: boolean; latest: string; /** 最新的一則建議，變了才需要重新讀。 */ advised: string | null; waiting: KeyChange[]; fresh: KeyChange[] }
+export interface AiNews { active: boolean; /** AI 改過、建過，或有在等確認的。 */ used: boolean; latest: string; /** 最新的一則建議，變了才需要重新讀。 */ advised: string | null; waiting: KeyChange[]; /** AI 直接寫入，本人還沒說對也沒改回去的。 */ written: KeyChange[]; fresh: KeyChange[] }
 /** 等確認的內容。name 是哪一筆，新增的沒有；stale 是送來之後有人改過，確認時會跳過；repeat 是要新增的，表裡已經有一樣的；doubt 是 AI 說哪裡不確定，check 是 tabloom 覺得要留意的，都要本人決定。 */
-export interface KeyPreview { change: KeyChange; fields: string[]; rows: { /** 表裡的哪一筆；要新增的還沒有。 */ id?: string; name: string | null; /** 代號，名稱很像時才分得出是哪一筆。 */ code?: string; stale: boolean; repeat?: boolean; doubt?: string; check?: string; /** AI 抄下的原文，給本人核對。 */ source?: string; edits: FieldEdit[] }[]; /** AI 附上的整份原文裡，還沒有對應到任何一筆的句子。 */ missed?: string[] }
+export interface KeyPreview { change: KeyChange; fields: string[]; rows: { /** 表裡的哪一筆；要新增的還沒有。 */ id?: string; name: string | null; /** 代號，名稱很像時才分得出是哪一筆。 */ code?: string; stale: boolean; repeat?: boolean; doubt?: string; check?: string; /** AI 抄下的原文，給本人核對。 */ source?: string; /** 依據哪幾份原檔。 */ files?: string[]; edits: FieldEdit[] }[]; /** 用到的原檔；本人自己傳的。 */ files?: { id: string; name: string; picture: boolean; cleared?: true }[]; /** AI 附上的整份原文裡，還沒有對應到任何一筆的句子。 */ missed?: string[]; /** 一起先新增的，例如新客戶和他的訂單；一起決定，不能只要其中幾筆。 */ first?: { table: string; rows: KeyPreview['rows'] }[] }
 
 /** active 是 false 表示有人在 tabloom 之外移除了限制，對方看得到全部。 */
 export interface MemberLimit extends RowLimit { table: string; active: boolean }
@@ -798,7 +802,7 @@ export interface Row {
 }
 
 /** labels 是連結對象的名稱，用編號查。 */
-export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null> }
+export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null>; /** 連到這一次才要新增的那一筆。 */ fresh?: true }
 /** 整張表最近的一項修改；latest 表示之後沒有人再改過這一格，可以直接改回去。 */
 export interface TableEdit extends FieldEdit { id: string; row: string; name: string | null; at: string; by: string; via: string | null; latest: boolean }
 /** 整張表最近新增、現在還在的一筆。 */
@@ -1003,6 +1007,8 @@ export interface Change {
   insert?: Record<string, CellValue>[]
   /** 最近刪除的資料的編號。 */
   restore?: string[]
+  /** 牽連太多筆、備份不了時還是要刪；已經確認過刪了就沒了。 */
+  forever?: boolean
   /** 救回時，當時連著一起刪掉的也跟著救回。 */
   whole?: boolean
   /** 改回以前的內容時，已經拿掉的選項一起加回來。 */
@@ -1029,12 +1035,23 @@ export interface Attached {
   total: number
   /** 一定要挑一筆，不能變空白的那一欄。 */
   required?: string
+  /** 資料庫設定成跟著刪除，不能留下來；救回時也跟著回來。 */
+  falls?: true
   /** 不能一起刪除的原因：沒有權限、要先經過同意、刪了救不回來。 */
   blocked?: 'can' | 'gate' | 'lost'
   /** 認得出是哪一筆的內容；太多筆時只有前面的。deeper 是還有別的資料連著它。 */
   rows: { id: string; label: string | null; about: Record<string, CellValue>; deeper?: true }[]
   /** 其餘的編號，不列出內容。 */
   rest: string[]
+}
+
+/** 刪除之前先看會牽連什麼。 */
+export interface Attachment {
+  found: Attached[]
+  /** 還有他看不到的資料連著；不說是什麼、有幾筆。 */
+  unseen?: true
+  /** 牽連太多筆，系統備份不了；要確認過刪了就沒了才能刪，看不到全部的人不能刪。 */
+  many?: true
 }
 
 export interface ChangeResult {
@@ -1459,7 +1476,7 @@ export interface News { since: string; at: string; tables: { table: string; edit
 export interface WeekTable {
   table: string
   added: number; names: { row: string; name: string | null }[]
-  changed: number; fields: { field: string; rows: number }[]; edits: (FieldEdit & { row: string; name: string | null; at: string; by: string })[]
+  changed: number; fields: { field: string; rows: number }[]; edits: (FieldEdit & { row: string; name: string | null; at: string; by: string; /** 透過什麼改的；自己動手改的沒有。 */ via?: string })[]
   removed: number; people: string[]
   /** 改得太多，沒有整理。 */
   tooMany?: true

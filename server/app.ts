@@ -46,6 +46,7 @@ import { keyRoutes } from './ai/keyRoutes.ts'
 import { integrationRoutes } from './ai/integrationRoutes.ts'
 import { programRoutes } from './ai/programRoutes.ts'
 import { fileRoutes } from './row/fileRoutes.ts'
+import { originalRoutes } from './row/originalRoutes.ts'
 import { wideRoutes } from './view/wideRoutes.ts'
 import { importRoutes } from './import/importRoutes.ts'
 import { historyRoutes } from './row/historyRoutes.ts'
@@ -58,6 +59,7 @@ import { handoffRoutes } from './care/handoffRoutes.ts'
 import { confirmRoutes } from './notify/confirmRoutes.ts'
 import { gateRoutes } from './access/gateRoutes.ts'
 import { missingRoutes } from './ai/missingRoutes.ts'
+import { measureRoutes } from './measure/measureRoutes.ts'
 import { commentRoutes } from './notify/commentRoutes.ts'
 import { formRoutes } from './view/formRoutes.ts'
 import { deliveryRoutes } from './notify/deliveryRoutes.ts'
@@ -73,15 +75,15 @@ const ROUTES = [
   outsideRoutes, signInRoutes, hostedRoutes, peopleRoutes, orgRoutes, reviewRoutes, usageRoutes, feedbackRoutes, sproutRoutes, databaseRoutes,
   playgroundRoutes, orderRoutes, memberRoutes, accountRoutes, automationRoutes, tableRoutes, stageRoutes, templateRoutes, practiceRoutes, careRoutes,
   fieldRoutes, projectionRoutes, reshapeRoutes, watchRoutes, ruleRoutes, rowRoutes, askRoutes, viewRoutes, changeRoutes, keyRoutes, programRoutes, integrationRoutes,
-  fileRoutes, wideRoutes, importRoutes, historyRoutes, familyRoutes, bomRoutes, pinRoutes, acrossRoutes, signRoutes, handoffRoutes, confirmRoutes, gateRoutes,
-  missingRoutes, commentRoutes, formRoutes, deliveryRoutes,
+  fileRoutes, originalRoutes, wideRoutes, importRoutes, historyRoutes, familyRoutes, bomRoutes, pinRoutes, acrossRoutes, signRoutes, handoffRoutes, confirmRoutes, gateRoutes,
+  missingRoutes, measureRoutes, commentRoutes, formRoutes, deliveryRoutes,
 ]
 
 export async function createApp(options: AppOptions) {
   const base = await createBase(options), context: Context = { ...base, ...createEditing(base) }
   const {
     logger, pool, backup, app, registrar, idle, usage, sprouts, fresh, platform, publicHost, sessionToken, auth, explainError, databases, history,
-    CONFLICTS, dist, open, version, playground, oidc, teams, deliveries, watches, hooks, purgeTables, purgePractice, remindStale, FROZEN, load, home,
+    CONFLICTS, dist, open, version, playground, oidc, teams, deliveries, watches, hooks, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, FROZEN, load, home,
   } = context
 
   app.decorateRequest('me', null)
@@ -204,5 +206,5 @@ export async function createApp(options: AppOptions) {
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }
   }
-  return { app, auth, playground, oidc, teams, registrar, idle, deliveries, watches, hooks, sprouts, purgeTables, purgePractice, remindStale, tidyGone: () => databases.tidyGone() }
+  return { app, auth, playground, oidc, teams, registrar, idle, deliveries, watches, hooks, sprouts, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, tidyGone: () => databases.tidyGone() }
 }

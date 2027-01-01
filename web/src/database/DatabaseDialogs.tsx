@@ -110,14 +110,14 @@ export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}
 export const linkOf = (token: string, to?: string) => `${HOME}#invite/${token}${to ? `/${encodeURIComponent(to)}` : ''}`
 
 /** 先填好要邀請誰、只給看哪張表。 */
-export interface InviteStart { emails: string[]; only?: string; /** 先選好可以做什麼。 */ access?: Access; /** 邀請完關掉時，回到原本在做的事。 */ back?: () => void }
+export interface InviteStart { emails: string[]; only?: string; /** 先選好可以做什麼。 */ access?: Access; /** 只給看這幾張；和 only 不同，邀請的連結不會直接打開它。 */ see?: string[]; /** 用到哪一天。 */ day?: string; /** 是哪個 AI 填好的。 */ by?: string; /** 邀請完關掉時，回到原本在做的事。 */ back?: () => void }
 
 export function MembersDialog({ onHeirs, start, database, tables, me, company, onGroups, onHanded, onAccounts, onReview, onClose }: { /** 決定離開的人負責的表由誰接。 */ onHeirs: (() => void) | null; start?: InviteStart; database: Database; tables: Table[]; me: Me; company: boolean; /** 系統管理員管理有哪些群組。 */ onGroups: () => void; /** 已經交給別人管理。 */ onHanded: () => void; /** 改成給程式使用的帳號。 */ onAccounts: () => void; /** 檢查權限與看變動紀錄。 */ onReview: () => void; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
   const [picks, setPicks] = useState<Pick[]>(() => picksOf(start?.emails ?? []))
   const emails = emailsOf(picks), wrong = unsettled(picks).map((p) => p.text), looking = picks.some((p) => p.state === 'wait')
   const hideable = (t: Table) => ownsTable(t)
-  const [hidden, setHidden] = useState<string[]>(() => (start?.only ? tables.filter((t) => t.name !== start.only && hideable(t)).map((t) => t.name) : []))
+  const [hidden, setHidden] = useState<string[]>(() => { const see = start?.see ?? (start?.only ? [start.only] : null); return see ? tables.filter((t) => !see.includes(t.name) && hideable(t)).map((t) => t.name) : [] })
   const [groups, setGroups] = useState<PeopleGroup[]>([]), teams = groupsOf(picks), heads = teams.reduce((n, g) => n + g.size, 0)
   const [done, setDone] = useState(0)
   const [links, setLinks] = useState<{ email: string; url: string }[]>([])
@@ -126,7 +126,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
   const [part, setPart] = useState<'some' | 'whole' | 'now'>('some')
   /** 正在看哪一位的詳細設定。 */
   const [shown, setShown] = useState('')
-  const [day, setDay] = useState('')
+  const [day, setDay] = useState(start?.day ?? '')
   const [ownAccount, setOwnAccount] = useState(false)
   const [link, setLink] = useState<{ email: string; url: string } | null>(null)
   const [message, setMessage] = useState('')
@@ -217,6 +217,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
         <button type="button" aria-pressed={part === 'now'} onClick={() => setPart('now')}>已經在用的人{data && ` ${data.members.length + data.groups.length}`}</button>
       </div>
       {part === 'whole' ? <ShareGroup database={database.id} tables={tables} shared={data!.groups} admin={me.admin} admins={data!.admins} onManage={onGroups} onDone={async (text) => { await told(text); setPart('now') }} /> : part === 'now' || finished ? null : <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
+        {start?.by && <p className="ai-stand">「{start.by}」幫你填好了，<strong>還沒分享</strong>。看過再按。</p>}
         <PeopleInput label="分享給誰" autoFocus required groups={groups} value={picks} onChange={setPicks} />
         {teams.map((g) => <TeamNote key={g.id} group={g} shared={!!data?.groups.some((s) => s.name === g.name)} />)}
         {teams.length > 0 && day && <Hint>期限只算一位一位邀請的人，整組沒有期限。</Hint>}
@@ -231,7 +232,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
               </select>
               <span className="hint">{own ? '看得到什麼、能不能修改，由對方自己的帳號決定。' : `${access === 'view' ? '不確定就先選這個。' : '他建立的表由他負責，你也能管理。'}之後隨時能換。`}</span>
             </label>
-            <InviteScope tables={tables} hidden={hidden} onHidden={setHidden} day={day} onDay={setDay} own={ownAccount} onOwn={setOwnAccount} open={!!start?.only} />
+            <InviteScope tables={tables} hidden={hidden} onHidden={setHidden} day={day} onDay={setDay} own={ownAccount} onOwn={setOwnAccount} open={!!start?.only || !!start?.see} />
             </>
           )}
         {(add.error || list.error) && <p className="error" role="alert">{add.error || list.error}</p>}

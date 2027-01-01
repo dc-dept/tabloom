@@ -39,6 +39,8 @@ interface ColumnRow {
   can_delete: boolean
   can_alter: boolean
   restorable: boolean
+  /** 整筆讀得到、也能放回去。 */
+  whole: boolean
   readable: boolean
 }
 
@@ -61,6 +63,8 @@ const COLUMNS = `
        and (r.confdeltype in ('c', 'd') or r.confdeltype = 'n' and cardinality(r.conkey) > 1
        -- 連過來的資料有些看不到，就沒辦法把連結接回去。
        or r.confdeltype = 'n' and not has_column_privilege(r.conrelid, r.conkey[1], 'select')
+       -- 別的 schema 不歸這裡管，連結接不回去。
+       or r.confdeltype = 'n' and r.conrelid not in (select oid from pg_class where relnamespace = (select oid from pg_namespace where nspname = $1))
        or r.conrelid in (select p.polrelid from pg_policy p where not p.polpermissive and (select oid from me) = any(p.polroles)))
   ),
   tables as materialized (
@@ -72,6 +76,7 @@ const COLUMNS = `
            pg_has_role(c.relowner, 'usage') as can_alter,
            -- 要能讀到整筆才存得完整。
            has_table_privilege(c.oid, 'select') and has_table_privilege(c.oid, 'insert') and c.oid not in (select oid from stuck) as restorable,
+           has_table_privilege(c.oid, 'select') and has_table_privilege(c.oid, 'insert') as whole,
            pk.conkey as pk,
            -- 每個連結欄位的編號連到哪張表的哪一欄；同一欄有好幾個時用最早建立的。
            (select jsonb_object_agg(f.conkey[1], jsonb_build_array(tc.relname, ta.attname) order by f.oid desc)
@@ -102,12 +107,48 @@ const COLUMNS = `
          end as enum_options,
          c.links -> a.attnum::text ->> 0 as link_table, c.links -> a.attnum::text ->> 1 as link_column,
          coalesce(has_column_privilege(c.oid, a.attnum, 'insert') or has_column_privilege(c.oid, a.attnum, 'update'), false) as writable,
-         c.can_insert, c.can_update, c.can_delete, c.can_alter, c.restorable,
+         c.can_insert, c.can_update, c.can_delete, c.can_alter, c.restorable, c.whole,
          coalesce(has_column_privilege(c.oid, a.attnum, 'select'), true) as readable
     from tables c
     left join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
     left join pg_type t on t.oid = a.atttypid
    order by c.relname, a.attnum`
+
+interface Falling { type: 'c' | 'd' | 'n'; parent: string; /** 不歸這裡管的是 null。 */ child: string | null; fields: string[]; fires: boolean; keyed: boolean; /** 自己、管理者能不能完整保留再放回去。 */ mine: boolean; keeper: boolean }
+
+/**
+ * 刪一筆時會跟著刪掉或變空白的那些表，以及自己與管理者能不能替它們備份；一層一層往下看，所以先全部列出來。
+ * 看不看得到每一筆，要看的是實際的資料列權限：別的程式自己加的也算。
+ */
+const FALLING = `
+  with who as (select oid, rolname = current_user as mine, rolname = $2 as keeper, rolsuper or rolbypassrls as free,
+                      rolname = current_user or pg_has_role($2::name, current_user, 'SET') or pg_has_role($2::name, current_user, 'MEMBER WITH ADMIN OPTION') as able from pg_roles where rolname = current_user or rolname = $2),
+  kept as (
+    select r.oid, w.mine, w.keeper, w.able and has_table_privilege(w.oid, c.oid, 'select') and has_table_privilege(w.oid, c.oid, 'update') and (r.confdeltype = 'n' or has_table_privilege(w.oid, c.oid, 'insert'))
+           and (w.free or not c.relrowsecurity or pg_has_role(w.oid, c.relowner, 'usage') and not c.relforcerowsecurity
+                or exists (select from pg_policy p where p.polrelid = c.oid and p.polpermissive and p.polname = 'tabloom_everyone')
+                   and not exists (select from pg_policy p, unnest(p.polroles) x where p.polrelid = c.oid and not p.polpermissive and (x = 0 or x <> 0 and pg_has_role(w.oid, x, 'usage')))) as ok
+      from pg_constraint r join pg_class c on c.oid = r.conrelid cross join who w
+     where r.contype = 'f' and r.conparentid = 0 and r.confdeltype in ('c', 'n') and c.relnamespace = (select oid from pg_namespace where nspname = $1))
+  select r.confdeltype as type, t.relname::text as parent, case when c.relnamespace = t.relnamespace then c.relname::text end as child,
+         array(select a.attname::text from pg_attribute a where a.attrelid = c.oid and a.attnum = any(r.conkey)) as fields,
+         -- 刪除或放回去時會另外執行程式的，做過的事收不回來；tabloom 自己的同意設定只會擋下，不算。
+         exists (select from pg_trigger g join pg_proc f on f.oid = g.tgfoid where g.tgrelid = c.oid and not g.tgisinternal and g.tgenabled <> 'D' and g.tgtype::int & 12 <> 0 and f.proname <> 'tabloom_gate') as fires,
+         exists (select from pg_constraint p where p.conrelid = c.oid and p.contype = 'p') as keyed,
+         coalesce((select k.ok from kept k where k.oid = r.oid and k.mine), false) as mine, coalesce((select k.ok from kept k where k.oid = r.oid and k.keeper), false) as keeper
+    from pg_constraint r join pg_class t on t.oid = r.confrelid join pg_namespace n on n.oid = t.relnamespace join pg_class c on c.oid = r.conrelid
+   where n.nspname = $1 and r.contype = 'f' and r.conparentid = 0 and r.confdeltype in ('c', 'd', 'n')`
+
+/** 從這張表刪掉一筆，跟著動到的每一層是不是都能備份。 */
+function canKeepAll(all: Falling[], table: string, who: 'mine' | 'keeper') {
+  const seen = new Set([table])
+  for (const at of seen) for (const f of all) {
+    if (f.parent !== at) continue
+    if (f.child === null || f.type === 'd' || !f[who] || (f.type === 'n' ? !f.keyed : f.fires)) return false
+    if (f.type === 'c') seen.add(f.child)
+  }
+  return true
+}
 
 interface RuleRow {
   table_name: string
@@ -182,7 +223,14 @@ export function byNumber(a: string, b: string): number {
 
 /** 刪除、還沒過 7 天的表格；table 是現在的名稱。 */
 export interface Aside extends Deleted { table: string }
-interface Loaded { tables: Table[]; aside: Aside[]; limited: boolean }
+interface Loaded {
+  tables: Table[]; aside: Aside[]; limited: boolean
+  /** 刪除時除了平常的備份，還要把連帶動到的一起保留的表（deep.ts）；system 是他看不到全部，要由系統用管理者的帳號保留。 */
+  deep: ReadonlyMap<string, 'mine' | 'system'>
+  /** 對方刪掉一筆時，這張表用這一欄連著的會跟著刪掉。 */
+  falls: ReadonlySet<string>
+}
+const fallKey = (table: string, field: string) => JSON.stringify([table, field])
 
 async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null, whole: boolean): Promise<Loaded> {
   const saved = await meta.fields()
@@ -190,10 +238,21 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   const spread = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'cell' ? [{ table, name, cell: f.options }] : [])))
   const stored = [pairings.map((p) => p.via), [...new Set(spread.map((s) => s.cell.table))]]
   const limits = await meta.myLimits()
-  const { all: every, rules } = await unlessChanged(db, JSON.stringify([meta.database, stored]), schema, async () => ({
+  const keeper = await meta.keeper()
+  const { all: every, rules, falling } = await unlessChanged(db, JSON.stringify([meta.database, stored, keeper]), schema, async () => ({
     all: (await db.query<ColumnRow>(COLUMNS, [schema, ...stored])).rows,
     rules: (await db.query<RuleRow>(RULES, [schema])).rows,
+    falling: (await db.query<Falling>(FALLING, [schema, keeper])).rows,
   }))
+  const deep = new Map<string, 'mine' | 'system'>()
+  const backed = (c: ColumnRow) => {
+    if (c.restorable || !c.whole) return c.restorable
+    if (!deep.has(c.table_name)) {
+      const who = canKeepAll(falling, c.table_name, 'mine') ? 'mine' as const : canKeepAll(falling, c.table_name, 'keeper') ? 'system' as const : null
+      if (who) deep.set(c.table_name, who)
+    }
+    return deep.has(c.table_name)
+  }
   const views = await meta.views()
   const managed = await meta.managed()
   // 刪除的表格與存放它的配對當作不存在；名稱後來給別的表用時不算。
@@ -237,7 +296,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     if (!table) {
       table = { name: c.table_name, primaryKey: primaryKeys.get(c.table_name) ?? null, labelField: null, fields: [], views: [], rules: [], layout: {}, marks: [], sets: [], ...(c.table_note && { note: c.table_note }), can: {
         insert: c.can_insert, update: c.can_update, delete: c.can_delete, alter: c.can_alter || managed.get(c.table_name) === c.table_oid,
-      }, restorable: c.restorable }
+      }, restorable: backed(c), ...(deep.get(c.table_name) === 'system' && { unseen: true as const }) }
       // 沒有主鍵就無法指定是哪一筆，所以不能修改。
       if (!table.primaryKey || meta.frozen) table.can.insert = table.can.update = table.can.delete = false
       if (meta.frozen) table.can.alter = false
@@ -387,12 +446,12 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   for (const g of await meta.gates()) {
     const table = tables.get(g.table), { fields, add, del } = g.config
     if (!table) continue
-    const listed = g.approvers.some((a) => meta.isMe(a.user)), holds = !listed && (g.held === null || g.held.users.some(meta.isMe)), who = g.approvers.map((a) => a.email)
+    const listed = g.approvers.some((a) => meta.isMe(a.user)), holds = !listed && (g.held === null || g.held.users.some(meta.isMe)), who = g.approvers.map((a) => a.email), lead = g.approvers.some((a) => a.keeper && meta.isMe(a.user))
     const gated = table.fields.filter((f) => canGate(f) && (fields === 'all' || fields.includes(f.name))), apart = gated.filter((f) => f.via || f.cell)
     const some = fields === 'all' || fields.length > 0
     const approve = (t: Table) => listed && t.can.update && !limits.has(t.name) && !t.partial
     // 分開存的內容分不出是新的一筆還是改到原本的，所以新增也要同意。刪除與編號的道理見 gates.ts。
-    table.gate = { fields: [...new Set([...(some && table.primaryKey ? [table.primaryKey] : []), ...gated.map((f) => f.name)])], add: add || apart.length > 0, del: del || some, holds, approve: approve(table), who }
+    table.gate = { fields: [...new Set([...(some && table.primaryKey ? [table.primaryKey] : []), ...gated.map((f) => f.name)])], add: add || apart.length > 0, del: del || some, holds, approve: approve(table), ...(lead && { lead }), who }
     for (const name of new Set(apart.flatMap((f) => f.cell?.table ?? []))) {
       const detail = tables.get(name)
       if (detail) detail.gate = { fields: detail.fields.filter(canGate).map((f) => f.name), add: true, del: true, holds, approve: approve(detail), who }
@@ -421,13 +480,13 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   }
   // 練習時自己攤開的明細表，也是練習的。
   for (const { practice, fields } of [...tables.values()]) if (practice) for (const f of fields) { const detail = tables.get(f.cell?.table ?? ''); if (detail) detail.practice ??= { ...practice, part: '明細' } }
-  return { tables: [...tables.values()].sort((a, b) => byNumber(a.name, b.name)), aside: only || meta.frozen ? [] : mine, limited }
+  return { tables: [...tables.values()].sort((a, b) => byNumber(a.name, b.name)), aside: only || meta.frozen ? [] : mine, limited, deep, falls: new Set(falling.flatMap((f) => (f.type === 'c' && f.child !== null && f.fields.length === 1 ? [fallKey(f.child, f.fields[0]!)] : []))) }
 }
 
 /** 別人練習用的表格不列出來。內容都是編造的，所以只是免得清單很亂，不是權限；調整結構時仍然看得到全部。 */
 export function forMe(cat: Catalog, user: string) {
   const others = cat.tables.filter((t) => t.practice && t.practice.user !== user)
-  return others.length ? new Catalog(cat.schema, { tables: cat.tables.filter((t) => !others.includes(t)), aside: cat.aside, limited: cat.limited }, cat.meta, cat.chosen) : cat
+  return others.length ? new Catalog(cat.schema, { tables: cat.tables.filter((t) => !others.includes(t)), aside: cat.aside, limited: cat.limited, deep: cat.deep, falls: cat.falls }, cat.meta, cat.chosen) : cat
 }
 
 /** 照分數分出來的等級，和單選一樣用挑的來篩選；選項要改算式才會變。 */
@@ -446,13 +505,17 @@ export class Catalog {
   readonly aside: Aside[]
   /** 有沒有他看不到的表格或欄位；只給伺服器判斷用，不能告訴他。 */
   readonly limited: boolean
+  readonly deep: Loaded['deep']
+  readonly falls: Loaded['falls']
   /** 是不是個人金鑰，只看得到本人勾選的那幾張表。 */
   readonly chosen: boolean
   /** 平台的 AI 照本人的權限查，沒有另外勾選。 */
   asPerson = false
   /** 用名稱查一張表時，記下它有人用。 */
   used: (table: string) => void = () => {}
-  constructor(schema: string, { tables, aside, limited }: Loaded, meta: Meta, chosen = false) {
+  constructor(schema: string, { tables, aside, limited, deep, falls }: Loaded, meta: Meta, chosen = false) {
+    this.deep = deep
+    this.falls = falls
     this.chosen = chosen
     this.aside = aside
     this.limited = limited
@@ -497,6 +560,9 @@ export class Catalog {
   cellsIn(detail: string) {
     return this.tables.flatMap((table) => table.fields.flatMap((field) => (field.cell?.table === detail ? [{ table, field, cell: field.cell }] : [])))
   }
+
+  /** 連到的那一筆刪掉時，這張表用這一欄連著的會跟著刪掉。 */
+  fallsWith(table: Table, field: Field) { return !field.via && this.falls.has(fallKey(table.name, field.name)) }
 
   incomingLinks(target: string) {
     return this.tables.flatMap((t) => t.fields.filter((f) => f.linkTable === target).map((f) => ({ table: t, field: f })))

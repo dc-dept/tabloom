@@ -31,6 +31,10 @@ export async function fill({ call }: World) {
   await view('across', '跨表總表', { across: { rows: [work], match: 'all', filters: [], sorts: [], totals: { b: 'sum', e: 'sum' }, columns: [{ id: 'a', path: [], field: '名稱' }, { id: 'b', path: [], field: '預算' }, { id: 'c', path: [client], field: '名稱' }, { id: 'd', path: [work], field: '名稱' }, { id: 'e', path: [work], field: '工時' }] } })
   await view('wide', '寬表', { wide: { rows: ['狀態'], column: '截止日', cells: ['預算'], every: 'month', sums: true } })
   await view('wide', '排班格', { wide: { rows: ['狀態'], column: '截止日', cells: ['名稱'], every: 'day', span: 'week', blocks: true } })
+  // 數字的算法：一個相除的、一個名稱特別長而且有分組可以看的。
+  const all = { table: '專案', match: 'all', filters: [], date: '開始日' }, done = { filters: [{ field: '狀態', op: 'is', value: '進行中' }] }
+  await call('POST', '/measures', { name: '進行中的比例', unit: '', note: '不含還沒排日期的', also: ['還在跑的比例', '進行率'], recipe: { first: { ...all, ...done, total: 'count' }, then: { op: 'over', piece: { ...all, total: 'count' } }, percent: true } })
+  await call('POST', '/measures', { name: '每一件從開始到截止平均要花的天數', unit: '天', note: '', also: [], recipe: { first: { ...all, total: 'avg', field: '截止日', with: { op: 'since', field: '開始日' } } } })
   // 成員清單有人時，權限的選單與「移除」才會出現。
   await call('POST', '/members', { email: 'reader@example.com', access: 'view' })
   const members: { userId: string; email: string }[] = (await call('GET', '/members')).members
@@ -200,6 +204,14 @@ export async function walk(world: World, browser: Browser, device: boolean | 'wi
   await page.getByLabel('在所有表格裡找').fill('展場')
   await page.locator('.find-row').first().waitFor()
   await look('找所有表格')
+  await open('數字的算法')
+  if (phone) await look('數字的算法')
+  await page.getByText('每一件從開始到截止平均要花的天數').first().click()
+  await page.waitForLoadState('networkidle')
+  await look('數字的算法，看一個')
+  await page.getByRole('button', { name: '新增算法' }).click()
+  await look('新增算法')
+  await close()
   await open('要處理的')
   await page.getByText(/^看過/).waitFor()
   await look('要處理的')

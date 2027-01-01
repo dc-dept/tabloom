@@ -2,7 +2,8 @@ import { PLAIN } from '../../shared/account/theme.ts'
 import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
 import { isBorrowed, KEY_DAYS, type CellValue, type Change, type Field, type FieldEdit, type KeyChange, type KeyPreview, type KeySettings, type Me, type MemberKey, type Row, type Table } from '../../shared/types.ts'
-import { saveAi } from './aiAccess.ts'
+import { ASK_DAYS, type Ask, type AskBody } from '../../shared/ai/ask.ts'
+import { isAuto, saveAi, setAuto } from './aiAccess.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { updateRows } from '../row/changes.ts'
 import { quote, transaction, type Db } from '../db.ts'
@@ -13,7 +14,7 @@ import { codeField, getRows, holdAdd, holdsAdd, insertRows, similarValues } from
 import { Secrets } from '../secrets.ts'
 
 // 個人金鑰：AI 助理用本人的資料庫帳號做事，能做的是本人當下的權限，再減去沒勾選的。
-// 只能查、新增、修改與建立新表。刪除、改欄位、改權限一律沒有對應的功能。
+// 只能查、新增、修改、建立新表，以及提議調整欄位、刪除、救回資料與分享（本人按了才做）。刪除欄位、改每個人看得到什麼一律沒有對應的功能。
 
 const PREFIX = 'tabloom_me_'
 const newToken = () => PREFIX + randomBytes(32).toString('base64url')
@@ -30,11 +31,13 @@ const UNDO_DAYS = 30
 export interface UsedKey { id: string; name: string; database: string; me: Me; /** null 是本人看得到的全部。 */ tables: ReadonlySet<string> | null; write: boolean; create: boolean; /** 從平台來的，沒有金鑰；要不要用看本人的開關（aiAccess.ts）。 */ platform?: true }
 
 /** 一筆新增或修改；id 只有修改時才有，expect 是送出當時的內容，doubt 是 AI 說哪裡不確定，source 是它抄下的原文。 */
-export interface Item { id?: string; doubt?: string; source?: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }
+export interface Item { id?: string; /** 依據或放進去的是哪幾份原檔（originals.ts）。 */ files?: string[]; doubt?: string; source?: string; values: Record<string, CellValue>; expect?: Record<string, CellValue>; /** 連到這一次才要新增的：First 的第幾張表、第幾筆；寫入時才有編號。 */ links?: Record<string, { to: number; at: number }> }
+/** 要先新增的，例如新客戶和他的訂單；和主要的那幾筆一起寫入或一起不寫。table 是表的編號，改名也找得到。 */
+export interface First { table: string; items: Item[] }
 /** 建立新表沒有內容要留。 */
 /** AI 附上的整份原文，以及用到了哪幾句（內容本來就一樣、不必改的也算），才算得出還有哪幾句沒處理。 */
 export interface Basis { letter?: string; sources?: string[] }
-type Payload = Basis & ({ items: Item[] } | { undo: Change })
+type Payload = Basis & ({ items: Item[]; first?: First[] } | { undo: Change; /** 一起新增的。 */ first?: { table: string; ids: string[] }[] })
 interface Owner { database: string; user: string }
 
 const GONE = '找不到這把金鑰，可能已經刪除。'
@@ -56,28 +59,30 @@ export class MemberKeys {
   /** names 是呼叫的人看得到的表格，編號對應名稱；看不到的不列出來。user 是 null 時列出這個資料庫每個人的。 */
   async list(database: string, user: string | null, names: ReadonlyMap<string, string>): Promise<MemberKey[]> {
     const { rows } = await this.#db.query<Omit<MemberKey, 'tables'> & { oids: string[] }>(
-      `select k.id::text, k.name, k.tables::text[] as oids, k.can_write as write, k.can_create as create, to_json(k.used_at) #>> '{}' as "usedAt", to_json(k.expires_at) #>> '{}' as "expiresAt", u.email as who
+      `select k.id::text, k.name, k.tables::text[] as oids, k.can_write as write, k.can_create as create, coalesce(u.display -> 'aiAuto', '[]') ? k.id::text as auto, to_json(k.used_at) #>> '{}' as "usedAt", to_json(k.expires_at) #>> '{}' as "expiresAt", u.email as who
          from tabloom.member_keys k join tabloom.users u on u.id = k.user_id
         where k.database_id = $1 and ($2::bigint is null or k.user_id = $2) order by k.id`, [database, user])
     return rows.map(({ oids, who, ...k }) => ({ ...k, tables: oids.flatMap((o) => names.get(o) ?? []), ...(user === null && { who }) }))
   }
 
   /** 金鑰只在建立或更換時出現一次。confirm_writes 現在不看，寫 true 是換回上一版時仍然先確認。 */
-  async add({ database, user }: Owner, { name, write, create }: KeySettings, oids: string[], days: number): Promise<{ token: string }> {
+  async add({ database, user }: Owner, { name, write, create, auto = false }: KeySettings, oids: string[], days: number): Promise<{ token: string }> {
     checkSettings(name, oids, create)
     if (!KEY_DAYS.includes(days)) throw new UserError('請選擇可以用多久。')
     const token = newToken()
-    await this.#db.query(`insert into tabloom.member_keys (database_id, user_id, name, token_hash, tables, can_write, can_create, expires_at, confirm_writes)
-      values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $8), true)`, [database, user, name.trim(), hash(token), oids, write, create, days])
+    const { rows: [made] } = await this.#db.query<{ id: string }>(`insert into tabloom.member_keys (database_id, user_id, name, token_hash, tables, can_write, can_create, expires_at, confirm_writes)
+      values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $8), true) returning id::text`, [database, user, name.trim(), hash(token), oids, write, create, days])
     await saveAi(this.#db, user, 'before')
+    await setAuto(this.#db, user, made!.id, write && auto)
     return { token }
   }
 
-  async change({ database, user }: Owner, id: string, { name, write, create }: KeySettings, oids: string[]) {
+  async change({ database, user }: Owner, id: string, { name, write, create, auto = false }: KeySettings, oids: string[]) {
     checkSettings(name, oids, create)
     const { rowCount } = await this.#db.query('update tabloom.member_keys set name = $4, tables = $5, can_write = $6, can_create = $7, confirm_writes = true where id = $1 and database_id = $2 and user_id = $3',
       [id, database, user, name.trim(), oids, write, create])
     if (!rowCount) throw new UserError(GONE, 404)
+    await setAuto(this.#db, user, id, write && auto)
     // 收回修改的權限時，還沒確認的也不再等。
     if (!write) await this.#db.query(`delete from tabloom.key_changes where key_id = $1 and state = 'waiting'`, [id])
   }
@@ -129,8 +134,8 @@ export class MemberKeys {
 
   // ---- 修改 ----
 
-  /** AI 在背後改的，一筆也先等本人看過；這裡沒有關掉的設定（docs/principles.md 第 5 條）。同一個人的要求在這裡排隊。 */
-  async reserve(key: UsedKey, table: string, action: 'insert' | 'update', items: Item[], basis: Basis = {}): Promise<string> {
+  /** AI 在背後改的，先等本人看過；他讓這個 AI 直接寫入時，再用 goAhead 往下做（docs/principles.md 第 5 條）。同一個人的要求在這裡排隊。 */
+  async reserve(key: UsedKey, table: string, action: 'insert' | 'update', items: Item[], basis: Basis & { first?: First[] } = {}): Promise<string> {
     return transaction(this.#db, async (tx) => {
       await this.#lock(tx, key, 'can_write')
       const { rows: [n] } = await tx.query<{ waiting: number }>(`select count(*)::int as waiting from tabloom.key_changes where database_id = $1 and user_id = $2 and state = 'waiting'`, [key.database, key.me.id])
@@ -189,8 +194,28 @@ export class MemberKeys {
   }
 
   /** rows 是本人只同意其中幾筆時，實際寫入的筆數。 */
-  async saveUndo(id: string, owner: Owner, undo: Change, sources: string[] | undefined, rows: number) {
-    await this.#db.query('update tabloom.key_changes set payload = $2, rows = $3 where id = $1', [id, this.#seal({ undo, sources }, owner), rows])
+  async saveUndo(id: string, owner: Owner, undo: Change, sources: string[] | undefined, rows: number, first?: { table: string; ids: string[] }[]) {
+    await this.#db.query('update tabloom.key_changes set payload = $2, rows = $3 where id = $1', [id, this.#seal({ undo, sources, ...(first?.length && { first }) }, owner), rows])
+  }
+
+  /** 調整欄位、救回資料、分享這類提議不存進資料庫，整份加密放在連結裡：只有本人解得開，改過一個字就打不開。 */
+  sealAsk(key: UsedKey, body: AskBody): string {
+    const until = new Date(Date.now() + ASK_DAYS * 86_400_000).toISOString()
+    return this.#secrets.encrypt(JSON.stringify({ ...body, key: key.name, until, from: key.platform ? null : key.id }), `${key.database}/${key.me.id}/ask`).toString('base64url')
+  }
+
+  /** 送來之後金鑰停用、不能再改，或平台的 AI 關掉了，就不算數。 */
+  async openAsk({ database, user }: Owner, sealed: string): Promise<Ask> {
+    let asked: Ask & { from: string | null }
+    try { asked = JSON.parse(this.#secrets.decrypt(Buffer.from(sealed, 'base64url'), `${database}/${user}/ask`)) as typeof asked } catch {
+      throw new UserError('這個連結不完整，或不是給你的。請再跟 AI 說一次。', 404)
+    }
+    if (Date.parse(asked.until) < Date.now()) throw new UserError(`這個連結已經超過 ${ASK_DAYS} 天。請再跟 AI 說一次。`, 410)
+    const { from, ...rest } = asked
+    const { rowCount } = from === null ? await this.#db.query(`select from tabloom.users where id = $1 and display ->> 'ai' = 'same'`, [user])
+      : await this.#db.query('select from tabloom.member_keys where id = $1 and user_id = $2 and can_write and expires_at > now()', [from, user])
+    if (!rowCount) throw new UserError('送來這件事的 AI 已經關掉或不能再改了，所以沒有動。', 409)
+    return rest as Ask
   }
 
   #seal(payload: Payload, { database, user }: Owner) {
@@ -210,11 +235,11 @@ export class MemberKeys {
 
   /** 有沒有還能用的金鑰、有沒有等確認的，以及 AI 直接做完的最後一件；還沒寫完的不算。 */
   async pulse({ database, user }: Owner, /** 平台的 AI 不必有金鑰；沒有關掉就要一直問。 */ platform = false) {
-    const { rows: [r] } = await this.#db.query<{ active: boolean; used: boolean; waiting: boolean; latest: string; advised: string | null }>(
-      `select exists (select from tabloom.member_keys where database_id = $1 and user_id = $2 and expires_at > now()) or ($3 and exists (select from tabloom.users where id = $2 and display ->> 'ai' is distinct from 'off')) as active, coalesce(bool_or(state <> 'refused'), false) as used, coalesce(bool_or(state = 'waiting'), false) as waiting,
+    const { rows: [r] } = await this.#db.query<{ active: boolean; used: boolean; waiting: boolean; unseen: boolean; latest: string; advised: string | null }>(
+      `select exists (select from tabloom.member_keys where database_id = $1 and user_id = $2 and expires_at > now()) or ($3 and exists (select from tabloom.users where id = $2 and display ->> 'ai' is distinct from 'off')) as active, coalesce(bool_or(state <> 'refused'), false) as used, coalesce(bool_or(state = 'waiting'), false) as waiting, coalesce(bool_or(state = 'done' and not confirmed and payload is not null and at > now() - make_interval(days => $4)), false) as unseen,
               (select max(id)::text from tabloom.advice where database_id = $1 and user_id = $2) as advised,
               coalesce(max(id) filter (where state = 'done' and not confirmed and (payload is not null or (action = 'create' and table_oid <> 0))), 0)::text as latest
-         from tabloom.key_changes where database_id = $1 and user_id = $2`, [database, user, platform])
+         from tabloom.key_changes where database_id = $1 and user_id = $2`, [database, user, platform, UNSEEN_DAYS])
     return r!
   }
 
@@ -243,6 +268,26 @@ export class MemberKeys {
     if (!rowCount) throw new UserError('這次的修改已經處理過了。', 409)
   }
 
+  /**
+   * 本人讓這個 AI 直接寫入時，不等他就開始寫；confirmed 留著是假的，他看過才算。false 是這次要先等他：
+   * 他沒有打開、剛才關掉了，或寫得太多。調用前先確定是一般的表、沒有疑問。
+   */
+  async goAhead(key: UsedKey, id: string, rows: number): Promise<boolean> {
+    if (rows > AUTO_AT_ONCE) return false
+    return transaction(this.#db, async (tx) => {
+      await this.#lock(tx, key, 'can_write')
+      if (!await isAuto(tx, key.me.id, key.platform ? 'platform' : key.id)) return false
+      const { rows: [n] } = await tx.query<{ rows: number }>(`select coalesce(sum(rows), 0)::int as rows from tabloom.key_changes where user_id = $1 and action <> 'create' and state in ('done', 'undone') and not confirmed and at > now() - interval '1 hour'`, [key.me.id])
+      if (n!.rows + rows > AUTO_AN_HOUR) return false
+      const { rowCount } = await tx.query(`update tabloom.key_changes set state = 'done' where id = $1 and state = 'waiting'`, [id])
+      return rowCount === 1
+    })
+  }
+
+  async sawDone({ database, user }: Owner, id: string) {
+    await this.#db.query(`update tabloom.key_changes set confirmed = true where id = $3 and database_id = $1 and user_id = $2 and state = 'done'`, [database, user, id])
+  }
+
   /** 還沒決定時換掉內容；已經同意或退回的不能再改。 */
   async revise({ database, user }: Owner, id: string, items: Item[], { letter, sources }: Basis) {
     const { rowCount } = await this.#db.query(`update tabloom.key_changes set payload = $4 where id = $3 and database_id = $1 and user_id = $2 and state = 'waiting'`,
@@ -261,6 +306,11 @@ function checkSettings(name: string, oids: string[], create: boolean) {
   if (!oids.length && !create) throw new UserError('請至少選一張表格。')
 }
 
+/** AI 直接寫入的，本人沒說對也沒改回去時，提醒幾天。 */
+export const UNSEEN_DAYS = 7
+/** 一次、一小時最多直接寫入幾筆；超過的先等本人看過，免得寫錯時改了一大片。 */
+const AUTO_AT_ONCE = 50, AUTO_AN_HOUR = 300
+
 /** 編號對應名稱。 */
 export async function tableNames(db: Db, cat: Catalog): Promise<Map<string, string>> {
   const { rows } = await db.query<{ oid: string; name: string }>(
@@ -271,9 +321,9 @@ export async function tableNames(db: Db, cat: Catalog): Promise<Map<string, stri
 export interface RowInput { id?: string; doubt?: string; source?: string; values: { field: string; value: string | number | boolean | null }[] }
 
 /** 把 AI 寫的文字轉成欄位的內容；cat 只有這把金鑰看得到的。有一格不對就整批退回，並說出是哪一格。 */
-export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, action: 'insert' | 'update', rows: RowInput[]): Promise<Item[]> {
+export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, action: 'insert' | 'update', rows: RowInput[], /** 每一筆用到哪幾份原檔。 */ files: string[][] = [], /** 這一次要先新增的。 */ first: { table: Table; items: Item[] }[] = []): Promise<Item[]> {
   if (!table.can[action]) throw new UserError(`本人不能${action === 'insert' ? '新增' : '修改'}「${table.name}」的資料，所以金鑰也不能。`, 403)
-  const items: Item[] = rows.map(({ id, doubt, source }) => ({ ...(id !== undefined && { id }), ...(doubt?.trim() && { doubt: doubt.trim() }), ...(source?.trim() && { source: source.trim() }), values: {} }))
+  const items: Item[] = rows.map(({ id, doubt, source }, i) => ({ ...(id !== undefined && { id }), ...(files[i]?.length && { files: files[i] }), ...(doubt?.trim() && { doubt: doubt.trim() }), ...(source?.trim() && { source: source.trim() }), values: {} }))
   if (action === 'update' && new Set(rows.map((r) => r.id)).size !== rows.length) throw new UserError('同一筆資料只能出現一次，請把要改的欄位寫在一起。')
   const cells = new Map<Field, { row: number; text: string }[]>()
   for (const [row, { values }] of rows.entries()) {
@@ -281,8 +331,10 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
     for (const { field, value } of values) {
       const f = cat.field(table, field)
       if (f.readonly) throw new UserError(`「${field}」是自動產生的，不能填。`)
+      const text = value === null ? '' : String(value), fresh = f.kind === 'link' && text.trim() ? freshRow(first, f, text.trim()) : null
+      if (fresh) { items[row]!.links = { ...items[row]!.links, [f.name]: fresh }; continue }
       if (!cells.has(f)) cells.set(f, [])
-      cells.get(f)!.push({ row, text: value === null ? '' : String(value) })
+      cells.get(f)!.push({ row, text })
     }
   }
   for (const [f, list] of cells) {
@@ -292,9 +344,15 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
     }
     for (const [i, v] of (await convert(tx, cat, f, list.map((c) => c.text))).entries()) {
       const { row, text } = list[i]!
-      if (v === undefined) throw new UserError(`第 ${row + 1} 筆的「${f.name}」不能填「${text.slice(0, 40)}」。${await whatFits(tx, cat, f, text)}`)
+      const fits = v === undefined ? await whatFits(tx, cat, f, text) : ''
+      if (v === undefined) throw new UserError(`第 ${row + 1} 筆的「${f.name}」不能填「${text.slice(0, 40)}」。${fits}${action === 'insert' && f.kind === 'link' && !fits.includes('相近的有') ? `如果「${f.linkTable}」要新增這一筆，把它寫在 first，和這次一起送。` : ''}`)
       items[row]!.values[f.name] = f.kind === 'checkbox' ? v === 'true' : v
     }
+  }
+  // 貼上的內容像是在指揮 AI 時，有些模型會自己換成「[passage omitted]」，本人的資料就不見了。
+  for (const [i, { values }] of items.entries()) {
+    const gone = Object.entries(values).find(([, v]) => typeof v === 'string' && LEFT_OUT.test(v.trim()))
+    if (gone) throw new UserError(`第 ${i + 1} 筆的「${gone[0]}」填的是「${gone[1]}」，不是本人給的內容。請照原文填，存進去不等於照做；不方便抄的就不要填這一欄，並告訴本人要自己補上。`)
   }
   // 抄錯數字最難發現，所以先和它自己抄的原文對一次；它說得出原因的，交給本人決定。
   for (const [i, { source, doubt, values }] of items.entries()) {
@@ -302,7 +360,7 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
     if (wrong) throw new UserError(`第 ${i + 1} 筆的「${wrong[0]}」是 ${wrong[1]}，但你抄的原文裡沒有這個${cat.field(table, wrong[0]).kind === 'number' ? '數字' : '日期'}。抄錯了請改正；確定沒錯，就在 doubt 寫出是怎麼來的，讓本人決定。`)
   }
   if (action === 'insert') {
-    const empty = items.findIndex((i) => Object.values(i.values).every((v) => v === null || v === false))
+    const empty = items.findIndex((i) => !i.links && Object.values(i.values).every((v) => v === null || v === false))
     if (empty >= 0) throw new UserError(`第 ${empty + 1} 筆沒有內容。`)
     return items
   }
@@ -318,14 +376,31 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
   })
 }
 
+/** 整格只有一句「這裡省略了」。 */
+const LEFT_OUT = /^[[［【(（<][^\]］】)）>]*(omitted|redacted|removed|withheld|省略|略過|已移除|已隱藏|不予顯示)[^\]］】)）>]*[\]］】)）>]$/i
+/** 連結寫的是這一次才要新增的哪一筆：先對名稱，再對其他文字（例如料號）。 */
+function freshRow(first: { table: Table; items: Item[] }[], f: Field, text: string) {
+  const to = first.findIndex((x) => x.table.name === f.linkTable)
+  if (to < 0) return null
+  const { table, items } = first[to]!, called = items.flatMap((i, at) => (table.labelField && i.values[table.labelField] === text ? [at] : []))
+  const found = called.length ? called : items.flatMap((i, at) => (Object.entries(i.values).some(([n, v]) => v === text && table.fields.some((x) => x.name === n && x.kind === 'text')) ? [at] : []))
+  if (found.length > 1) throw new UserError(`這次要新增的「${table.name}」有好幾筆叫「${text.slice(0, 40)}」，分不出是哪一筆。`)
+  return found.length ? { to, at: found[0]! } : null
+}
+
 /** 日期或數字在不在原文裡；原文沒有寫數字（例如「下週三」「三千元」）時看不出來，當作有。 */
 export function backed(f: Pick<Field, 'kind'>, value: CellValue, source: string) {
   if (value === null || (f.kind !== 'number' && f.kind !== 'date')) return true
   const said = new Set((source.normalize('NFKC').replace(/(\d),(?=\d{3})/g, '$1').match(/\d+(\.\d+)?/g) ?? []).map(Number))
   if (!said.size) return true
-  if (f.kind === 'date') { const [, month, day] = String(value).split('-').map(Number); return said.has(day!) && (said.has(month!) || !/\d\s*[月/.-]\s*\d/.test(source)) }
-  // 「三萬」「一千二」也看不出來。
-  if (/[一二兩三四五六七八九十][十百千萬億]/.test(source)) return true
+  if (f.kind === 'date') {
+    const [, month, day] = String(value).split('-').map(Number)
+    // 「2026.11.05」的點不是小數點；「20261105」「1151105」「1105」是連著寫的。
+    const parts = (source.normalize('NFKC').match(/\d+/g) ?? []).flatMap((d) => /^(\d{3,4})?\d{4}$/.test(d) ? [d, d.slice(-4, -2), d.slice(-2)] : [d]).map(Number)
+    return parts.includes(day!) && (parts.includes(month!) || !/\d\s*[月/.-]\s*\d/.test(source))
+  }
+  // 「三萬」「一千二」「3 萬 5」也看不出來。
+  if (/[一二兩三四五六七八九十][十百千萬億]|\d\s*[百千萬億]\s*\d/.test(source)) return true
   const n = Math.abs(Number(value))
   // 三萬寫成 3 萬、25% 寫成 0.25。
   return n === 0 || [1, 1e3, 1e4, 1e6, 1e8, 0.01].some((by) => [...said].some((s) => Math.abs(s * by - n) < 1e-9 * Math.max(1, n)))
@@ -352,13 +427,13 @@ export async function whatFits(db: Db, cat: Catalog, f: Field, text: string) {
   if (f.kind === 'select' || f.kind === 'multi') return `可以填：${f.options!.join('、')}${f.kind === 'multi' ? '；好幾項用頓號隔開' : ''}。`
   if (f.kind === 'number') return '請填數字。'
   if (f.kind === 'date') return '請寫成 YYYY-MM-DD。'
-  if (f.kind === 'image') return '請填圖片的網址。'
-  if (f.kind === 'file') return '檔案要在畫面上放，不能用寫的。'
+  if (f.kind === 'image') return '請填「檔案:編號」，編號用 find_files 查；或填圖片的網址。'
+  if (f.kind === 'file') return '請填「檔案:編號」，編號用 find_files 查；還沒有傳的，請本人打開 find_files 給的連結上傳。'
   if (f.kind === 'person') return '請填成員的 email。'
   if (f.linkTable) {
     const to = cat.table(f.linkTable)
     const similar = to.labelField ? await similarValues(db, cat, to, to.labelField, text) : []
-    return `「${to.name}」裡沒有這個名稱，或有好幾筆同名${similar.length ? `。相近的有：${similar.join('、')}` : ''}。`
+    return `「${to.name}」裡沒有這個名稱或編號，或有好幾筆同名${similar.length ? `。相近的有：${similar.join('、')}` : ''}。`
   }
   return ''
 }
@@ -374,6 +449,26 @@ export async function writeItems(tx: pg.PoolClient, cat: Catalog, table: Table, 
   // 整筆都在等負責人同意的還沒有改，不算在內。
   const changed = new Set(updated.undo.map((u) => u.id))
   return { rows: [...(table.gate?.holds ? updated.rows.filter((r) => changed.has(r.id!)) : updated.rows), ...added], undo, skipped: updated.skipped }
+}
+
+/** 表裡已經有的：有代號（例如料號）就看代號，沒有才看名稱；名稱一樣、代號不同的是另一筆。 */
+export async function taken(db: Db, cat: Catalog, table: Table, items: Item[]): Promise<string | null> {
+  const code = codeField(table), label = table.fields.find((f) => f.name === table.labelField && f.kind === 'text' && !isBorrowed(f))
+  for (const { values } of items) {
+    const f = code && values[code.name] ? code : label
+    if (!f || !values[f.name]) continue
+    const { rowCount } = await db.query(`select from ${cat.ref(table)} where ${quote(f.name)}::text = $1 limit 1`, [values[f.name]])
+    if (rowCount) return String(values[f.name])
+  }
+  return null
+}
+
+/** 先新增被連到的，再把編號填進連到它們的那幾筆。 */
+export async function writeFirst(tx: pg.PoolClient, cat: Catalog, first: { table: Table; items: Item[] }[], items: Item[]): Promise<{ ids: string[][]; items: Item[] }> {
+  const ids: string[][] = []
+  const filled = (list: Item[]) => list.map(({ links, ...i }) => ({ ...i, values: { ...i.values, ...Object.fromEntries(Object.entries(links ?? {}).map(([n, l]) => [n, ids[l.to]![l.at]!])) } }))
+  for (const f of first) ids.push(await insertRows(tx, cat, f.table, filled(f.items).map((i) => i.values)))
+  return { ids, items: filled(items) }
 }
 
 /** 要新增的哪幾筆，表裡已經有內容一樣的；AI 沒收到結果時常會再送一次。 */
@@ -443,7 +538,7 @@ async function tellApart(db: Db, cat: Catalog, table: Table, rows: Row[], changi
 }
 
 /** 給本人看的內容：每一筆會變成什麼樣子。改之前的內容現查，所以他後來看不到的不會出現。 */
-export async function preview(db: Db, cat: Catalog, table: Table, items: Item[], change: KeyChange): Promise<KeyPreview> {
+export async function preview(db: Db, cat: Catalog, table: Table, items: Item[], change: KeyChange, first: { table: Table; items: Item[] }[] = []): Promise<KeyPreview> {
   const now = new Map((await getRows(db, cat, table, items.flatMap((i) => i.id ?? []))).map((r) => [r.id, r]))
   const seen = (name: string) => table.fields.some((f) => f.name === name)
   const [twins, odd] = await Promise.all([repeated(db, cat, table, items), suspicious(db, cat, table, items)])
@@ -454,15 +549,23 @@ export async function preview(db: Db, cat: Catalog, table: Table, items: Item[],
     const label = row && table.labelField ? row.labels[table.labelField] ?? row.values[table.labelField] : null
     const code = row && (coded ? row.values[coded.name] : apart!.get(row.id!))
     const edits: FieldEdit[] = Object.keys(values).filter(seen).map((field) => ({ field, before: row?.values[field] ?? null, after: values[field] ?? null, labels: {} }))
-    return { ...(row && { id: row.id! }), name: id === undefined ? null : label === null || label === undefined ? `#${id}` : String(label), ...(code && { code: String(code) }), stale: id !== undefined && (!row || Object.keys(expect ?? {}).some((n) => (row.values[n] ?? null) !== expect![n])), ...(twins.has(item) ? { repeat: true } : odd.has(item) && { check: odd.get(item)! }), ...(item.doubt && { doubt: item.doubt }), ...(item.source && { source: item.source }), edits }
+    return { ...(row && { id: row.id! }), name: id === undefined ? null : label === null || label === undefined ? `#${id}` : String(label), ...(code && { code: String(code) }), stale: id !== undefined && (!row || Object.keys(expect ?? {}).some((n) => (row.values[n] ?? null) !== expect![n])), ...(twins.has(item) ? { repeat: true } : odd.has(item) && { check: odd.get(item)! }), ...(item.doubt && { doubt: item.doubt }), ...(item.source && { source: item.source }), ...(item.files && { files: item.files }), edits }
   })
   await nameLinks(db, cat, table, rows.flatMap((r) => r.edits))
-  const used = new Set(rows.flatMap((r) => r.edits.map((e) => e.field)))
-  return { change, fields: table.fields.map((f) => f.name).filter((n) => used.has(n)), rows }
+  // 還沒有編號，先寫出名稱；畫面上不能改這一格。
+  for (const [i, { links }] of items.entries()) for (const [field, { to, at }] of Object.entries(links ?? {})) {
+    const { table: on, items: list } = first[to]!, v = list[at]!.values
+    if (seen(field)) rows[i]!.edits.push({ field, before: null, after: 'new', labels: { new: String((on.labelField && v[on.labelField]) ?? Object.values(v).find((x) => x !== null) ?? '') }, fresh: true })
+  }
+  const used = new Set(rows.flatMap((r) => r.edits.map((e) => e.field))), fields = table.fields.map((f) => f.name).filter((n) => used.has(n))
+  for (const r of rows) r.edits.sort((a, b) => fields.indexOf(a.field) - fields.indexOf(b.field))
+  const before = []
+  for (const [i, f] of first.entries()) before.push({ table: f.table.name, rows: (await preview(db, cat, f.table, f.items, change, first.slice(0, i))).rows })
+  return { change, fields, rows, ...(before.length && { first: before }) }
 }
 
 /** 已經寫入的那一次：現在和改回去以前各是什麼。看不到或已經刪除的不列。 */
-export async function previewDone(db: Db, cat: Catalog, table: Table, undo: Change, change: KeyChange): Promise<KeyPreview> {
+export async function previewDone(db: Db, cat: Catalog, table: Table, undo: Change, change: KeyChange, first: { table: Table; ids: string[] }[] = []): Promise<KeyPreview> {
   const edited = undo.update ?? [], added = undo.remove ?? [], back = new Map(edited.map((u) => [u.id, u]))
   const now = new Map((await getRows(db, cat, table, [...back.keys(), ...added])).map((r) => [r.id!, r]))
   const coded = codeField(table), apart = coded ? null : await tellApart(db, cat, table, [...now.values()], new Set(edited.flatMap((u) => Object.keys(u.values)))), own = table.fields.filter((f) => !f.readonly && !isBorrowed(f))
@@ -475,5 +578,7 @@ export async function previewDone(db: Db, cat: Catalog, table: Table, undo: Chan
   })
   await nameLinks(db, cat, table, rows.flatMap((r) => r.edits))
   const used = new Set(rows.flatMap((r) => r.edits.map((e) => e.field)))
-  return { change, fields: table.fields.map((f) => f.name).filter((n) => used.has(n)), rows }
+  const before = []
+  for (const f of first) before.push({ table: f.table.name, rows: (await previewDone(db, cat, f.table, { remove: f.ids }, change)).rows })
+  return { change, fields: table.fields.map((f) => f.name).filter((n) => used.has(n)), rows, ...(before.length && { first: before }) }
 }

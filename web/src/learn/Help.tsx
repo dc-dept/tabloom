@@ -179,7 +179,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     !!table?.can.alter && table.can.update && !!table.primaryKey && { title: '把自由填寫的內容整理成欄位', also: 'AI 類型 標籤 統計', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「把內容整理成欄位」，寫下要多出哪幾欄、各有哪些選項。', '按「複製給 AI 的話」，貼給你平常用的 AI。它看完會把結果送回來。', '回到這張表按「看結果」，對的填上，不對的不要勾。寫著「AI」的是它填的，你改過的它不會再動。'] },
     !!table?.can.alter && database.owner && !!table.primaryKey && {
       title: '重要的內容要先問過才能改', point: '[aria-label=表格選項]',
-      steps: ['按右上角的「更多 ⋯」，選「修改要先經過同意」，挑哪幾欄、誰可以同意。', `同事改了會先送出，表上維持原本的內容。${side}「要處理的」，按「同意」才會換，或寫下原因退回。`],
+      steps: ['按右上角的「更多 ⋯」，選「這張表有多重要」，再選「重要」。只想管其中幾欄，或讓別人也能同意，按下面那一行。', `同事改了會先送出，表上維持原本的內容。${side}「要處理的」，按「同意」才會換，或寫下原因退回。`],
     },
     (canCreate || editable) && !!table && !!table.primaryKey && {
       title: '填錯資料庫時，搬到對的那一個', also: '示範 正式 搬家 移到', point: '[aria-label=表格選項]',

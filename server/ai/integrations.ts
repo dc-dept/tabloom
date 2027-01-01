@@ -11,6 +11,7 @@ import { transaction } from '../db.ts'
 import { UserError } from '../errors.ts'
 import type { Context } from '../editing.ts'
 import { granting, importantIn } from './granting.ts'
+import { detached } from '../access/limits.ts'
 import { readGates } from '../access/gates.ts'
 import { hash as hashProgram, newToken as newProgram } from './programs.ts'
 
@@ -206,6 +207,8 @@ export const integrating = (ctx: Context) => {
   const limitsFor = async (w: Who, cat: Catalog, ask: LinkAsk, before: { tables: ProgramTable[]; limits: { table: string; filters: RowLimit['filters']; match: RowLimit['match']; columns?: RowLimit['columns'] }[] } | null) => {
     const manager = await databases.manager(w.database), whole = await Catalog.load(manager.pool, manager.schema, metaOf(pool, w.database, manager.user))
     const mine = await metaOf(pool, w.database, w.me.id).savedLimitsOf(w.me.id), limits: Record<string, RowLimit> = {}
+    const apart = detached(whole, mine, ask.tables.map((t) => t.table))[0]
+    if (apart) throw new UserError(`「${apart.detail}」的每一格屬於「${apart.main}」，你在「${apart.main}」只看得到一部分，請把「${apart.main}」也選進來。`, 409)
     for (const t of ask.tables) {
       const table = cat.table(t.table), all = closableFields(whole.table(t.table)).map((f) => f.name)
       if (table.draft) throw new UserError(`「${t.table}」還是草稿，變成正式之後才能開放給其他系統。`, 409)

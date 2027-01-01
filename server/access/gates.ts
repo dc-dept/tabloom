@@ -7,22 +7,43 @@ import { HELD, UserError } from '../errors.ts'
 // 哪些修改要負責人同意才會生效。由 PostgreSQL 的觸發程序執行，不管是從 tabloom、匯入、個人金鑰，
 // 還是直接連到資料庫，沒有經過同意都寫不進去。tabloom 只是先把這些修改收下來，等同意之後用同意的人的帳號寫入。
 
-export interface GateRow { table: string; config: GateConfig; /** 可以同意的人；username 是他在資料庫的帳號。 */ approvers: { user: string; email: string; username: string | null }[]; /** 改之前要先問的人與他們的帳號；null 是可以同意的人以外都要。 */ held: { users: string[]; roles: string[] } | null }
+/** 可以同意的人；username 是他在資料庫的帳號；keeper 是資料庫的管理者或這張表的負責人，其他的是代理人。 */
+export interface Approver { user: string; email: string; username: string | null; keeper: boolean }
+export interface GateRow { table: string; config: GateConfig; approvers: Approver[]; /** 改之前要先問的人與他們的帳號；null 是可以同意的人以外都要。 */ held: { users: string[]; roles: string[] } | null }
 
 /** 指整個群組時，寫 team: 和群組的編號；停止分享時收起來的限制也這樣記，再分享給同一個群組時沿用。 */
 export const TEAM = 'team:'
 
-/** 每張表的設定與現在能同意的人：管理者、建立這張表的人，以及指定的人裡看得到整張表、也能修改的。
+/** u 是不是這張表的負責人，和畫面上寫的同一位（care.ts 的 ASSIGNED）：約定過的照約定，沒有的話是建立這張表的人。換人之後，原本那位就不算。 */
+export const isKeeper = (table: string) => `(exists (select from tabloom.checks c where c.database_id = d.id and c.user_id = u.id and c.table_name = ${table})
+                  or exists (select from tabloom.managers x where x.database_id = d.id and x.user_id = u.id and x.table_name = ${table}) and not exists (select from tabloom.checks c where c.database_id = d.id and c.table_name = ${table}))`
+
+/** 現在能同意的人：管理者、這張表的負責人，以及他指定的代理人（people）裡看得到整張表、也能修改的。用在有 d（tabloom.databases）的查詢裡。
  * 透過群組進來的人共用一個帳號，讓其中一位同意就等於整個群組都能直接改，所以不算；選了其中一位要先問時，整個群組都要。 */
-export async function readGates(settings: Db, database: string): Promise<GateRow[]> {
-  const { rows } = await settings.query<Omit<GateRow, 'held'>>(
-    `select g.table_name as table, g.config, coalesce((
-              select json_agg(json_build_object('user', u.id::text, 'email', u.email, 'username', m.username) order by u.id = d.owner_id desc, u.email)
+const approvers = (table: string, people: string) => `coalesce((
+              select json_agg(json_build_object('user', u.id::text, 'email', u.email, 'username', m.username, 'keeper', u.id = d.owner_id or ${isKeeper(table)}) order by u.id = d.owner_id desc, u.email)
                 from tabloom.members m join tabloom.users u on u.id = m.user_id
                where m.database_id = d.id and m.share_id is null and u.active and (u.id = d.owner_id
-                  or exists (select from tabloom.managers x where x.database_id = d.id and x.user_id = u.id and x.table_name = g.table_name)
-                  or (g.config -> 'people' ? u.id::text and m.access is distinct from 'view'
-                      and not exists (select from tabloom.limits l where l.database_id = d.id and l.user_id = u.id and l.table_name = g.table_name)))), '[]') as approvers
+                  or ((${people} ? u.id::text or ${isKeeper(table)}) and m.access is distinct from 'view'
+                      and not exists (select from tabloom.limits l where l.database_id = d.id and l.user_id = u.id and l.table_name = ${table})))), '[]')`
+
+/** 哪些表是「重要」的。有設定要先經過同意的就是，只管其中幾欄的也算；沒有另外存等級。別的功能要分一般和重要時都問這裡。 */
+export async function importantTables(settings: Db, database: string): Promise<Set<string>> {
+  const { rows } = await settings.query<{ table: string }>('select table_name as table from tabloom.gates where database_id = $1', [database])
+  return new Set(rows.map((r) => r.table))
+}
+
+/** 和這張表有關的事誰能按同意，一般的表也問得到；代理人只存在 gates 的 people，一般的表沒有代理人。 */
+export async function approversOf(settings: Db, database: string, table: string): Promise<Approver[]> {
+  const { rows: [r] } = await settings.query<{ approvers: Approver[] }>(
+    `select ${approvers('$2', `(select g.config -> 'people' from tabloom.gates g where g.database_id = d.id and g.table_name = $2)`)} as approvers from tabloom.databases d where d.id = $1`, [database, table])
+  return r?.approvers ?? []
+}
+
+/** 每張重要的表的設定，與現在能同意的人。 */
+export async function readGates(settings: Db, database: string): Promise<GateRow[]> {
+  const { rows } = await settings.query<Omit<GateRow, 'held'>>(
+    `select g.table_name as table, g.config, ${approvers('g.table_name', `g.config -> 'people'`)} as approvers
        from tabloom.gates g join tabloom.databases d on d.id = g.database_id where g.database_id = $1 order by g.table_name`, [database])
   if (rows.every((g) => g.config.only === null)) return rows.map((g) => ({ ...g, held: null }))
   // 每個帳號有誰在用：群組的帳號算上每一位成員，還沒有人用的也列出來。

@@ -1,5 +1,5 @@
 import type { Dispatch, RefObject, SetStateAction } from 'react'
-import type { AnswerShown, Attached, Change, Quiet, StaleDraft, Advice, Split, Group, Arrangement, CellValue, Condition, NewRule, Field, Filter, GroupPath, Row, RowPage, Table, View, ViewConfig, ViewKind, SpreadSuggestion, KeyChange, Database, Sort, Total } from '../../../shared/types.ts'
+import type { AnswerShown, Attachment, Change, Quiet, StaleDraft, Advice, Split, Group, Arrangement, CellValue, Condition, NewRule, Field, Filter, GroupPath, Row, RowPage, Table, View, ViewConfig, ViewKind, SpreadSuggestion, KeyChange, Database, Sort, Total } from '../../../shared/types.ts'
 import type { useApi } from '../api.ts'
 import type { Gone } from './gone.ts'
 import type { useOrigin } from './origin.ts'
@@ -122,7 +122,7 @@ export interface CoreParts extends TableViewProps {
   /** 在格子上選到的好幾列，可以改成勾選。 */
   ranged: string[]
   setRanged: Put<CoreParts['ranged']>
-  confirming: { rows: Row[]; found: Attached[] } | null
+  confirming: ({ rows: Row[] } & Attachment) | null
   setConfirming: Put<CoreParts['confirming']>
   dueBy: string | undefined
   next: '更新好了，排下一次' | '做好了，排下一次' | null

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import type { Attached, ChangeResult, DeletedRow, PastTable, Row, RowPage } from '../shared/types.ts'
+import type { Attachment, ChangeResult, DeletedRow, PastTable, Row, RowPage } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/access/roles.ts'
@@ -27,7 +27,7 @@ async function ok<T = any>(...args: Parameters<typeof send>): Promise<T> {
 }
 const change = (payload: object, who?: Who, table = '設備') => ok<ChangeResult>('POST', url('tables', table, 'changes'), payload, who)
 const add = async (table: string, values: object) => (await ok<Row>('POST', url('tables', table, 'rows'), { values })).id!
-const attached = (ids: string[], who?: Who, table = '設備') => ok<Attached[]>('POST', url('tables', table, 'attached', 'read'), { ids }, who)
+const attached = async (ids: string[], who?: Who, table = '設備') => (await ok<Attachment>('POST', url('tables', table, 'attached', 'read'), { ids }, who)).found
 const trash = async (table: string, who?: Who) => (await ok<DeletedRow[]>('GET', url('tables', table, 'trash'), undefined, who)).map((r) => r.label)
 const all = async () => ({
   設備: (await pool.query(`select "名稱" from ${SCHEMA}."設備" order by id`)).rows.map((r) => r['名稱']),
@@ -209,8 +209,13 @@ test('看過之後改連到別筆的，不會跟著不見；整批都不動', as
 
 test('只看得到一部分的人，不能把看不到的一起刪，也不知道有幾筆', async () => {
   const [a] = await attached([相機], 'part')
-  expect(a).toMatchObject({ total: 1, blocked: 'lost', rows: [{ label: '小安' }] })
-  for (const remove of [[甲], [乙]]) expect((await send('POST', url('tables', '設備', 'changes'), { remove: [相機], also: [{ table: '借用', remove }] }, 'part')).status).toBe(409)
+  expect(a).toMatchObject({ total: 1, rows: [{ label: '小安' }] })
+  for (const remove of [[乙], [甲, 乙]]) expect((await send('POST', url('tables', '設備', 'changes'), { remove: [相機], also: [{ table: '借用', remove }] }, 'part')).status).toBe(409)
+  expect(await all()).toEqual(FULL)
+  // 看得到的可以一起刪；看不到的由系統備份，復原後全部接回來。
+  const { undo } = await change({ remove: [相機], also: [{ table: '借用', remove: [甲] }] }, 'part')
+  expect((await all()).借用).toEqual(['小博:', '小晴:投影機'])
+  await change({ ...undo, revive: true }, 'part')
   expect(await all()).toEqual(FULL)
 })
 

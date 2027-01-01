@@ -98,7 +98,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
   /** 另一位可以修改的同事，不開畫面，直接用他的身分做事。 */
   const colleague = async (email: string) => {
     const session = await addMember('edit', email)
-    return async (method: 'GET' | 'POST', path: string, payload?: object) => {
+    return async (method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => {
       const { rows: [d] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
       const res = await app.inject({ method, url: encodeURI(`/api/databases/${d!.id}${path}`), payload, headers: { host: `${HOST}:3000`, cookie: `tabloom_session=${session}` } })
       if (res.statusCode >= 400) throw new Error(res.body)

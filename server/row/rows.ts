@@ -59,6 +59,16 @@ export const linkedToAny = (cat: Catalog, source: Table, link: Field, alias: str
     : `${alias}.${quote(link.name)} = ${list}`
 }
 
+/** 這幾筆裡，還有別的資料連著的是哪幾筆。 */
+export async function linkedRows(db: Db, cat: Catalog, table: Table, ids: string[]): Promise<Set<string>> {
+  const found = new Set<string>(), links = cat.incomingLinks(table.name).filter((l) => !l.field.lookup && l.table.primaryKey)
+  for (const id of ids) for (const l of links) {
+    const { rowCount } = await db.query(`select from ${cat.ref(l.table)} l where ${linkedToAny(cat, l.table, l.field, 'l', '$1')} limit 1`, [[id]])
+    if (rowCount) { found.add(id); break }
+  }
+  return found
+}
+
 /** 只算某一種、某一段時間時的條件；每次查詢都照那個時區的今天重算。 */
 function rollupWhere(cat: Catalog, source: Table, { during, only }: Rollup, as = 'k'): string[] {
   const one = only ? [`${valueExpr(cat, source, cat.field(source, only.field), as)}::text = ${pg.escapeLiteral(only.value)}`] : []
@@ -311,7 +321,7 @@ const levelsOf = (cat: Catalog, table: Table, q: Pick<RowQuery, 'group' | 'subgr
     return { field, key: groupKey(cat, table, field), desc: q.sorts.find((s) => s.field === name)?.desc }
   })
 
-function totalSql(cat: Catalog, table: Table, f: Field, total: Total) {
+function totalSql(cat: Catalog, table: Table, f: Field, total: Total | 'distinct') {
   const col = f.kind === 'multi' ? `array_to_string(${valueExpr(cat, table, f)}, ',')` : valueExpr(cat, table, f)
   switch (total) {
     case 'sum':
@@ -319,6 +329,7 @@ function totalSql(cat: Catalog, table: Table, f: Field, total: Total) {
       return `sum(${col})::text`
     case 'avg': return `trim_scale(round(avg(${col})::numeric, 2))::text`
     case 'min': case 'max': return f.kind === 'datetime' ? `to_json(${total}(${col})) #>> '{}'` : `${total}(${col})::text`
+    case 'distinct': return `count(distinct ${col})::text`
     case 'checked': return `(count(*) filter (where ${col}))::text`
     case 'filled': return `(count(*) filter (where ${col}::text <> ''))::text`
     case 'empty': return `(count(*) filter (where coalesce(${col}::text, '') = ''))::text`
@@ -619,7 +630,7 @@ function eachOf(cat: Catalog, table: Table, f: Field) {
  * 每一組有幾筆與各種合計，給 AI 助理與其他系統用；by 是 null 時全部算成一組。
  * 日期由早到晚，其他依第一個合計（沒有就是筆數）由大到小；空白的放最後。
  */
-export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selection & { by: string | null; every?: Every; asc?: boolean; totals: { field: string; op: Total }[]; limit: number; offset: number }, viewer: Viewer = { email: '' }): Promise<{ total: number; count: number; groups: { key: string | null; /** 名稱相同的兩筆要分得開時用這個認。 */ id: string | null; count: number; cells: (string | null)[] }[] }> {
+export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selection & { by: string | null; every?: Every; asc?: boolean; totals: { field: string; op: Total | 'distinct' }[]; limit: number; offset: number }, viewer: Viewer = { email: '' }): Promise<{ total: number; count: number; groups: { key: string | null; /** 名稱相同的兩筆要分得開時用這個認。 */ id: string | null; count: number; cells: (string | null)[] }[] }> {
   const by = q.by === null ? null : cat.field(table, q.by)
   // 複選與連到好幾筆的，每一項各算一次；g 是其中一項。
   const several = !!by && canSpread(by)
@@ -1112,12 +1123,13 @@ export async function attachedTo(db: Db, cat: Catalog, table: Table, ids: string
     const total = Number(rows[0]!.total)
     const all = total > rows.length ? (await db.query<{ id: string }>(`select ${pk}::text as id from ${cat.ref(source)} l where ${where} order by ${pk} desc offset ${LISTED} limit ${most}`, [ids])).rows.map((r) => r.id) : []
     const deeper = await linkedFrom(db, cat, source, rows.map((r) => r.id), table)
-    const required = mine.find((f) => f.required && !f.via)
-    const blocked = !source.can.delete ? 'can' : source.gate?.holds && source.gate.del || table.gate?.holds && table.gate.del ? 'gate' : !source.restorable || !table.restorable || all.length + rows.length < total ? 'lost' : undefined
+    const falls = mine.some((f) => cat.fallsWith(source, f))
+    const required = falls ? undefined : mine.find((f) => f.required && !f.via)
+    const blocked = falls ? undefined : !source.can.delete ? 'can' : source.gate?.holds && source.gate.del || table.gate?.holds && table.gate.del ? 'gate' : !source.restorable || !table.restorable || all.length + rows.length < total ? 'lost' : undefined
     found.push({
-      table: source.name, fields: mine.map((f) => f.name), total, ...(required && { required: required.name }), ...(blocked && { blocked }),
+      table: source.name, fields: mine.map((f) => f.name), total, ...(required && { required: required.name }), ...(blocked && { blocked }), ...(falls && { falls: true as const }),
       rows: rows.map((r) => ({ id: r.id, label: r.label, about: Object.fromEntries(about.flatMap((f, i) => (r[`v${i}`] ? [[f.name, r[`v${i}`]!]] : []))), ...(deeper.has(r.id) && { deeper: true as const }) })),
-      rest: blocked ? [] : all,
+      rest: blocked || falls ? [] : all,
     })
   }
   return found

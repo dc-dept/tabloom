@@ -3,7 +3,7 @@
 改這個功能前先看。寫的是從程式看不出來的事：為什麼這樣做、哪裡容易弄錯。
 
 - 給 AI 助理與其他系統的唯讀入口（`server/ai/data.ts`、`server/ai/mcp.ts`）：查詢的內容寫在 `data.ts`，MCP（`/mcp`）與 HTTP（`/api/v1`，說明檔是 `openapi.json`）只是兩種接法，新增功能時改一個地方。每把金鑰（`tabloom.keys`）有自己的 PostgreSQL 角色，只有選到的表格有 SELECT，所以看得到什麼由資料庫決定；配對表格要兩邊都選到才開放，新增的表格不會自動開放。金鑰只存雜湊值，每把每分鐘最多 300 次。金鑰代表一個系統而不是提問的人，所以同事的資料列限制不適用於它，畫面上有寫明。條件寫錯時回覆可以用哪些，AI 才能自己改正，不能悄悄忽略。MCP 自己實作、不保存連線狀態，2026-07-28 版與之前的版本（`initialize`）都支援，測試用官方的客戶端連線；對方只支援舊版也能用。另外在臨時站實際連過（2026-12-28）：Python `mcp` 1.8、1.30、2.4，TypeScript SDK 1.10、1.32 與 2.x，FastMCP 2.14、4.2，LangChain、OpenAI Agents、Vercel AI SDK、兩種 Go SDK、`mcp-remote` 與 Inspector；說明檔用 FastMCP、openapi-generator（Java、C#、Python）、openapi-python-client、Postman 轉換器匯入過。給對方看的參數格式只用基本寫法（OpenAPI 3.0、每格一種 type、不用自由取名的物件），收的時候才寬鬆，修改 `queryInput` 時要維持。「連結欄位.對方的欄位」是臨時當成帶出來的欄位（`withLinked`），所以權限與平常相同。每次結果的第一格是 `summary`，用一句話說明查的是什麼、共幾筆、這次列出幾筆，要維持在最前面：助理曾把別題的結果當成這一題的。相差幾天（`days`）與「連結欄位.對方的欄位」一樣，只是這次查詢臨時加的欄位（`temporary`，搜尋文字時不看），所以篩選、分組、平均都直接能用；依複選或連到好幾筆的欄位分組時用 `canSpread` 展開，一筆算進每一組，總筆數另外算；「從來沒有」用 `related`，名稱寫錯會變成每一筆都沒有，所以那裡的條件不管有沒有結果都要檢查。給所有人看的說明檔不能舉真的表格名稱當例子。
-- 個人金鑰（`server/ai/assistant.ts`、`MyKeysDialog.tsx`）：每個人替自己的 AI 開的金鑰（`tabloom.member_keys`），開頭是 `tabloom_me_`。不另外建立 PostgreSQL 角色，而是每次都用本人的連線，所以權限變小、停用、離開都馬上生效；重設密碼或停用時，`auth.ts` 的 `#lockOut` 會刪掉他的金鑰；選好的表格由 `Catalog.load` 的 `only` 濾掉其他的，查詢另外放在唯讀的交易。AI 送來的由 `readItems` 用濾過的結構看懂內容，`reserve` 把整批加密存在 `tabloom.key_changes`，一筆也先等本人確認，不能關掉（[原則](../principles.md)第 5 條）；同意後 `perform` 才用本人完整的結構寫入。`confirm_writes` 現在不看，只留給換回上一版時用。程式用的金鑰不走這裡。每一筆可以附 `doubt`（哪裡不確定）與 `source`（抄下的原文），數字或日期不在原文裡就退回請 AI 改正（`backed`）；AI 附上整份原文（`original`）時，`unusedLines` 找出同一把金鑰前後半小時內都沒有用到的句子，告訴 AI 也給本人看；有疑問或 `suspicious` 找到的，畫面先不勾。確認時可以只勾幾筆（`skip`，留成另一批等待）、當場改內容（`edit`）；確認、復原只認登入的本人，金鑰自己不能用。選好的表格存的是編號，搬到外部資料庫時由 `deploy/tabloom` 換掉。只選寬表時，明細表由 `loadTables` 的 `parts` 留下用到的欄位、只能查，和公用金鑰的 `shareCells` 要一致。畫面每 8 秒問一次（`web/src/ai/ai.ts`，沒有金鑰就不問），等確認的顯示在提醒、那張表的上方與「要處理的」。沒有刪除、改欄位、改權限的功能，要加之前先問使用者。
+- 個人金鑰（`server/ai/assistant.ts`、`MyKeysDialog.tsx`）：每個人替自己的 AI 開的金鑰（`tabloom.member_keys`），開頭是 `tabloom_me_`。不另外建立 PostgreSQL 角色，而是每次都用本人的連線，所以權限變小、停用、離開都馬上生效；重設密碼或停用時，`auth.ts` 的 `#lockOut` 會刪掉他的金鑰；選好的表格由 `Catalog.load` 的 `only` 濾掉其他的，查詢另外放在唯讀的交易。AI 送來的由 `readItems` 用濾過的結構看懂內容，`reserve` 把整批加密存在 `tabloom.key_changes`，一筆也先等本人確認，不能關掉（[原則](../principles.md)第 5 條）；同意後 `perform` 才用本人完整的結構寫入。`confirm_writes` 現在不看，只留給換回上一版時用。程式用的金鑰不走這裡。每一筆可以附 `doubt`（哪裡不確定）與 `source`（抄下的原文），數字或日期不在原文裡就退回請 AI 改正（`backed`）；AI 附上整份原文（`original`）時，`unusedLines` 找出同一把金鑰前後半小時內都沒有用到的句子，告訴 AI 也給本人看；有疑問或 `suspicious` 找到的，畫面先不勾。確認時可以只勾幾筆（`skip`，留成另一批等待）、當場改內容（`edit`）；確認、復原只認登入的本人，金鑰自己不能用。選好的表格存的是編號，搬到外部資料庫時由 `deploy/tabloom` 換掉。只選寬表時，明細表由 `loadTables` 的 `parts` 留下用到的欄位、只能查，和公用金鑰的 `shareCells` 要一致。畫面每 8 秒問一次（`web/src/ai/ai.ts`，沒有金鑰就不問），等確認的顯示在提醒、那張表的上方與「要處理的」。沒有刪除欄位、改同事看得到什麼的功能，要加之前先問使用者。
   - 用個人金鑰找不到表時一律用 `Catalog.unopened`：沒有這張表、本人看不到、只是還沒勾選，說的是同一句，並說去哪裡開放；分開說會讓人知道有哪些表。
 - 程式用的金鑰（`server/ai/programs.ts`、`ProgramsDialog.tsx`，測試在 `test/programs.test.ts`、`ux/programs.test.ts`）：能改的人自己開，開頭是 `tabloom_app_`，存在 `tabloom.programs`。每次都用本人當下的權限，再減去沒勾的表與欄位；不必確認，所以 `/mcp` 不收它，AI 仍然用個人金鑰。
   - `PUT /api/v1/tables/{表}/rows` 靠「不能重複」的欄位認出同一筆，有就更新、沒有就新增；`DELETE` 要另外勾選，進最近刪除；`POST /tables` 建草稿，`PUT …/stage` 只能把這把金鑰自己建的變成正式。寫錯時丟 `ProblemsError`，一次列出每一筆、每一欄，整批不寫入。「N/A」這種在匯入時當空白，這裡算錯，免得量測失敗清掉原本的內容。
@@ -12,7 +12,7 @@
   - 誰建的記在 `tabloom.made_tables`，金鑰刪掉仍然留著。上限是一個人一小時 5 張、一把金鑰 30 張。沒寫說明、和別張很像、金鑰剩 14 天，在「要處理的」提醒（`useProgramDuties`）；很久沒人用、停止更新與換人負責走原本的 `idle.ts`、`care.ts`、`handoff.ts`。程式寫入不算「有人用」，只有查詢算。
 - 系統對接（`server/ai/integrations.ts`、`granting.ts`、`integrationRoutes.ts`、`Integrations.tsx`，網址是 `#編號?links=list`，測試在 `test/integrations.test.ts`、`ux/integrations.test.ts`）：申請存在 `tabloom.integrations`，接好的仍然是原本的 `keys`、`programs`、`accounts`，沒有另外一份。網頁是根本，AI 也只呼叫 `integrating` 的同一份功能。
   - 誰要同意只寫在 `integrations.ts` 的 `parts`，分三級，**暫定**：一般的表送出後馬上能用；用到重要的表（現在的意思是設了「要先同意才能改」）要那張表能同意的人；看得到整個資料庫的帳號要管理者。原則是管理者不當瓶頸。自己就能同意的當場做好。用舊的「讓程式寫入」直接開也走同一份檢查，繞不過。用自己的資料庫帳號連線的人，tabloom 不知道他看得到哪幾筆（`measured` 是 false），查詢還是要管理者。「把表分成一般和重要」合併後，重要的判斷、誰能同意（含代理人）與通知都改用它的那一份，這裡不另存。
-  - 查詢金鑰不必等人，所以每次使用都和申請的人現在看得到的再比一次（`databases.ts` 的 `#fitKey`）：他變少，金鑰跟著變少；他變多，金鑰不會自己變多；算不出來就停用。他離開後回 401，管理者「接手」就恢復，金鑰不變。一個人最多 20 把。
+  - 查詢金鑰不必等人，所以每次使用都和申請的人現在看得到的再比一次（`databases.ts` 的 `#fitKey`）：他變少，金鑰跟著變少；他變多，金鑰不會自己變多；算不出來就停用。存每一格的明細表，看得到哪幾筆照寬表的設定；本人在寬表有限制時，明細要和寬表一起選（`limits.ts` 的 `detached`），只拿明細的金鑰帶不到那個限制。改到這裡要跑 `test/leaks.test.ts` 的「申請的查詢金鑰」，它直接比對金鑰與本人的資料庫帳號讀得到什麼。他離開後回 401，管理者「接手」就恢復，金鑰不變。一個人最多 20 把。
   - 表後來才變成重要：已經發出的金鑰先照常能用，免得對方突然斷線；能同意的人在「要處理的」看到，選「留著」或「停用」。決定以前不能延長，所以最晚到期那天一定有人看過；他停用的，申請的人不能自己恢復。留著的記在 `kept`，對的是 `gates.uid`，所以表改名不影響，拿掉設定再設回來算新的一次。加這一欄以前就有的設定當作都看過。
   - 金鑰在核可時產生一把沒有人知道的（`handed` 是 false），申請的人打開 `?links=key-read-3` 這種連結（通知、AI 的回答、剛送出時都直接到那裡）或按「拿金鑰」才換成真的；期限從那時開始算。按了複製（`/links/…/got`）或對方用過才算拿到，在那之前再打開會換一把新的，所以不小心關掉也不必找人。網址裡沒有金鑰，別人打開只看到一句話。核可的回應裡沒有金鑰。申請來的金鑰管理者不能換成自己知道的（`databases.ts` 的 `#mine`），只能停用、延長、刪除，本人離開後才能接手。
   - AI 的工具在 `server/ai/connecting.ts`：`connect_guide` 說明接法、範例與他的對接現在怎樣，`prepare_connection` 只存草稿，HTTP 是 `/api/v1/connect`。送出、核可、停用與金鑰都沒有工具；表與欄位先用 AI 看得到的範圍檢查，才不會說出沒開放的名稱。範例和網頁用同一份 `shared/ai/howto.ts`。共用的金鑰不是某個人，不能用。
@@ -23,6 +23,9 @@
 - AI 查某段時間改了什麼（`server/ai/changed.ts`、`history.ts` 的 `between`、`trash.ts` 的 `names`，工具是 `list_changes`）：只有個人金鑰能用，看得到的和本人在畫面上的修改紀錄、最近刪除一樣；共用金鑰只看得到現在的內容，要開放先問使用者。只改了看不到的欄位時整筆不提。刪除的：看得到整張表的人知道有幾筆，自己刪的或管理者才知道是哪一筆，只看得到一部分的人連筆數都不說。編號可能被重新使用，刪除或重新新增以前的紀錄不算在現在這一筆上。查不到的（直接寫進資料庫、調整結構、超過一年）一律寫在 `notCovered`。
 - AI 查可疑的資料（`server/ai/advice.ts`、`Todo.tsx` 的 `Tip`）：`list_doubts` 用本人的權限跑 `suspects.find`，只含金鑰選好的表格；`suggest_fixes` 只存建議（`tabloom.advice`，加密，30 天後刪除），不改資料，所以不算進筆數的額度，每一項都要本人按。代號沿用可疑項目的 `key`，內容改過就對不上、不再出現。改法一定要寫依據在哪一筆，伺服器會核對：依據裡找不到建議的內容（`unseen`）、寫的是別的編號（`stray`）時畫面會提醒。建議的文字抄了依據的內容，所以本人打開時現查，依據或有錯的那幾筆只要有一筆看不到，整個建議就不給。
 - AI 的回答對得回來源（`server/ai/source.ts`、`server/ai/check.ts`、`server/ai/claims.ts`，工具是 `check_answer`，HTTP 是 `POST /api/v1/answers/check`）：`query_table`、`get_row` 的結果都附 `sources`（誰負責、哪天更新、草稿或正式、`cautions`、可以照抄的 `cite`）、算好的句子 `quotes`，沒有查到時附 `nothing`。`check_answer` 收整份草稿與每個數字的依據，照依據用同一個人的權限重新查一次再比；沒有附依據的數字也算問題。**tabloom 保證的只有工具回傳的內容**：AI 有沒有呼叫 `check_answer`、有沒有照著改，只能靠提示詞，要強制得由平台在送出前呼叫。看不到的和不存在的，說法一定要一字不差（`nothing`、`getRecord` 的 404、欄位不存在），新增會回報「沒有」的地方也要這樣做。共用金鑰不給負責人的 email。量模型答得準不準用 `ux/answers/`（做法與成績在 [scores.md](../scores.md#ai-的回答對不對得回來源)），`test/answers.test.ts` 測不用模型的部分。提示詞由準備上架的那一邊維護。
+- 別人貼的文字裡夾著寫給 AI 的話時，要分清楚兩件事：不照做，但原樣存進去（`data.ts` 的 `VERBATIM`）。只說「不要照做」時，兩個模型都會把那句話刪掉或整格留白，改掉了使用者的資料。
+- 問的人就是負責的人時，來源寫「你負責」（`source.ts` 的 `SELF`），不叫他去問自己。
+- 能不能只靠說話建出一套系統，量法在 [talk.md](../talk.md)；改提示詞、工具說明或寫入的流程後要重量。
 - 展開與反查是 `query_table` 的 `structure`，不另外開工具。核對時依據寫 `structure`，品名裡的數字（軸承 6203）不算數字；列出好幾種各幾個時只要寫一項依據，其他的照寫在前面的名稱核對，同一份回答查了好幾個起點時不自動核對，因為分不出是哪一個的。
 - AI 附的連結打開就是那幾筆（`server/ai/source.ts` 的 `answerCode`、`readAnswer`，`server/ask/answer.ts` 的 `answerOf`，`TableView.tsx` 的 `answered`）：查的條件寫在網址的 `answer`，沒有結果也不存在伺服器；打開時用打開的人自己的權限重新查，所以說「現在的結果」。畫面的篩選做得到的就變成平常的篩選，做不到的（別張表有沒有、連到的內容、相差幾天）指定是哪幾筆，最多 500 筆。看不到的欄位、不存在的、抄壞的都說同一句 `BROKEN_ANSWER`。`query_table` 多了新的條件時，`answerCode`、`readAnswer` 要一起加。
 - AI 告訴維護的人（工具 `tell_keeper`，HTTP 是 `POST /api/v1/tell`，`server/ai/outsideRoutes.ts` 的 `tellFor`）：`wrong` 走「這筆有錯」同一套（`reports.add`，`ai` 為真），用本人的帳號確認看得到，不必能修改；同一件再送不會變兩件。`missing` 記在 `tabloom.missing`（`server/ai/missing.ts`、`Missing.tsx`）：只存缺哪一類資料（加密）與哪張表，不存是誰問的，所以連系統管理員也查不到；看起來像 email、電話、編號的不收，人名認不出來，只在工具說明裡請 AI 不要寫。回給 AI 的話不看那類資料有沒有。能維護整張表的人看得到，沒有表的只給資料庫的管理者。共用的金鑰不是某個人，不能用。送出前要先問本人只寫在說明裡，伺服器擋不了 AI 沒問就送。
@@ -31,8 +34,29 @@
 - 看過再按「對」（`ReviewChange.tsx`、`shared/ai/change.ts`、`changeRoutes.ts`，測試在 `ux/ai-review.test.ts`）：
   - 按「對」就寫入，不再要人輸入數字確認；要仔細看的（`doubt`、`suspicious`）排最上面，一筆一筆按，不算在「其他幾筆都對」裡。其餘照差多少排（`byGap`）。
   - 只處理其中幾筆時，剩下的換成新的編號（回傳的 `left`）繼續等：送出的內容是整批加密的，換編號才不會讓另一個開著的畫面照舊的編號按到已經變少的那一批。
-  - 已經改好的走同一個畫面，可以只改回幾筆，剩下的仍然能改回。「對」只是關掉，沒有記下來；做自動寫入時要補上。
+  - 已經改好的走同一個畫面，可以只改回幾筆，剩下的仍然能改回。直接寫入的按「對」會記成看過（`seen`），不再提醒。
   - 表格上的顏色與「AI 想改成」來自 `AiCells.tsx`，和等同意的共用 `Gate.tsx` 的 `Mark`；只給本人看，因為還沒寫入。
-  - 以後做自動寫入時，負責人自己的 AI 改重要的表仍要本人按（先這樣做，使用者還沒回答）。
+- 相連的兩件事一次送（`add_rows` 的 `first`，`assistant.ts` 的 `readItems`、`writeFirst`，測試在 `test/aiTogether.test.ts`、`ux/ai-together.test.ts`）：新客戶和他的訂單，AI 照樣在連結欄位寫名稱，tabloom 找到是 `first` 的哪一筆，寫入時才換成編號。
+  - 一起寫入或一起不寫，也只能一起決定；其中一張表的新增要先經過同意時不收，請 AI 分開送。
+  - 有代號（料號）的看代號是不是已經有，名稱一樣、料號不同的算另一筆。
+  - 改回去時先拿掉訂單，再拿掉客戶；後來又有別的資料連到那位客戶，就留著他。
+- AI 直接寫入（`outsideRoutes.ts` 的 `saveFor`、`assistant.ts` 的 `goAhead`，測試在 `test/autoWrite.test.ts`、`ux/ai-auto.test.ts`）：
+  - 開關存在 `users.display.aiAuto`（金鑰編號，平台的是 `platform`），只有本人登入網頁才改得到；平台另外要有 `PLATFORM.autoWrite`。
+  - 要先送出再決定，所以每一次都留在 `key_changes`，和等本人按的走同一段寫入（`writing.ts`），通知負責人、紀錄與改回去都一樣。
+  - 照舊先等本人的：重要的表（`importantTables`）、有 `doubt`、`suspicious`、可能重複、送來的有漏、一次超過 50 筆、一小時內還沒看過的累積超過 300 筆。
+  - `key_changes.confirmed` 是 false 就是直接寫入、本人還沒看過；提醒 7 天，按「對」或改回去就收掉。
+  - 負責人自己的 AI 改重要的表仍要本人按（先這樣做，使用者還沒回答）。
+- AI 想做、但要本人按了才算的事，都走同一種連結（`shared/ai/ask.ts` 的 `AskBody`，`web/src/ai/Ask.tsx` 依 `about` 換成不同的畫面）。要再接一件網頁上的事時：加一種 `about`、一個只檢查不修改的工具，畫面直接呼叫或打開原本那個功能，不要另外寫一套。
+- AI 提議調整欄位（工具 `change_fields`，`server/ai/asks.ts`、`shared/ai/ask.ts`、`web/src/ai/AskFields.tsx`，測試在 `test/asks.test.ts`、`ux/ai-asks.test.ts`）：
+  - 伺服器只檢查、不修改也不存。整份提議加密在連結的 `?change=` 裡，只有本人解得開，7 天有效；送來的金鑰停用、不能再改或平台的 AI 關掉時就打不開。這樣不必在設定資料庫多存一種等待中的東西；代價是「要處理的」看不到它，連結不見了要再請 AI 送一次。
+  - 按「對」以後，畫面呼叫的是本人自己動手時的同一個 API（`addField`、`changeField`），所以權限、規則、通知與寫進紀錄的事都不必另外做。
+  - 連結可能過幾天才開，也可能開兩次：`standing` 照現在的欄位判斷每一項還沒做、已經是這樣、還是做不了了，只做還沒做的。做到一半失敗時說停在哪一項，重新打開接著做。
+  - 換類型一律帶 `keepOriginal`，看不懂的原文另外留一欄。刪除欄位、拿掉選項、合併選項救不回來或要本人挑，不給 AI。
+- 救回刪掉的資料（工具 `restore_rows`，`AskRestore.tsx`）：看得到哪些由 `trash.keeping` 決定，和「最近刪除的資料」同一個來源。給 AI 的是原本的編號，連結裡放的是保留的編號，同一筆刪過兩次才不會救錯。畫面一律帶 `whole`，當時一起刪的跟著回來。
+- 刪除（工具 `remove_rows`，`AskRemove.tsx`）：打開的是平常的 `RemoveDialog`，多列出每一筆，因為本人沒有自己勾過。連著什麼、有沒有看不到的資料，只有本人打開才查，回給 AI 的話不提。`forever`（刪了就沒了）不放在提議裡，工具也不收救不回來的表；牽連太多時由看得到全部的人在畫面上決定。
+- 分享（工具 `share_with`）：打開的是原本的邀請畫面，只是先填好（`InviteStart` 的 `by`、`see`、`day`），所以群組、期限、連結都不必另外做。已經在用的人不能用它限制看得到哪些表，因為原本看得到的會不見。
 - 平台的 AI 也能新增、修改、建表：走個人金鑰同一套，只是沒有金鑰，所以 `key_changes.key_id` 是空的，用本人與 `UsedKey.platform` 認；查等待中的要用 `is not distinct from`，用 `=` 會找不到。`sameAccess` 時視為兩樣都勾；沒有時看 `can_write`、`can_create`。本人關掉時 `dropPlatform` 把還在等的一起作廢，寫入前 `#lock` 再看一次有沒有關掉。**放真實資料以前要先分得出是哪個 AI 在呼叫**，見 [platform.md](../platform.md)。
 - 平台會替沒有參數的工具補一個占位的參數（像 `"extra_unreliable_p1": "{}"`）。`server/ai/mcp.ts` 不理會沒有內容的占位參數；有內容而不認得的照樣拒絕並說是哪一個，因為少看一個條件會答錯。
+- 對話裡傳檔案與圖片（`server/ai/filing.ts`，工具是 `find_files`、`open_file`）：對話平台不一定能把檔案交給 tabloom，所以 `find_files` 每次都附上傳連結，本人打開放進去，AI 再用編號讀。格子裡寫「檔案:12」就放進圖片或附件欄位；`add_rows`、`update_rows` 的 `file` 是依據哪一份，按「對」寫入後才記進 `original_rows`，改回去時一起拿掉。
+  - 從檔案整理出來的修改一律要本人看過，以後開放自動寫入時也一樣：檔案是別人寫的，裡面可能夾著寫給 AI 的指示。
+  - 只有本人能放自己傳的檔案；共用的金鑰與程式用的沒有這兩個工具。修改要先經過負責人同意的那幾筆，同意後不會記下是從哪一份來的。

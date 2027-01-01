@@ -2,6 +2,9 @@ import { READER_DAYS } from '../../shared/care/readers.ts'
 import { renameFieldIn } from '../../shared/view/across.ts'
 import { about, type How, type Impact, type Plan, type Reader, type Use } from '../../shared/table/impact.ts'
 import { markFilters, type AccessKey, type AppAccount, type AutomationConfig, type Field, type Filter, type Table, type Tile, type ViewConfig, type ViewKind } from '../../shared/types.ts'
+import type { Recipe } from '../../shared/measure/recipe.ts'
+import { piecesIn } from '../../shared/measure/recipe.ts'
+import { canSee } from '../measure/work.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from '../db.ts'
 import { seenName } from './meta.ts'
@@ -42,6 +45,18 @@ function howAutomated(table: string, c: AutomationConfig, at: string, name: stri
   if (here && c.send?.fields.includes(name)) how.push('send')
   if (c.create?.values.some((v) => (here && v.from === name) || (there && v.field === name))) how.push('fill')
   return how
+}
+
+/** 算法怎麼用到；刪除後就算不出來，要負責人重寫。 */
+function howMeasured(recipe: Recipe, at: string, name: string): How[] {
+  const how = new Set<How>()
+  for (const p of piecesIn(recipe)) {
+    const on = (f: string | undefined) => f !== undefined && ((p.table === at && (f === name || f.startsWith(`${name}.`))) || (p.of?.[f] === at && f.endsWith(`.${name}`)))
+    if (on(p.field) || on(p.with?.field)) how.add('total')
+    if (on(p.date)) how.add('date')
+    if (p.filters.some((f) => (p.table === at && (f.field === name || f.field.startsWith(`${name}.`))) || (f.of === at && f.field.endsWith(`.${name}`)))) how.add('filter')
+  }
+  return [...how]
 }
 
 interface Affected extends Omit<Impact, 'readers' | 'people' | 'plan'> {
@@ -104,6 +119,15 @@ export async function findUses(settings: Db, all: Catalog, mine: Catalog, user: 
     // 名稱可能寫著條件的內容，所以條件用到的每一欄都看得到才說。
     const at = seen(a.table), sees = at && a.config.filters.every((f) => at.fields.some((x) => x.name === f.field && (!x.linkTable || (seen(x.linkTable) && !seen(x.linkTable)!.partial))))
     if (sees) found.push({ kind: 'automation', table: a.table, name: a.name, ...use })
+    else unseen.other++
+  }
+
+  for (const m of (await settings.query<{ name: string; owner: string | null; recipe: Recipe }>(`select m.name, m.owner_id::text as owner, v.recipe from tabloom.measures m
+    cross join lateral (select recipe from tabloom.measure_versions where measure_id = m.id order by n desc limit 1) v where m.database_id = $1 and m.gone_at is null order by m.id`, [all.meta.database])).rows) {
+    const use = across((at, name) => howMeasured(m.recipe, at, name))
+    if (!use) continue
+    if (m.owner && m.owner !== user) who.add(m.owner)
+    if (canSee(mine, m.recipe)) found.push({ kind: 'measure', table: m.recipe.first.table, name: m.name, ...use })
     else unseen.other++
   }
 

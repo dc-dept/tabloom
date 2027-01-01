@@ -25,13 +25,14 @@ import { KEEPER } from './keeper.ts'
 import { TAUGHT } from './taught.ts'
 import { MIXED } from './mixed.ts'
 import { NEWER } from './newer.ts'
+import { MEASURING } from './measuring.ts'
 import { MESSY } from './messy.ts'
 import { ROLES } from './roles.ts'
 import { SCENARIOS } from './scenarios.ts'
 import { TASKS as SHORT, type Task } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
 
-const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY, ...EDITING, ...BIG, ...ROLES, ...GUIDES, ...LIFE, ...MIXED, ...NEWER, ...ACCEPT, ...KEEPER, ...TAUGHT]
+const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY, ...EDITING, ...BIG, ...ROLES, ...GUIDES, ...LIFE, ...MIXED, ...NEWER, ...MEASURING, ...ACCEPT, ...KEEPER, ...TAUGHT]
 
 const PORT = Number(process.env.UX_TRY_PORT ?? 4555)
 const [command = '', ...args] = process.argv.slice(2)
