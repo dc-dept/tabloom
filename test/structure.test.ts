@@ -10,7 +10,7 @@ const SCHEMA = 'structure_test', READER = 'structure_reader', TEAM = 'structure_
 /** 沒有任何 tabloom 設定的資料庫；place 不同，就不會用到記住的。 */
 const nothing = { query: async () => ({ rows: [] }) } as unknown as Db
 let fresh = 0
-const load = (db: Db, place = 'same') => Catalog.load(db, SCHEMA, new Meta(nothing, place, '1')).then((c) => c.tables)
+const load = (db: Db, place = 'same') => Catalog.load(db, SCHEMA, new Meta(nothing, place, '1')).then((c) => [c.tables, [...c.deep], [...c.falls]])
 const clean = `drop schema if exists ${SCHEMA} cascade; do $$ begin
   if exists (select from pg_roles where rolname = '${READER}') then drop owned by ${READER}; drop role ${READER}; end if;
   if exists (select from pg_roles where rolname = '${TEAM}') then drop owned by ${TEAM}; drop role ${TEAM}; end if; end $$`
@@ -46,6 +46,8 @@ test('沒有變就不重算；改了任何一種結構或權限，馬上和重�
     ['alter table S.loans add constraint who_fk foreign key (who) references S.staff'],
     ['alter table S.loans drop constraint who_fk'],
     ['alter table S.loans add constraint who_fk foreign key (who) references S.staff on delete cascade'],
+    [`create function S.loud() returns trigger language plpgsql as 'begin return old; end'; create trigger loud after delete on S.loans for each row execute function S.loud()`],
+    ['drop trigger loud on S.loans'],
     ['alter table S.staff add constraint ext_one unique (ext)'],
     ['alter table S.staff drop constraint ext_one'],
     ['create unique index one_name on S.staff (name)'],

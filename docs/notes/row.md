@@ -19,7 +19,25 @@
 - 帶出連結對象的內容（`lookup`）：只存在設定資料庫，查詢時由 `rows.ts` 的 `valueExpr` 現查對方，所以看不看得到由對方表格的權限決定。寫 SQL 時不要直接用 `r.欄位`，要用 `valueExpr`。同名的檢查在 `checkFree`，因為 PostgreSQL 不知道有這個欄位。
 - 當場新增（`ValueInput.tsx` 的 `LinkedTables`）：等這次打的字找完才出現，免得重複加；只看得到對方部分資料的人不能用。對方還有必填的欄位時打開 `NewLinked.tsx`，它放在格子或表單裡面，所以按鍵、點擊與失去焦點都要擋住不往外傳。存之前再查一次有沒有同名的。
 - 相關的資料（`RecordPanel.tsx`）：替這一筆新增別張表的資料時，在同一個位置打開另一個 `RecordPanel`，連結先填好；記在那張表的復原紀錄（`recordFor`）。有還沒存的修改時，連結開在新的分頁。
-- 刪除連著的資料：`TableView.tsx` 的 `askRemove` 先問 `/attached/read`（`rows.ts` 的 `attachedTo`），有連著的才打開 `RemoveDialog.tsx`。一起刪走 `Change.also`，和原本那一筆在同一個交易；`applyChange` 會確認勾的那幾筆現在還連著，改連到別筆的就整批不刪。先保留被連的那一筆、再刪連過來的（`trash.remove` 的 `between`），分開救回時先救哪一邊都接得回來。兩張表都要能復原（`restorable`）才讓人一起刪，所以有看不到的資料連著時不能用。刪除要先經過同意的表不能一起刪。測試在 `test/together.test.ts`。 從「最近刪除的資料」救回時帶 `Change.whole`，伺服器用 `trash.along` 找出當時一起刪的（保留的內容裡兩邊的連結都還在，不必另外記），逐張表用 savepoint 救回，救不回來的放在 `ChangeResult.left`，不擋其他的。
+- 刪除連著的資料：`TableView.tsx` 的 `askRemove` 先問 `/attached/read`（`rows.ts` 的 `attachedTo`），有連著的才打開 `RemoveDialog.tsx`。一起刪走 `Change.also`，和原本那一筆在同一個交易；`applyChange` 會確認勾的那幾筆現在還連著，改連到別筆的就整批不刪。先保留被連的那一筆、再刪連過來的（`trash.remove` 的 `between`），分開救回時先救哪一邊都接得回來。兩張表都要能復原（`restorable`）才讓人一起刪；看不到的那幾筆不能挑，由系統備份。刪除要先經過同意的表不能一起刪。測試在 `test/together.test.ts`。 從「最近刪除的資料」救回時帶 `Change.whole`，伺服器用 `trash.along` 找出當時一起刪的（保留的內容裡兩邊的連結都還在，不必另外記），逐張表用 savepoint 救回，救不回來的放在 `ChangeResult.left`，不擋其他的。
+- 刪除時連帶動到的（`server/row/deep.ts`）：連帶刪除的每一層、用好幾欄連的、刪的人看不到的，從外鍵找出來，和那一筆放在同一份加密的備份（`Payload.deep`）。哪些表做得到由 `catalog.ts` 的 `FALLING` 與 `canKeepAll` 判斷；連到別的 schema、表上有別人加的刪除或新增觸發程序、`on delete set default` 的維持「刪了就沒了」。
+  - 看不到的用管理者的連線開交易，一開始就 `set local role` 換成刪的人，只有備份、放回與記紀錄（`Hands.lend`）那幾步換回管理者，所以全部在同一個交易，要嘛都成要嘛都不動。在 `applyChange` 裡新增的步驟預設是刪的人的身分；`lend` 拿到的內容不能交給他，錯誤也換成不說是什麼的那一句。要同意才能改的表用 `actFor` 照樣擋。
+  - 畫面只說「還有你看不到的資料連著」，不說哪張表、幾筆（`foresee`）。一次牽連超過 5,000 筆就不備份、也不刪；看得到全部的人確認過（`Change.forever`）才刪，其他人請管理者。
+  - 放回時必填的對象還沒回來就先等，繞一圈的連結最後再補；和現在的資料衝突就整筆不救、備份留著。一定要連的對象已經不在的那幾筆不放回，寫在 `ChangeResult.left`。
+  - 刪的那幾筆自己連到的對象，可能他看不到，或是跟著它一起刪掉的：放回前先由系統看哪幾欄要空著（`PutBack.ahead`），全部回來後再接上，所以還原一律借管理者的手，不能只看他看得到的。
+  - 全部放回之後逐格和刪除前比（`trash.differs`），不一樣的欄位寫在 `left`；常見的是別的系統加的觸發程序改了內容。保留時用 `row_to_json`，用 `jsonb` 會把 `json` 欄位重排。
+- 救不救得回來的指標（`test/recover.test.ts`，每次檢查都跑 20 個隨機編的舊資料庫；改這裡之前與之後各跑一次多的：`RECOVER_ROUNDS=250 RECOVER_SEED=7 npm test -- recover.test.ts`，成績寫在 [scores.md](../scores.md)）：
+
+  | 指標 | 目標 |
+  | --- | --- |
+  | 說救得回來的，救回後每一格都一樣，或說出哪一欄不一樣 | 100% |
+  | 沒有先說就救不回來 | 0 |
+  | 讓刪的人看到原本看不到的內容 | 0 |
+  | 沒刪成或沒救成，資料卻變了 | 0 |
+  | 沒有下面那幾種情況，卻備份不了 | 0 |
+
+  救不回來、會先說的只有：連到別的 schema、跟著刪除的表上有別人加的刪除或新增觸發程序、`on delete set default`、連過來的表沒有主鍵、一次牽連超過 5,000 筆。別的系統自己記的「改過幾次」與刪除紀錄不會倒退，救回也算一次修改。
+  - 測試在 `test/deep.test.ts`，管理者用的不是超級使用者；畫面在 `ux/deep.test.ts`。
 - 剛按下儲存就換到別張表：`api.ts` 的 `saving` 記著還沒存完的修改，新打開的表格等它們存完再查一次，筆數才不會少算。
 - 連結欄位也能用「是」「不是」篩選，比對的是對方的名稱。
 - 尋找與取代（`ReplaceDialog.tsx`）：用圖表的 API 列出一欄有哪些內容，寫入走 `history.apply` 並帶 `expect`，所以能復原、不會蓋掉別人剛改的。

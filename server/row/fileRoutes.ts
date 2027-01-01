@@ -2,7 +2,7 @@
 import { Readable } from 'node:stream'
 import { MAX_FILE } from '../../shared/row/files.ts'
 import { MAX_READ } from '../../shared/row/pictures.ts'
-import { type Attached, MAX_CHANGES } from '../../shared/types.ts'
+import { type Attachment, MAX_CHANGES } from '../../shared/types.ts'
 import { Catalog } from '../table/catalog.ts'
 import type { Db } from '../db.ts'
 import { UserError } from '../errors.ts'
@@ -11,7 +11,7 @@ import { seen, type Wanted } from '../access/seen.ts'
 import { object, type DbRequest, type DatabaseParams, list, name, str, id, ids } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
-export const fileRoutes = ({ app, pictures, proposals, history, files, load, canCreate, owner, STALLED }: Context) => {
+export const fileRoutes = ({ app, pictures, proposals, history, files, trash, load, canCreate, owner, STALLED }: Context) => {
   /** 只存圖檔並回傳代號；要再存進某一格，別人才看得到，所以能修改任何一張表的人都能傳。 */
   const canUpload = async (req: Parameters<typeof load>[0], what: string) => {
     const { target, cat, access } = await load(req)
@@ -69,8 +69,9 @@ export const fileRoutes = ({ app, pictures, proposals, history, files, load, can
     })
 
   /** 刪除之前先看有哪些資料連著，才決定要不要一起刪。 */
-  app.post('/api/databases/:db/tables/:table/attached/read', { schema: { body: object({ ids }, ['ids']) } }, async (req): Promise<Attached[]> => {
-    const { target, cat } = await load(req)
-    return rows.attachedTo(target, cat, cat.table(req.params.table), req.body.ids, MAX_CHANGES)
+  app.post('/api/databases/:db/tables/:table/attached/read', { schema: { body: object({ ids }, ['ids']) } }, async (req): Promise<Attachment> => {
+    const { target, cat } = await load(req), table = cat.table(req.params.table)
+    const { unseen, many } = await trash.foresee(target, cat, table, req.body.ids, owner(req))
+    return { found: await rows.attachedTo(target, cat, table, req.body.ids, MAX_CHANGES), ...(unseen && { unseen }), ...(many && { many }) }
   })
 }

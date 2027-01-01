@@ -574,8 +574,8 @@ test('替同事設定看得到哪些資料，由 PostgreSQL 執行', async () =>
   const moved = await send('POST', url('tables', '名冊', 'changes'), { update: [{ id: a.id!, values: { 部門: null } }] }, amy)
   expect([moved.status, moved.body.error]).toEqual([403, expect.stringContaining('範圍')])
   expect((await ok<Row>('POST', url('tables', '名冊', 'rows'), { values: { 名稱: 'd' } }, amy)).values['部門']).toBe('業務')
-  // 刪除連結對象時，看不到的資料沒辦法接回去，所以不能說可以復原。
-  expect((await tables(amy)).find((t) => t.name === '窗口')!.restorable).toBe(false)
+  // 刪除連結對象時，看不到的資料由系統備份。
+  expect((await tables(amy)).find((t) => t.name === '窗口')).toMatchObject({ restorable: true, unseen: true })
   expect((await meta('窗口')).restorable).toBe(true)
 
   // 只有管理者能設定。
@@ -1258,8 +1258,8 @@ test('看不到的連結不會被別人的修改刪掉', async () => {
   await ok('POST', url('tables', '專案', 'fields'), { name: '顧問', kind: 'links', linkTable: '成員' })
   await change('專案', { update: [{ id: a.id!, values: { 顧問: `${amy.id}\n${ben.id}` } }] })
   expect(await direct(pairs.replace('參與的人', '顧問'))).toEqual([{ id: amy.id }])
-  // 配對保留不完整，所以不能說刪除後救得回來。
-  expect((await tables(fay)).find((t) => t.name === '專案')!.restorable).toBe(false)
+  // 他看不到的配對由系統保留。
+  expect((await tables(fay)).find((t) => t.name === '專案')).toMatchObject({ restorable: true, unseen: true })
   await change('專案', { update: [{ id: a.id!, values: { 顧問: ben.id! } }] })
   const past = await ok('GET', url('tables', '專案', 'rows', a.id!, 'history'), undefined, fay)
   expect(past.flatMap((e: any) => e.changes).map((c: any) => [c.before, c.after])).toEqual([[amy.id, null], [null, amy.id]])
@@ -1740,12 +1740,15 @@ test('合併重複的：單筆、多筆與同一張表的連結都歸過去，�
   expect(await state()).toEqual(after)
 })
 
-test('會連帶刪除其他資料的表格標示為無法復原；刪除失敗不留下紀錄', async () => {
+test('連帶刪除的資料一起復原；刪除失敗不留下紀錄', async () => {
   await pool.query(`create table ${SCHEMA}.a (id int primary key, v text); create table ${SCHEMA}.b (id int primary key, a int references ${SCHEMA}.a on delete cascade);
     create table ${SCHEMA}.c (id int primary key, v text); create table ${SCHEMA}.d (id int primary key, c int references ${SCHEMA}.c);
-    insert into ${SCHEMA}.a values (1, 'x'); insert into ${SCHEMA}.c values (1, 'x'); insert into ${SCHEMA}.d values (1, 1)`)
-  expect((await tables()).map((t) => [t.name, t.restorable])).toEqual([['a', false], ['b', true], ['c', true], ['d', true]])
-  expect((await change('a', { remove: ['1'] })).undo).toBeNull()
+    insert into ${SCHEMA}.a values (1, 'x'); insert into ${SCHEMA}.b values (1, 1); insert into ${SCHEMA}.c values (1, 'x'); insert into ${SCHEMA}.d values (1, 1)`)
+  expect((await tables()).map((t) => [t.name, t.restorable])).toEqual([['a', true], ['b', true], ['c', true], ['d', true]])
+  const { undo } = await change('a', { remove: ['1'] })
+  expect((await pool.query(`select * from ${SCHEMA}.b`)).rows).toEqual([])
+  await change('a', undo!)
+  expect((await pool.query(`select * from ${SCHEMA}.b`)).rows).toEqual([{ id: 1, a: 1 }])
   expect((await send('POST', url('tables', 'c', 'changes'), { remove: ['1'] })).status).toBe(409)
   expect(await ok('GET', url('tables', 'c', 'trash'))).toEqual([])
 })

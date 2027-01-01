@@ -24,6 +24,7 @@ const MARK = `
     union all select 9, hashtidextended(ctid, xmin::text::bigint) from pg_auth_members
     union all select 10, hashtextextended(r::text, 0) from pg_roles r where rolname = current_user
     union all select 11, oid::bigint from ns
+    union all select 12, hashtidextended(ctid, xmin::text::bigint) from pg_trigger where not tgisinternal and tgrelid in (select oid from rels)
   )
   select current_user::text as who, string_agg(s, ' ' order by kind) as mark from (select kind, kind || ':' || count(*) || ':' || sum(h) as s from marks group by kind) k`
 

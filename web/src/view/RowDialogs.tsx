@@ -22,7 +22,6 @@ import { RecentDialog } from '../row/RecentDialog.tsx'
 import { PastDialog } from '../row/PastDialog.tsx'
 import { TrashDialog } from '../row/TrashDialog.tsx'
 import { RemoveDialog } from '../row/RemoveDialog.tsx'
-import { ConfirmDialog } from '../ui/dialogs.tsx'
 import { isStale } from '../care/CheckDialog.tsx'
 
 /** 改一筆或好幾筆資料的視窗。 */
@@ -194,12 +193,7 @@ export function RowDialogs({ parts }: { parts: TableParts }) {
       }} onRevert={async (update, remove) => { const { skipped } = await history.apply({ update, remove, revive: true }); say([update.length && `已把 ${update.length} 筆改回原本的內容`, remove.length && `${update.length ? '' : '已'}刪除新增的 ${remove.length} 筆`].filter(Boolean).join('，') + leftOut(skipped)); refresh() }} />}
       {modal?.type === 'past' && <PastDialog db={db} table={table} onClose={() => setModal(null)} />}
       {modal?.type === 'trash' && <TrashDialog table={table} keeper={manager === null} onClose={() => setModal(null)} restore={async (restore) => { const done = await history.apply({ restore, whole: true }); setNotice(null); refresh(); return done }} />}
-      {confirming && (
-        confirming.found.length
-          ? <RemoveDialog table={table} tables={tables} {...confirming} onClose={() => setConfirming(null)} onConfirm={(change, along) => remove(confirming.rows, change, along)} />
-          : <ConfirmDialog title={confirming.rows.length === 1 ? `刪除「${rowTitle(table, confirming.rows[0]!)}」？` : `刪除 ${confirming.rows.length} 筆資料？`}
-            text="這張表的資料刪除後無法復原，連到它的其他資料可能也會一起刪除。" action="刪除" onClose={() => setConfirming(null)} onConfirm={() => remove(confirming.rows)} />
-      )}
+      {confirming && <RemoveDialog table={table} tables={tables} {...confirming} onClose={() => setConfirming(null)} onConfirm={(change, along) => remove(confirming.rows, change, along)} />}
     </>
   )
 }

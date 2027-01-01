@@ -3,7 +3,7 @@ import { useOrigin } from './origin.ts'
 import { usePhone, useSide, useCards } from '../ui/phone.ts'
 import { useRef, useState, useEffect, useCallback, useContext, useMemo } from 'react'
 import { clean } from '../ui/config.ts'
-import { emptyConfig, type ViewConfig, type RowPage, type Row, type CellValue, type Attached, type Field, type NewRule, canArrange, canKeep, canMatch, type Advice, adviceKey, type Arrangement, canChartTotal, type GroupPath, type Filter, type AnswerShown, periodRange, type Change, seesAll, type View, isComplete, type Totals } from '../../../shared/types.ts'
+import { emptyConfig, type ViewConfig, type RowPage, type Row, type CellValue, type Attachment, type Field, type NewRule, canArrange, canKeep, canMatch, type Advice, adviceKey, type Arrangement, canChartTotal, type GroupPath, type Filter, type AnswerShown, periodRange, type Change, seesAll, type View, isComplete, type Totals } from '../../../shared/types.ts'
 import { aimOf, clearAim, arrivalAt, useHistory, clearArrival, arrive, type Stepped } from '../row/history.ts'
 import { useWhoSees } from '../access/WhoSees.tsx'
 import { type CoreParts, type TableParts, type TableViewProps, type Modal, type Next, PAGE, samePath } from './tableParts.ts'
@@ -89,7 +89,7 @@ export function TableView(props: TableViewProps) {
   const [far, setFar] = useState<Row[]>([])
   /** 在格子上選到的好幾列，可以改成勾選。 */
   const [ranged, setRanged] = useState<string[]>([])
-  const [confirming, setConfirming] = useState<{ rows: Row[]; found: Attached[] } | null>(null)
+  const [confirming, setConfirming] = useState<({ rows: Row[] } & Attachment) | null>(null)
   // 在提醒裡處理完，要往後排的是那個提醒看的日期。
   const dueBy = view?.config.remind ? view.config.filters.find((f) => table.fields.find((x) => x.name === f.field)?.kind === 'date')?.field : undefined
   const next = doneText(table, dueBy)
@@ -409,7 +409,7 @@ export function TableView(props: TableViewProps) {
     ...(table.can.alter && { onWantMore: (name: string) => setModal({ type: 'field', field: table.fields.find((f) => f.name === name)!, connect: { to: '', many: true } }) }) }), [around, db, table])
   /** 有沒有別張表（或這張表自己）連過來。 */
   const linkedIn = tables.some((t) => t.fields.some((f) => f.linkTable === table.name && !f.lookup))
-  const remove = (rows: Row[], change: Pick<Change, 'remove' | 'also'> = { remove: rows.map((r) => r.id!) }, along = 0) => {
+  const remove = (rows: Row[], change: Pick<Change, 'remove' | 'also' | 'forever'> = { remove: rows.map((r) => r.id!) }, along = 0) => {
     const label = (rows.length === 1 ? `「${rowTitle(table, rows[0]!)}」` : ` ${rows.length} 筆`) + (along ? `和連著的 ${along.toLocaleString()} 筆` : '')
     return history.apply(change).then(({ undo }) => {
       setPanel(null); setChecked(new Set()); say(`已刪除${label}${undo && phone ? '，7 天內都救得回來' : ''}`, undo !== null); refresh()
@@ -449,10 +449,10 @@ export function TableView(props: TableViewProps) {
     setFar(all)
     setChecked(new Set(all.flatMap((r) => r.id ?? [])))
   }
-  // 救得回來、也沒有別的資料連著就直接刪，不然先確認。要經過同意的，等同意的人決定。
+  // 救得回來、也沒有別的資料連著就直接刪，不然先確認。看不到的資料連著時，也要先讓他知道。要經過同意的，等同意的人決定。
   const askRemove = (rows: Row[]) => {
     const held = table.gate?.holds && table.gate.del
-    void (held || !linkedIn ? Promise.resolve([]) : api.attached(table.name, rows.map((r) => r.id!))).then((found) => (found.length || !table.restorable ? setConfirming({ rows, found }) : remove(rows))).catch(fail)
+    void (held || !(linkedIn || table.unseen) ? Promise.resolve<Attachment>({ found: [] }) : api.attached(table.name, rows.map((r) => r.id!))).then((a) => (a.found.length || a.unseen || a.many || !table.restorable ? setConfirming({ rows, ...a }) : remove(rows))).catch(fail)
   }
   /** 整組表格換過了：重新讀，打開同一張、同名的畫面。 */
   const reopenAt = async (to: { table: string; view?: string }, text: string, undo: true | null) => {
@@ -466,7 +466,7 @@ export function TableView(props: TableViewProps) {
     // 等前面的修改都存好，才知道要還原哪一個。
     queue.last = queue.last.then(run).then(async (result) => {
       if (result?.to) return reopenAt(result.to, `已復原：${result.undone}`, null)
-      setNotice(result?.undone && !result.skipped ? { text: `已復原：${result.undone}`, undo: false, redo: true } : null)
+      setNotice(result?.undone && !result.skipped ? { text: [`已復原：${result.undone}`, ...(result.left ?? []).map((l) => l.why)].join('。'), undo: false, redo: true } : null)
       setError(result?.skipped ? `有 ${result.skipped} 筆後來又被改過，保留現在的內容。` : '')
       // 打開著的那一筆也要換成復原後的內容。
       setPanel((p) => { const row = p?.row && result?.rows.find((r) => r.id === p.row!.id); return row ? { ...p, row } : p })
