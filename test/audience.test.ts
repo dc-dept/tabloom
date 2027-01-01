@@ -12,7 +12,7 @@ const { hostname, port, pathname, username, password } = new URL(TEST_URL)
 const target = { name: '名單測試', host: hostname, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password }
 const PEOPLE = ['ann', 'ben', 'cat', 'dan', 'eve'] as const
 
-let app: Awaited<ReturnType<typeof createApp>>['app'], db = '', key = ''
+let app: Awaited<ReturnType<typeof createApp>>['app'], auth: Awaited<ReturnType<typeof createApp>>['auth'], db = '', key = ''
 const cookie: Record<string, string> = {}, ids: Record<string, string> = {}
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 async function send(method: Method, path: string, payload?: object, as = 'owner') {
@@ -25,7 +25,7 @@ async function ok<T = any>(...args: Parameters<typeof send>): Promise<T> {
   return body
 }
 const at = (...parts: string[]) => ['/api/databases', db, ...parts].join('/')
-interface Access { version: string; lists: Record<string, { people: { issuer: string; sub: string }[] }> }
+interface Access { version: string; lists: Record<string, { people: { issuer: string; sub: string }[]; everyone?: true; except?: { issuer: string; sub: string }[] }> }
 interface Given { access: Access & { whole: string; fields: Record<string, string> }; rows: { id: string; list: string; values: Record<string, unknown> }[] }
 const given = (table: string, more: object = {}) => ok<Given>('POST', `/api/v1/tables/${table}/query`, { lists: true, limit: 500, ...more }, key)
 const now = () => ok<Access & { tables: { name: string; whole: string; fields: Record<string, string> }[] }>('GET', '/api/v1/access', undefined, key)
@@ -43,7 +43,7 @@ beforeAll(async () => {
   await clear()
   await pool.query('drop schema if exists tabloom cascade')
   const created = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' })
-  app = created.app
+  ;({ app, auth } = created)
   for (const name of ['owner', ...PEOPLE]) cookie[name] = `tabloom_session=${(await created.auth.acceptInvite(await created.auth.invite(`${name}@example.com`, name === 'owner'), 'correct horse battery')).token}`
   for (const r of (await pool.query<{ id: string; email: string }>('select id::text, email from tabloom.users')).rows) ids[r.email.split('@')[0]!] = r.id
   // eve 沒有用公司帳號登入過，認不出來。
@@ -141,6 +141,50 @@ test('權限或名單上的人變了，版本就不同；資料自己改了不�
   expect(rows.map((r) => on(access, r.list))).toEqual([['ben', 'owner'], ['ann', 'ben', 'owner'], ['ben', 'owner']])
 })
 
+test('分享給全公司：名單寫明每個人，另外列出例外；說不出例外是誰時只列認得的人', async () => {
+  /** 全公司的名單是例外的人，不是全公司就是 null。 */
+  const but = (access: Access, list: string) => access.lists[list]!.everyone ? access.lists[list]!.except!.map((p) => p.sub.slice(3)) : null
+  const orders = async () => { const { access, rows } = await given('訂單'); return { version: access.version, whole: but(access, access.whole), cost: but(access, access.fields['成本']!), rows: rows.map((r) => but(access, r.list)), people: on(access, access.whole), access } }
+  const login = async (name: string) => { await auth.loginWith({ issuer: ISSUER, subject: `id-${name}`, email: `${name}@example.com` }); ids[name] = (await pool.query(`select id::text from tabloom.users where email = $1`, [`${name}@example.com`])).rows[0].id; cookie[name] = `tabloom_session=${(await auth.startSession(ids[name]!)).token}`; await ok('GET', '/api/databases', undefined, name) }
+  expect(await orders()).toMatchObject({ whole: null, cost: null })
+  await ok('POST', at('groups'), { group: (await ok('POST', '/api/groups', { name: '', claim: '*' })).id, access: 'view' })
+  await limit('ann', '訂單', { columns: { 成本: 'hide' } })
+  await limit('cat', '訂單', { filters: [{ field: '部門', op: 'is', value: '業務' }] })
+  // eve 認不出來，但她也看得到全部，所以還寫得出全公司。
+  const first = await orders()
+  expect(first).toMatchObject({ whole: ['cat'], cost: ['ann'], rows: [[], ['cat'], []], people: ['ann', 'ben', 'dan', 'owner'] })
+  // 收起來之後說不出她是誰，成本就不寫全公司；其他的不受影響。
+  await limit('eve', '訂單', { columns: { 成本: 'hide' } })
+  expect(await orders()).toMatchObject({ whole: ['cat'], cost: null })
+  // 移除過、卻認不出來的人：整個都不寫。沒有移除紀錄的外部人員不影響。
+  await ok('DELETE', at('members', ids.eve!))
+  expect(await orders()).toMatchObject({ whole: null, cost: null })
+  await pool.query('delete from tabloom.blocked where user_id = $1', [ids.eve])
+  const open = await orders()
+  expect(open).toMatchObject({ whole: ['cat'], cost: ['ann'] })
+  // 多一個人第一次登入，名單上有他，版本不變；停用之後列在例外，版本不同。
+  await login('fay')
+  const more = await orders()
+  expect([more.version, more.access.whole, more.people]).toEqual([open.version, open.access.whole, ['ann', 'ben', 'dan', 'fay', 'owner']])
+  await pool.query('update tabloom.users set active = false where id = $1', [ids.fay])
+  const less = await orders()
+  expect([less.version === open.version, less.whole]).toEqual([false, ['cat', 'fay']])
+  // 跟著部門、比較嚴的群組：還沒登入過的人可能在裡面，所以看不到的那一欄不寫全公司。
+  const strict = (await ok('POST', '/api/groups', { name: '外包', claim: '/外包' })).id
+  await ok('POST', at('groups'), { group: strict, access: 'view' })
+  expect(await orders()).toMatchObject({ whole: ['cat', 'fay'], cost: ['ann', 'fay'] })
+  const share = (await pool.query('select id::text from tabloom.shares where group_id = $1', [strict])).rows[0].id
+  await ok('PUT', at('members', `group:${share}`, 'limits', '訂單'), { match: 'all', filters: [], columns: { 成本: 'hide' } })
+  expect(await orders()).toMatchObject({ whole: ['cat', 'fay'], cost: null })
+  // 換過登入服務、或停用的人沒有編號，也說不出例外是誰。
+  for (const change of [`oidc_issuer = 'https://old.example.com'`, 'oidc_issuer = null, oidc_subject = null']) {
+    await pool.query(`update tabloom.users set ${change} where id = $1`, [ids.fay])
+    expect(await orders()).toMatchObject({ whole: null })
+  }
+  await pool.query('delete from tabloom.users where id = $1', [ids.fay])
+  expect(await same(['訂單', '客戶'], ['ann', 'ben', 'cat', 'dan'])).toBeGreaterThan(60)
+})
+
 test('只有其他系統的查詢金鑰能要名單；合計與分組附不了名單，要說清楚', async () => {
   const own = await mineOf('ann', '訂單')
   expect((await send('GET', '/api/v1/access', undefined, own)).status).toBe(403)
@@ -165,5 +209,19 @@ test('群組設了每個人只看自己的：同一個帳號，每個人的名�
   await ok('PUT', at('members', `group:${share.id}`, 'limits', '訂單'), { match: 'all', filters: [{ field: '業務', op: 'isMe' }] })
   const { access, rows } = await given('訂單')
   expect(rows.map((r) => on(access, r.list))).toEqual([['ann', 'ben', 'cat', 'owner'], ['ann', 'ben', 'dan', 'owner'], ['ann', 'ben', 'owner']])
+  expect(await same(['訂單', '客戶'], ['ann', 'ben', 'cat', 'dan'])).toBeGreaterThan(40)
+})
+
+test('分享給全公司、每個人只看自己的：自己的那一筆只列他，不會寫成全公司；沒有限制的表照樣寫', async () => {
+  await pool.query('delete from tabloom.members where user_id = $1', [ids.cat])
+  await ok('POST', at('groups'), { group: (await ok('POST', '/api/groups', { name: '', claim: '*' })).id, access: 'view' })
+  await ok('POST', at('tables', '訂單', 'fields'), { name: '業務', kind: 'person' })
+  await pool.query(`update ${SCHEMA}."訂單" set "業務" = 'cat@example.com' where id = 1`)
+  await openKey(['訂單', '客戶'])
+  const share = (await pool.query(`select s.id::text from tabloom.shares s join tabloom.groups g on g.id = s.group_id where g.claim = '*'`)).rows[0].id
+  await ok('PUT', at('members', `group:${share}`, 'limits', '訂單'), { match: 'all', filters: [{ field: '業務', op: 'isMe' }] })
+  const orders = await given('訂單'), clients = await given('客戶')
+  expect(orders.rows.map((r) => [orders.access.lists[r.list]!.everyone, on(orders.access, r.list).includes('cat')])).toEqual([[undefined, true], [undefined, false], [undefined, false]])
+  expect(clients.access.lists[clients.access.whole]!.everyone).toBe(true)
   expect(await same(['訂單', '客戶'], ['ann', 'ben', 'cat', 'dan'])).toBeGreaterThan(40)
 })

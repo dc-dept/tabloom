@@ -1,5 +1,6 @@
 import type pg from 'pg'
 import { MAX_NAME, MAX_PEOPLE, MAX_SKILLS, MAX_STEPS, MAX_WHEN, type SkillDetail, type SkillItem, type SkillReader, type SkillState, type SkillText, type SkillVersion } from '../../shared/ai/skills.ts'
+import type { BuiltIn } from '../../shared/ai/builtIn.ts'
 import { transaction, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
 
@@ -232,16 +233,21 @@ export class Skills {
   // ---- 本人的 AI ----
 
   /** AI 現在能用的；只有名稱與什麼時候用，真的要用時才拿步驟。 */
-  async known(seat: Seat) {
-    const all = (await this.#rows(seat)).filter(usable)
-    return all.map((r) => ({ skill: called(r, all), when: r.when, ...(!r.mine && { sharedBy: short(r.from) }), ...(stateOf(r) === 'trial' && { trial: true }) }))
+  async known(seat: Seat, builtIn: BuiltIn[] = []) {
+    const all = (await this.#rows(seat)).filter(usable), names = all.map((r) => called(r, all))
+    return [...all.map((r, i) => ({ skill: names[i]!, when: r.when, ...(!r.mine && { sharedBy: short(r.from) }), ...(stateOf(r) === 'trial' && { trial: true }) })),
+      // 有同名的一份時照本人的，不列兩個。
+      ...builtIn.filter((b) => !names.some((n) => same(n, b.name))).map((b) => ({ skill: b.name, when: b.when, builtIn: true }))]
   }
 
-  async use(seat: Seat, name: string) {
+  async use(seat: Seat, name: string, builtIn: BuiltIn[] = []) {
     const rows = await this.#rows(seat), all = rows.filter(usable), r = all.find((x) => same(called(x, all), name))
+    const ours = !r && builtIn.find((b) => same(b.name, name))
+    if (ours) return { skill: ours.name, builtIn: true, steps: ours.steps,
+      note: `這是 tabloom 內建的步驟，說明在這個系統怎麼做這件事。權限與確認照工具的；沒有對應的工具，或工具說不行時，照步驟告訴他去哪個畫面按，不要另外想辦法，也不要說已經做好了。用了要說一聲，例如「照「${ours.name}」做」。` }
     if (!r) {
       const other = rows.find((x) => same(x.name, name)), why = other && ({ draft: '還在等本人看過', asked: '是同事分享的，本人還沒有加入', off: '停用了' } as Partial<Record<SkillState, string>>)[stateOf(other)]
-      throw new UserError(`${why ? `「${name}」${why}，現在不能用。` : `沒有「${name}」這份步驟。`}${all.length ? `現在能用的有：${all.map((x) => `「${called(x, all)}」`).join('、')}。` : '現在沒有能用的步驟。'}照一般的方式做就可以，不要自己編步驟。`, 404)
+      throw new UserError(`${why ? `「${name}」${why}，現在不能用。` : `沒有「${name}」這份步驟。`}${all.length || builtIn.length ? `現在能用的有：${[...all.map((x) => called(x, all)), ...builtIn.map((b) => b.name)].map((x) => `「${x}」`).join('、')}。` : '現在沒有能用的步驟。'}照一般的方式做就可以，不要自己編步驟。`, 404)
     }
     const trial = stateOf(r) === 'trial', wary = trial || !r.mine
     await this.#db.query(`insert into tabloom.skill_uses as x (skill_id, user_id, uses, wary_at) values ($1, $2, 1, case when $3 then now() end)
@@ -270,9 +276,9 @@ export class Skills {
 
 /** 給 AI 用的入口。 */
 export interface SkillDesk { list: () => Promise<object[]>; use: (input: { skill: string }) => Promise<object>; write: (input: SkillText) => Promise<object> }
-export const skillDesk = (skills: Skills, seat: Seat, link: (id: string) => string): SkillDesk => ({
-  list: () => skills.known(seat),
-  use: ({ skill }) => skills.use(seat, skill),
+export const skillDesk = (skills: Skills, seat: Seat, link: (id: string) => string, builtIn: () => Promise<BuiltIn[]>): SkillDesk => ({
+  list: async () => skills.known(seat, await builtIn()),
+  use: async ({ skill }) => skills.use(seat, skill, await builtIn()),
   write: async (input) => {
     const { id, fresh } = await skills.write(seat, input)
     return { state: 'waiting', message: `${fresh ? '寫好了，還沒有開始用。' : '改好了，現在用的還是原本的。'}請把 link 給本人，他看過整份步驟、按「對」才會${fresh ? '開始試用' : '換成新的'}。`, link: link(id) }

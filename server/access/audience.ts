@@ -7,15 +7,25 @@ import { quote, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
 
 export interface Person { issuer: string; sub: string }
-/** 一個資料庫帳號與現在用它的人；群組的人共用一個；群組設了每個人只看自己的時，一個人一份。user 是其中一位，用來開他的連線。 */
-export interface Readership { role: string; user: string; people: Person[] }
+/** 一個資料庫帳號與現在用它的人；群組的人共用一個。user 是其中一位，用來開他的連線。
+ * 群組設了每個人只看自己的時，一個人一份，另外有一份 people 是空的代表整個群組：只有每一筆都看得到的表才算它，「全公司」也只寫在那一份。 */
+export interface Readership {
+  role: string; user: string; people: Person[]
+  /** 分享給「全公司」的那一個帳號。 */
+  everyone: boolean
+  /** 可能還有認不出來的人：跟著部門、之後才登入的，或還沒用公司帳號登入過的。 */
+  open: boolean
+}
+/** 分享給全公司時，名單能不能寫「全公司」：known 是 tabloom 認得的每一個公司帳號（停用的也算），vague 是有人不該看到、卻說不出他的編號。 */
+export interface Company { known: Person[]; vague: boolean }
 
 /** 要看得到這一欄，別張表（或這張表）的哪些欄位要讀得到；whole 是還要看得到每一筆，不然他看到的會和給出去的不同。 */
 interface Need { table: string; columns: string[]; whole: boolean }
 /** 這個帳號在一張表：讀得到哪些欄位（null 是全部）、是不是只看得到某幾筆。 */
 interface Fact { role: string; table: string; columns: string[] | null; rules: { name: string; says: string }[] }
 
-export interface Lists { [id: string]: { people: Person[] } }
+/** 有 everyone 時，用公司帳號登入的人除了 except 都看得到；people 仍然是現在已經認得的人。 */
+export interface Lists { [id: string]: { people: Person[]; everyone?: true; except?: Person[] } }
 export interface TableAccess { name: string; /** 看得到每一筆的是哪一份名單。 */ whole: string; /** 每一欄各是哪一份。 */ fields: Record<string, string> }
 
 /** 內容從哪裡來，就要看得到哪裡。認不出來的回傳 null，當成沒有人看得到。 */
@@ -75,7 +85,7 @@ export interface Audience {
 /**
  * readers 是能用這個資料庫的人，as 是某一位自己的連線。asked 是這次查的那張表與欄位（可能多了臨時算的）；沒有就是金鑰看得到的全部。
  */
-export async function audienceOf(db: Db, cat: Catalog, readers: Readership[], as: (user: string) => Promise<Db>, asked?: { table: Table; fields: Field[] }): Promise<Audience> {
+export async function audienceOf(db: Db, cat: Catalog, { readers, company }: { readers: Readership[]; company: Company }, as: (user: string) => Promise<Db>, asked?: { table: Table; fields: Field[] }): Promise<Audience> {
   const needs = new Map(cat.tables.map((t) => [t.name, new Map(t.fields.map((f) => [f.name, needsOf(cat, t, f)]))]))
   // 金鑰看到的是遮過的樣子；只給讀得到原文的人看，不必分辨誰看到哪一種遮法。
   for (const t of cat.tables) for (const m of t.masked ?? []) needs.get(t.name)!.set(m.name, [{ table: t.name, columns: [m.name], whole: false }])
@@ -92,10 +102,18 @@ export async function audienceOf(db: Db, cat: Catalog, readers: Readership[], as
     && !(need.whole ? some(r, need.table) : need.table !== of && !pairs.has(need.table) && some(r, need.table, true))
 
   const lists: Lists = {}
+  const byKey = (people: Person[]) => new Map(people.map((p) => [JSON.stringify([p.issuer, p.sub]), { issuer: p.issuer, sub: p.sub }])), sorted = (people: Map<string, Person>) => [...people].sort(([a], [b]) => (a < b ? -1 : 1))
+  const known = sorted(byKey(company.known)), ids = new Map<string, string>()
+  const idOf = (keys: unknown) => createHash('sha256').update(JSON.stringify(keys)).digest('base64url').slice(0, 22)
   const listOf = (who: Readership[]) => {
-    const people = [...new Map(who.flatMap((r) => r.people).map((p) => [JSON.stringify([p.issuer, p.sub]), { issuer: p.issuer, sub: p.sub }])).entries()].sort(([a], [b]) => (a < b ? -1 : 1))
-    const id = createHash('sha256').update(JSON.stringify(people.map(([key]) => key))).digest('base64url').slice(0, 22)
-    lists[id] ??= { people: people.map(([, p]) => p) }
+    const roles = JSON.stringify(who.map((r) => [r.role, r.user])), made = ids.get(roles)
+    if (made !== undefined) return made
+    const on = byKey(who.flatMap((r) => r.people)), people = sorted(on)
+    // 還沒登入過的人之後可能算在別的帳號裡。那些帳號也都看得到時，才寫得出「全公司」；不然只列認得的人。
+    const everyone = !company.vague && who.some((r) => r.everyone) && order.every((r) => !r.open || who.includes(r)), except = everyone ? known.filter(([key]) => !on.has(key)) : []
+    const id = idOf(everyone ? ['everyone', except.map(([key]) => key)] : people.map(([key]) => key))
+    lists[id] ??= { people: people.map(([, p]) => p), ...(everyone && { everyone, except: except.map(([, p]) => p) }) }
+    ids.set(roles, id)
     return id
   }
   const opens = (table: string) => order.filter((r) => reads(r, table, []))
@@ -105,7 +123,9 @@ export async function audienceOf(db: Db, cat: Catalog, readers: Readership[], as
       const need = extra.get(name) ?? (extra.has(name) ? null : needs.get(t.name)!.get(name) ?? null)
       return [name, listOf(need ? opens(t.name).filter((r) => need.every((n) => meets(r, t.name, n))) : [])]
     })) }))
-  const version = createHash('sha256').update(JSON.stringify([order.map((r) => [r.role, r.people.map((p) => [p.issuer, p.sub]).sort()]), [...facts.values()], [...needs].map(([name, fields]) => [name, [...fields]])])).digest('base64url').slice(0, 22)
+  // 名單都寫「全公司」時，多一個人第一次登入不算變了，不然每天都要重讀；有人離開或另外設定會出現在 outside 或別的帳號，仍然不同。
+  const steady = !company.vague && order.some((r) => r.everyone) && !order.some((r) => r.open), inside = byKey(order.flatMap((r) => r.people)), outside = known.filter(([key]) => !inside.has(key)).map(([key]) => key)
+  const version = idOf([order.map((r) => [r.role, r.everyone && steady ? 'everyone' : r.people.map((p) => [p.issuer, p.sub]).sort()]), ...(order.some((r) => r.everyone) ? [steady, outside] : []), [...facts.values()], [...needs].map(([name, fields]) => [name, [...fields]])])
 
   return { version, lists, tables, rows: async (ids) => {
     const { table } = asked!, whole = opens(table.name).filter((r) => !some(r, table.name)), seen = new Map<Readership, Set<string>>()
