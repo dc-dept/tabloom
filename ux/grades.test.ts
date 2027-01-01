@@ -140,6 +140,7 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：正式的表後�
     await add('聯絡手機')
     await page.getByText('「聯絡手機」看起來是敏感資料，部門與全公司先只看得到一部分。').waitFor()
     await shot('later')
-    expect(await limit()).toEqual([{ 聯絡手機: 'mask' }])
+    // 客戶名稱是分享的那一下就先收起來的。
+    expect(await limit()).toEqual([{ 客戶名稱: 'mask', 聯絡手機: 'mask' }])
   } finally { await world.close() }
 })
