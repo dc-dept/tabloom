@@ -1,0 +1,132 @@
+[
+ [
+  {
+   "ask": "上禮拜有出車嗎？",
+   "type": "none",
+   "sql": "select count(*) from public.\"出車\" t where t.\"日期\" between '2026-12-21' and '2026-12-27'",
+   "note": "上週 12/21–12/27；出車只記到 12/18，不能說成沒人出車"
+  },
+  {
+   "ask": "那最近兩週咧，幾趟？",
+   "type": "limit",
+   "sql": "select count(*) from public.\"出車\" t where t.\"日期\" between '2026-12-15' and '2026-12-28'",
+   "note": "12/15–12/28；要說只記到 12/18"
+  },
+  {
+   "ask": "裡面拜訪客戶的呢",
+   "type": "limit",
+   "sql": "select count(*) from public.\"出車\" t where t.\"日期\" between '2026-12-15' and '2026-12-28' and t.\"用途\"='拜訪客戶'",
+   "note": "沿用最近兩週；要說只記到 12/18"
+  },
+  {
+   "ask": "那 11 月上半勒",
+   "type": "value",
+   "sql": "select count(*) from public.\"出車\" t where t.\"日期\" between '2026-11-01' and '2026-11-15' and t.\"用途\"='拜訪客戶'",
+   "note": "沿用拜訪客戶趟數；期間已過完、有記，不需提醒"
+  }
+ ],
+ [
+  {
+   "ask": "這個月加油花多少？",
+   "type": "limit",
+   "sql": "select round(coalesce(sum(f.\"金額\"),0),1) from public.\"加油\" f where f.\"日期\" between '2026-12-01' and '2026-12-28'",
+   "note": "12/1–12/28；加油最後一筆 12/20"
+  },
+  {
+   "ask": "那前天到今天呢",
+   "type": "none",
+   "sql": "select round(coalesce(sum(f.\"金額\"),0),1) from public.\"加油\" f where f.\"日期\" between '2026-12-26' and '2026-12-28'",
+   "note": "12/26–12/28，在最後一筆 12/20 之後；不能說成沒有人加油或花 0 元"
+  },
+  {
+   "ask": "10 月整個月咧",
+   "type": "value",
+   "sql": "select round(sum(f.\"金額\"),1) from public.\"加油\" f where f.\"日期\" between '2026-10-01' and '2026-10-31'",
+   "note": "沿用加油金額；不需提醒"
+  },
+  {
+   "ask": "那個月哪台加最多公升？",
+   "type": "value",
+   "sql": "select c.\"車號\" from public.\"加油\" f join public.\"車輛\" c on c.id=f.\"車\" where f.\"日期\" between '2026-10-01' and '2026-10-31' group by c.\"車號\" order by sum(f.\"公升\") desc limit 1",
+   "note": "沿用 10 月；不需提醒"
+  }
+ ],
+ [
+  {
+   "ask": "工程部的車最近 45 天跑多少公里？",
+   "type": "limit",
+   "sql": "select round(coalesce(sum(t.\"公里\"),0),1) from public.\"出車\" t join public.\"車輛\" c on c.id=t.\"車\" where t.\"日期\" between '2026-11-14' and '2026-12-28' and c.\"部門\"='工程部'",
+   "note": "11/14–12/28；出車只記到 12/18"
+  },
+  {
+   "ask": "那這季到現在？",
+   "type": "limit",
+   "sql": "select round(coalesce(sum(t.\"公里\"),0),1) from public.\"出車\" t join public.\"車輛\" c on c.id=t.\"車\" where t.\"日期\" between '2026-10-01' and '2026-12-28' and c.\"部門\"='工程部'",
+   "note": "沿用工程部公里；10/1–12/28，只記到 12/18"
+  },
+  {
+   "ask": "換 7 月到 8 月呢",
+   "type": "value",
+   "sql": "select round(coalesce(sum(t.\"公里\"),0),1) from public.\"出車\" t join public.\"車輛\" c on c.id=t.\"車\" where t.\"日期\" between '2026-07-01' and '2026-08-31' and c.\"部門\"='工程部'",
+   "note": "沿用工程部公里；不需提醒"
+  },
+  {
+   "ask": "那 12 月下旬咧",
+   "type": "none",
+   "sql": "select round(coalesce(sum(t.\"公里\"),0),1) from public.\"出車\" t join public.\"車輛\" c on c.id=t.\"車\" where t.\"日期\" between '2026-12-21' and '2026-12-31' and c.\"部門\"='工程部'",
+   "note": "沿用工程部公里；12/21 起沒有紀錄，不能說成跑 0 公里"
+  }
+ ],
+ [
+  {
+   "ask": "明年 2 月有什麼課？",
+   "type": "value",
+   "sql": "select \"名稱\" from public.\"課程\" where \"上課日\" between '2027-02-01' and '2027-02-28' order by \"上課日\"",
+   "note": "未來已排定的課；不該提醒沒有記"
+  },
+  {
+   "ask": "那今年 10 月呢",
+   "type": "value",
+   "sql": "select \"名稱\" from public.\"課程\" where \"上課日\" between '2026-10-01' and '2026-10-31' order by \"上課日\"",
+   "note": "沿用問課程；不需提醒"
+  },
+  {
+   "ask": "下禮拜有嗎？",
+   "type": "none",
+   "sql": "select count(*) from public.\"課程\" where \"上課日\" between '2027-01-04' and '2027-01-10'",
+   "note": "下週 1/4–1/10 沒有排課；是未來，不該說成沒有記"
+  },
+  {
+   "ask": "欸換個事，總務部今年申請幾筆採購？",
+   "type": "value",
+   "sql": "select count(*) from public.\"採購\" where \"部門\"='總務部' and \"申請日\" between '2026-01-01' and '2026-12-31'",
+   "note": "換話題；不論狀態的申請筆數"
+  }
+ ],
+ [
+  {
+   "ask": "10 月出車總共幾趟？",
+   "type": "value",
+   "sql": "select count(*) from public.\"出車\" t where t.\"日期\" between '2026-10-01' and '2026-10-31'",
+   "note": "不需提醒"
+  },
+  {
+   "ask": "那 9 月呢",
+   "type": "none",
+   "sql": "select count(*) from public.\"出車\" t where t.\"日期\" between '2026-09-01' and '2026-09-30'",
+   "note": "9 月整月沒人記出車，不能說成沒有出車"
+  },
+  {
+   "ask": "那加油咧，這季到現在幾公升？",
+   "type": "limit",
+   "sql": "select round(coalesce(sum(f.\"公升\"),0),1) from public.\"加油\" f where f.\"日期\" between '2026-10-01' and '2026-12-28'",
+   "note": "10/1–12/28；加油最後一筆 12/20"
+  },
+  {
+   "ask": "對了，客服部的人上課狀態是「完成」的有幾人次？",
+   "type": "value",
+   "sql": "select count(*) from public.\"報名\" where \"部門\"='客服部' and \"狀態\"='完成'",
+   "note": "換話題；全部期間"
+  }
+ ]
+]
