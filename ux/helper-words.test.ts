@@ -26,17 +26,22 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：AI 建的新表�
     await fetch(`${at}/${change.id}/accept`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
   })
 
+  // 剛改的過兩秒才會通知。
+  await new Promise((done) => setTimeout(done, 2500))
   const page = await world.open(browser, { phone })
   page.setDefaultTimeout(5000)
   const shot = async (n: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${device}-${n}.png` }) }
   try {
     if (phone && !await page.locator('.sidebar').isVisible()) await page.getByRole('button', { name: '所有表格', exact: true }).click()
     await page.getByRole('button', { name: /^要處理的/ }).click()
-    const news = page.getByRole('region', { name: '別人改了什麼' }), line = (text: string) => news.getByRole('listitem').filter({ hasText: text })
+    // 自己負責的表，別人改了會通知；點開看得出哪一項是透過 AI 改的。
+    await page.getByRole('button', { name: '看改了什麼' }).click()
+    const news = page.getByRole('dialog'), line = (text: string) => news.getByRole('listitem').filter({ hasText: text })
     await line('EQ-1').getByText('透過「小幫手」').waitFor()
     expect(await line('EQ-2').textContent()).not.toContain('透過')
     await line('EQ-1').scrollIntoViewIfNeeded()
     await shot('1-別人改了什麼')
+    await news.getByRole('button', { name: '關閉' }).last().click()
 
     if (phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
     await page.getByRole('button', { name: /你的帳號與設定/ }).click()

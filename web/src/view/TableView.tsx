@@ -619,7 +619,8 @@ export function TableView(props: TableViewProps) {
   useEffect(() => { if (staging && table.can.alter && !table.draft?.of) setModal({ type: 'stage' }) }, [staging])
   // 有必填欄位時要一次填好，不能從空白的一列開始。
   // 新增要先經過同意時，整筆填好一次送出，不能一格一格送。
-  const gateable = manager === null && table.can.alter && !!table.primaryKey
+  // 負責人和管理者都能決定這張表有多重要。
+  const gateable = !!table.primaryKey && !table.sampled && (manager === null ? table.can.alter : table.gate ? !!table.gate.lead : table.check ? table.check.mine && keeper : table.can.alter)
 
   const core: CoreParts = {
     ...props,

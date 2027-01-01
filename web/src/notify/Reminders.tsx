@@ -12,7 +12,7 @@ import { WATCHED, watchText } from './Watches.tsx'
 export const DUTIES = 'tabloom:duties'
 const PLAN = 'plan '
 /** 要這個人做的一件事，按了就去做。 */
-export interface Duty { key: string; text: string; count: number; title?: string; /** 是哪一個檢視的提醒。 */ view?: string; open: () => void; /** 整段都要看得到，不能只留兩行。 */ whole?: true; /** 自動通知：看過就好，不必做什麼。 */ seen?: { id: string; saw: (ids: string[]) => void } }
+export interface Duty { key: string; text: string; count: number; title?: string; /** 誰改的。 */ by?: string; /** 是哪一個檢視的提醒。 */ view?: string; open: () => void; /** 整段都要看得到，不能只留兩行。 */ whole?: true; /** 自動通知：看過就好，不必做什麼。 */ seen?: { id: string; saw: (ids: string[]) => void }; /** 以後這張表都不用通知我。 */ mute?: () => void }
 
 /** AI 送來的、請他確認的和他設定的提醒；資料改了就重新計算。 */
 export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | null, waiting: KeyChange[], quiet: Quiet[], /** 剛交給自己負責的表：接手時一起確認，不再另外列。 */ handed: { table: string }[], onReview: (c: KeyChange) => void, onOpen: (r: { table: string; view?: string }) => void, /** 打開某一筆。 */ onRow: (table: string, row: string) => void, /** 訂閱的有變動，看改了什麼。 */ onWatched: (n: WatchNews) => void): Duty[] {
@@ -128,7 +128,7 @@ export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | 
     ...plans.map((p) => ({ key: PLAN + p.id, whole: true as const, text: `${planText(p)}${p.note ? `：${p.note}` : ''}`, count: 1, ...(p.by && { title: `${shortName(p.by)}通知，有問題可以找他` }), open: () => { saw([PLAN + p.id]); onOpen({ table: p.table }) }, seen: { id: PLAN + p.id, saw } })),
     ...settled.map((r) => ({ key: `report ${r.id}`, text: `你說「${r.label}」有錯，${r.how === 'applied' ? '已照你寫的改好' : r.how === 'kept' ? '維護的人看過，沒有改' : '維護的人處理好了'}`, count: 1, ...(r.reply && { title: r.reply }), open: () => onRow(r.table, r.row) })),
     ...notices.map((n) => ({ key: `notice ${n.id}`, text: `「${n.label}」${n.name ?? '有變動，請看一下'}`, count: 1, ...(n.by && { title: `${shortName(n.by)}修改了「${n.table}」` }), open: () => { saw([n.id]); onRow(n.table, n.row) }, seen: { id: n.id, saw } })),
-    ...watched.filter((n) => tables.some((t) => t.name === n.table)).map((n) => ({ key: watchKey(n), ...watchText(n), count: 1, open: () => { saw([watchKey(n)]); onWatched(n) }, seen: { id: watchKey(n), saw } })),
+    ...watched.filter((n) => tables.some((t) => t.name === n.table)).map((n) => ({ key: watchKey(n), ...watchText(n), count: 1, open: () => { saw([watchKey(n)]); onWatched(n) }, seen: { id: watchKey(n), saw }, ...(n.row === null && { mute: () => { setWatched((now) => now.filter((x) => x.id !== n.id)); void api?.unwatch(n.id).catch(() => {}).then(() => dispatchEvent(new Event(WATCHED))) } }) })),
     ...waiting.map((c) => ({ key: `ai ${c.id}`, text: waitingText(c), count: 1, open: () => onReview(c) })),
     ...asked.map((a) => ({ key: `ask ${a.table}`, text: `請確認你在「${a.table}」的資料`, count: a.rows.length, open: () => onOpen({ table: a.table }) })),
     ...toCheck.map((t) => ({ key: `check ${t.name}`, text: `請確認「${t.name}」的內容`, count: 1, open: () => onOpen({ table: t.name }) })),

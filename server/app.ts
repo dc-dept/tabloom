@@ -79,7 +79,7 @@ export async function createApp(options: AppOptions) {
   const base = await createBase(options), context: Context = { ...base, ...createEditing(base) }
   const {
     logger, pool, backup, app, registrar, idle, usage, sprouts, fresh, platform, publicHost, sessionToken, auth, explainError, databases, history,
-    CONFLICTS, dist, open, version, playground, oidc, teams, deliveries, watches, hooks, purgeTables, purgePractice, remindStale, FROZEN, load, home,
+    CONFLICTS, dist, open, version, playground, oidc, teams, deliveries, watches, hooks, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, FROZEN, load, home,
   } = context
 
   app.decorateRequest('me', null)
@@ -202,5 +202,5 @@ export async function createApp(options: AppOptions) {
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }
   }
-  return { app, auth, playground, oidc, teams, registrar, idle, deliveries, watches, hooks, sprouts, purgeTables, purgePractice, remindStale, tidyGone: () => databases.tidyGone() }
+  return { app, auth, playground, oidc, teams, registrar, idle, deliveries, watches, hooks, sprouts, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, tidyGone: () => databases.tidyGone() }
 }

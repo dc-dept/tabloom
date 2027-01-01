@@ -205,3 +205,37 @@ test('訂閱的表，別人改了欄位也會說；改好幾欄合成一則', { 
     await world.close()
   }
 })
+
+test('負責人不用訂閱：別人改了自己負責的表，「要處理的」說一次；按「這張表不用通知我」就不再說', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const me = await world.open(browser), her = await world.colleague('mei@example.com')
+    me.setDefaultTimeout(8000)
+    const { rows } = await her('POST', '/tables/客戶/query', { match: 'all', filters: [], sorts: [], search: '', limit: 3, offset: 0 }) as { rows: { id: string; values: Record<string, unknown> }[] }
+    const field = Object.keys(rows[0]!.values).find((k) => /聯絡/.test(k))!
+    const edit = (text: string) => her('POST', '/tables/客戶/changes', { update: rows.map((r) => ({ id: r.id, values: { [field]: text } })) })
+    await edit('改過了')
+    await new Promise((done) => setTimeout(done, 2500))
+    await me.reload()
+    await me.locator('[data-guide=todo]').first().click()
+    const told = me.locator('.todo-line', { hasText: /「客戶」修改 3 筆/ })
+    await told.waitFor()
+    // 同一件事只說一次。
+    expect(await me.getByRole('region', { name: '別人改了什麼' }).count()).toBe(0)
+    if (SHOT) await me.screenshot({ path: `${SHOT}-keeper.png` })
+    const phone = await world.open(browser, { like: me, phone: true })
+    await phone.locator('[data-guide=todo]').first().click()
+    await phone.getByRole('button', { name: '這張表不用通知我' }).waitFor()
+    if (SHOT) await phone.screenshot({ path: `${SHOT}-keeper-phone.png` })
+    await told.getByRole('button', { name: '這張表不用通知我' }).click()
+    await told.waitFor({ state: 'detached' })
+    await me.getByText('不再通知了', { exact: false }).waitFor()
+    if (SHOT) await me.screenshot({ path: `${SHOT}-muted.png` })
+    await edit('又改了')
+    await new Promise((done) => setTimeout(done, 2500))
+    await me.reload()
+    await me.locator('[data-guide=todo]').first().click()
+    await me.getByRole('region', { name: '別人改了什麼' }).waitFor()
+    expect(await told.count()).toBe(0)
+  } finally { await world.close() }
+})
