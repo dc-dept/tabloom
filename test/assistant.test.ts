@@ -279,7 +279,7 @@ test('拆開送、同時送、多開幾把金鑰，一筆都不會先寫進去�
   // 金鑰不能自己確認；別人看不到、也不能處理。
   for (const headers of [{ authorization: `Bearer ${fresh}` }]) expect((await call('POST', at('ai-changes', id, 'accept'), undefined, headers)).status).toBe(401)
   for (const who of ['owner', 'maker']) {
-    expect(await ok('GET', `${at('ai-changes')}?after=0`, undefined, who)).toEqual({ active: false, latest: '0', advised: null, waiting: [], fresh: [] })
+    expect(await ok('GET', `${at('ai-changes')}?after=0`, undefined, who)).toEqual({ active: false, used: false, latest: '0', advised: null, waiting: [], fresh: [] })
     for (const [method, ...rest] of [['GET'], ['POST', 'accept'], ['POST', 'refuse'], ['POST', 'undo']] as [Method, ...string[]][]) {
       expect([404, 409]).toContain((await as(who, method, at('ai-changes', id, ...rest))).status)
     }
