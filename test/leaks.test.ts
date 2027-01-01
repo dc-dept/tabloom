@@ -1239,13 +1239,16 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
     await both('change_fields', 'POST', `/api/v1/tables/${t}/fields`, t, { changes: [{ do: 'add', field: '連', kind: 'link', linkTable: t }] }, [t])
     await both('restore_rows', 'POST', `/api/v1/tables/${t}/restore`, t, {}, [t])
     await both('share_with', 'POST', '/api/v1/share', t, { people: ['fview@example.com'], access: 'view', tables: [t] }, [t])
-    for (const id of [at.A!, at.密C!]) await both('restore_rows', 'POST', `/api/v1/tables/${t}/restore`, t, { ids: [id] }, [t])
+    for (const id of [at.A!, at.密C!]) {
+      await both('restore_rows', 'POST', `/api/v1/tables/${t}/restore`, t, { ids: [id] }, [t])
+      await both('remove_rows', 'POST', `/api/v1/tables/${t}/remove`, t, { ids: [id] }, [t])
+    }
     await both('create_table', 'POST', '/api/v1/tables', t, { name: `連${t}`, fields: [{ name: 'x', kind: 'link', linkTable: t }, { name: 'y', kind: 'links', linkTable: t }] }, [t])
     await both('create_table', 'POST', '/api/v1/tables', t, { name: t, fields: [{ name: 'x', kind: 'text' }] }, [t])
   }
   vi.restoreAllMocks()
   expect(found).toEqual([])
-  expect([...worked].toSorted()).toEqual(['check_answer', 'list_changes', 'list_doubts', 'list_tables', 'query_table', 'tell_keeper', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'edit' ? ['create_table'] : []), /* 只有「活動」是他建的，才能提議調整欄位。 */ ...(who === 'lcreate' ? ['change_fields'] : [])].toSorted())
+  expect([...worked].toSorted()).toEqual(['check_answer', 'list_changes', 'list_doubts', 'list_tables', 'query_table', 'tell_keeper', ...(access === 'view' ? [] : ['add_rows', 'update_rows', 'remove_rows', 'restore_rows']), ...(access === 'edit' ? ['create_table'] : []), /* 只有「活動」是他建的，才能提議調整欄位。 */ ...(who === 'lcreate' ? ['change_fields'] : [])].toSorted())
   expect(await guarded(who)).toEqual(before)
 }, LONG)
 

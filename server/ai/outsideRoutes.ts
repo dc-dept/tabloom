@@ -12,7 +12,7 @@ import { readAsks } from './asks.ts'
 import { aiState, everywhere, startAi } from './aiAccess.ts'
 import { applyChange } from '../row/changes.ts'
 import { Catalog, forMe } from '../table/catalog.ts'
-import { adviceInput, changesInput, fieldsInput, find, isDate, rescueInput, shareInput, getRecord, listTables, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, type Caller, type ChangesInput, type DataQuery, type FieldInput, type ShareInput, type TableInput, type TellInput } from './data.ts'
+import { adviceInput, changesInput, fieldsInput, find, isDate, removeInput, rescueInput, shareInput, getRecord, listTables, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, type Caller, type ChangesInput, type DataQuery, type FieldInput, type ShareInput, type TableInput, type TellInput } from './data.ts'
 import { transaction, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
 import { listChanges } from './changed.ts'
@@ -90,7 +90,7 @@ export const outsideRoutes = ({
   const stranger = (reason: UserError): Caller => {
     const no = async (): Promise<never> => { throw reason }
     // 知道是誰、只是還沒開放，不算出錯：問有哪些表格時告訴他怎麼開放。
-    return { can: { write: true, create: true, history: true, tell: true }, platform: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), sort: no, read: no, save: no, create: no, reshape: no, rescue: no, share: no, doubts: no, advise: no, changes: no, tell: no }
+    return { can: { write: true, create: true, history: true, tell: true }, platform: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), sort: no, read: no, save: no, create: no, reshape: no, remove: no, rescue: no, share: no, doubts: no, advise: no, changes: no, tell: no }
   }
   /** AI 與其他系統查過的表，也算有人用。 */
   const counted = (cat: Catalog, db: string, user: string | null) => { cat.used = (table) => idle.opened(db, table, user); return cat }
@@ -114,7 +114,7 @@ export const outsideRoutes = ({
     if (mine) return personal(mine)
     // 這種金鑰不屬於任何人，所以沒有個人的設定，也只能查。
     const { pool: target, schema, database, key } = shared!
-    return { can: { write: false, create: false, history: false, tell: false }, personal: false, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, reshape: refused, rescue: refused, share: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) },
+    return { can: { write: false, create: false, history: false, tell: false }, personal: false, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, reshape: refused, remove: refused, rescue: refused, share: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) },
       read: async (run) => {
         const cat = counted(forMe(await Catalog.load(target, schema, metaOf(pool, database, '0', key)), '0'), database, null)
         // 金鑰不是某個人，所以不給同事的 email。
@@ -152,7 +152,7 @@ export const outsideRoutes = ({
     return { can: { write: false, create: p.create, history: true, tell: false }, personal: false, program: true, read, names,
       changes: (name, q) => read(async (reader) => listChanges(reader, names(name), q, history, trash, { ...who, every: await databases.owner(database) === me.id }, me.email)),
       save: no('程式用的金鑰請改用 PUT /api/v1/tables/{表名}/rows：有就更新，沒有就新增，重送也不會變兩筆。'),
-      tell: no('程式用的金鑰不能回報問題，請本人在 tabloom 處理。'), doubts: no(NOT_ALLOWED), advise: no(NOT_ALLOWED), reshape: no('程式不能調整欄位，請本人在 tabloom 的表格上做。'), rescue: no('程式不能救回刪掉的資料，請本人在 tabloom 那張表的「最近刪除的資料」救回。'), share: no('程式不能分享，請本人在 tabloom 的「邀請同事、設定權限」做。'),
+      tell: no('程式用的金鑰不能回報問題，請本人在 tabloom 處理。'), doubts: no(NOT_ALLOWED), advise: no(NOT_ALLOWED), reshape: no('程式不能調整欄位，請本人在 tabloom 的表格上做。'), remove: no('程式用的金鑰請改用 DELETE /api/v1/tables/{表名}/rows。'), rescue: no('程式不能救回刪掉的資料，請本人在 tabloom 那張表的「最近刪除的資料」救回。'), share: no('程式不能分享，請本人在 tabloom 的「邀請同事、設定權限」做。'),
       put: async (name, sent) => {
         const grant = grantOf(p, name), params = { db: database, table: grant.table }
         const batch = await read(async ({ db, cat }) => readBatch(db as pg.PoolClient, cat, at(cat, grant.table), grant, sent))
@@ -254,6 +254,7 @@ export const outsideRoutes = ({
       save: key.write ? (name, action, input, original) => checked(input, () => saveFor(key, name, action, input, original)) : refused,
       create: key.create ? (input) => checked(input, () => createFor(key, input)) : refused,
       reshape: key.write ? (name, changes) => reshapeFor(key, read, name, changes) : refused,
+      remove: key.write ? (name, ids) => removeFor(key, read, name, ids) : refused,
       rescue: key.write ? (name, ids) => rescueFor(key, read, name, ids) : refused,
       share: key.write ? (input) => shareFor(key, read, input) : refused,
       doubts: key.write ? (name) => doubtsFor(key, read, name) : refused,
@@ -289,6 +290,17 @@ export const outsideRoutes = ({
   const reshapeFor = async (key: UsedKey, read: Caller['read'], name: string, input: FieldInput[]) => read(async ({ db, cat }) => {
     const { changes, notes } = await readAsks(db, cat, name, input)
     return { state: 'waiting', message: `還沒有改。請把 link 給本人，他打開會看到這 ${changes.length} 項與影響到哪些地方，按「對」才會改。不需要再送一次。${notes.join('')}`, link: linkTo(key.database, name, { change: memberKeys.sealAsk(key, { about: 'fields', table: name, changes }) }) }
+  })
+
+  /** AI 想刪除：只確定是哪幾筆；連著什麼、有沒有他看不到的，本人打開才看得到，這裡不說。救不回來的表不收。 */
+  const removeFor = async (key: UsedKey, read: Caller['read'], name: string, ids: string[]) => read(async ({ db, cat }) => {
+    const table = find(cat, name), want = [...new Set(ids)]
+    rows.checkOpen(table)
+    if (!table.can.delete) throw new UserError(`本人不能刪除「${name}」的資料。`, 403)
+    if (!table.restorable) throw new UserError(`「${name}」的資料刪了救不回來，所以不能由 AI 準備，請本人在 tabloom 的表格上刪。`, 409)
+    const found = new Set((await rows.getRows(db, cat, table, want)).map((r) => r.id)), lost = want.filter((id) => !found.has(id))
+    if (lost.length) throw new UserError(`「${name}」裡沒有這幾個 id：${lost.slice(0, 20).join('、')}。先用 query_table 查出來再寫。`, 404)
+    return { state: 'waiting', message: `還沒有刪。請把 link 給本人，他打開會看到這 ${want.length} 筆與連著的資料，按了才會刪，7 天內救得回來。不需要再送一次。`, link: linkTo(key.database, name, { change: memberKeys.sealAsk(key, { about: 'remove', table: name, rows: want }) }) }
   })
 
   /** AI 幫忙找刪掉的資料：看得到的和本人在「最近刪除的資料」一樣；要救哪幾筆由本人看過再按。 */
@@ -461,6 +473,8 @@ export const outsideRoutes = ({
 
   app.post<{ Params: { table: string }; Body: { changes: FieldInput[] } }>('/api/v1/tables/:table/fields', { config: open, schema: { body: fieldsInput } },
     async (req, reply) => (await callerAt(req, reply)).reshape(req.params.table, req.body.changes))
+  app.post<{ Params: { table: string }; Body: { ids: string[] } }>('/api/v1/tables/:table/remove', { config: open, schema: { body: removeInput } },
+    async (req, reply) => (await callerAt(req, reply)).remove(req.params.table, req.body.ids))
   app.post<{ Params: { table: string }; Body: { ids?: string[] } | null }>('/api/v1/tables/:table/restore', { config: open, schema: { body: { ...rescueInput, type: ['object', 'null'] } } },
     async (req, reply) => (await callerAt(req, reply)).rescue(req.params.table, req.body?.ids))
   app.post<{ Body: ShareInput }>('/api/v1/share', { config: open, schema: { body: shareInput } },

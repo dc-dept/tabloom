@@ -43,7 +43,7 @@ export const changeRoutes = ({ pool, platform, memberKeys, app, databases, CONFL
     if (asked.about === 'share') { await databases.requireOwner(req.params.db, req.me!.id); return asked }
     const table = cat.table(asked.table)
     if (asked.about === 'fields' && !ownsTable(table)) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403)
-    if (asked.about === 'restore' && !table.can.delete) throw new UserError('你不能救回這張表的資料。', 403)
+    if (asked.about !== 'fields' && !table.can.delete) throw new UserError('你不能刪除或救回這張表的資料。', 403)
     return asked
   })
   app.get('/api/databases/:db/ai-changes/:id', accountParams, async (req) => {

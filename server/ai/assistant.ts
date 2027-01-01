@@ -14,7 +14,7 @@ import { codeField, getRows, holdAdd, holdsAdd, insertRows, similarValues } from
 import { Secrets } from '../secrets.ts'
 
 // 個人金鑰：AI 助理用本人的資料庫帳號做事，能做的是本人當下的權限，再減去沒勾選的。
-// 只能查、新增、修改、建立新表，以及提議調整欄位、救回資料與分享（本人按了才做）。刪除、改每個人看得到什麼一律沒有對應的功能。
+// 只能查、新增、修改、建立新表，以及提議調整欄位、刪除、救回資料與分享（本人按了才做）。刪除欄位、改每個人看得到什麼一律沒有對應的功能。
 
 const PREFIX = 'tabloom_me_'
 const newToken = () => PREFIX + randomBytes(32).toString('base64url')

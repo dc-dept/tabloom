@@ -8,14 +8,14 @@ export type FieldAsk =
   /** 只加選項、改選項的名稱；拿掉選項會動到已填的資料，由本人在畫面上做。 */
   | { do: 'options'; field: string; add?: string[]; rename?: { from: string; to: string }[] }
 
-/** rows 是最近刪除的資料的編號。 */
-export type AskBody = ({ table: string } & ({ about: 'fields'; changes: FieldAsk[] } | { about: 'restore'; rows: string[] })) | ShareBody
+/** rows：救回時是保留的編號，刪除時是資料的編號。 */
+export type AskBody = ({ table: string } & ({ about: 'fields'; changes: FieldAsk[] } | { about: 'restore' | 'remove'; rows: string[] })) | ShareBody
 /** 分享給誰：填好邀請的畫面，由本人按。tables 是只給看這幾張，沒有寫就是全部；day 是可以用到哪一天。 */
 export interface ShareBody { about: 'share'; people: string[]; access: 'view' | 'edit'; tables?: string[]; day?: string }
 /** key 是哪一個 AI；until 是連結到什麼時候有效。 */
 export type Ask = AskBody & { key: string; until: string }
 export type FieldAsks = Extract<Ask, { about: 'fields' }>
-export type RestoreAsk = Extract<Ask, { about: 'restore' }>
+export type RowsAsk = Extract<Ask, { about: 'restore' | 'remove' }>
 export type ShareAsk = Extract<Ask, { about: 'share' }>
 
 export const ASK_DAYS = 7

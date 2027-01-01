@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { RestoreAsk } from '../../../shared/ai/ask.ts'
+import type { RowsAsk } from '../../../shared/ai/ask.ts'
 import type { Change, ChangeResult, DeletedRow, Table } from '../../../shared/types.ts'
 import { useApi } from '../api.ts'
 import { deletedText, Rescued } from '../row/TrashDialog.tsx'
@@ -7,7 +7,7 @@ import { useAction } from '../ui/dialogs.tsx'
 import { Dialog } from '../ui/ui.tsx'
 
 /** AI 找到的、刪掉的那幾筆：看過按「對」才救回，和自己在「最近刪除的資料」按復原一樣。 */
-export function AskRestore({ asked, table, onDone, onClose }: { asked: RestoreAsk; table: Table; onDone: (undo: Change | null, message: string) => void; onClose: () => void }) {
+export function AskRestore({ asked, table, onDone, onClose }: { asked: RowsAsk; table: Table; onDone: (undo: Change | null, message: string) => void; onClose: () => void }) {
   const api = useApi()
   const [rows, setRows] = useState<DeletedRow[] | null>(null), [error, setError] = useState('')
   const [back, setBack] = useState<ChangeResult | null>(null)

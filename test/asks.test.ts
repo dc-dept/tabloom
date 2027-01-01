@@ -125,3 +125,19 @@ test('分享：只有管理者可以，送出時誰都還沒加入；已經在�
   expect((await share(token, { people: ['amy@example.com'] })).structuredContent.message).toContain('會改成「可以看」')
   expect(await members()).toEqual(before)
 })
+
+test('刪除：送出時一筆都沒少，只認得到的那幾筆；不能刪的人、救不回來的表不收', async () => {
+  const drop = async (token: string, ids: string[], table = '零件') => (await send('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'remove_rows', arguments: { table, ids } } }, { authorization: `Bearer ${token}` })).body.result
+  const count = async () => Number((await pool.query(`select count(*) from ${SCHEMA}.零件`)).rows[0].count)
+  const token = await key('owner'), id = (await ok('POST', at('tables', '零件', 'rows'), { values: { 品名: '墊片' } })).id as string, before = await count()
+  const { state, link } = (await drop(token, [id, id])).structuredContent
+  expect([state, await count()]).toEqual(['waiting', before])
+  expect((await open('owner', link)).body).toMatchObject({ about: 'remove', table: '零件', rows: [id] })
+  expect((await open('amy', link)).status).toBe(404)
+  expect((await drop(token, [id, '999999'])).content[0].text).toContain('沒有這幾個 id：999999')
+  expect((await drop(await key('owner', { write: false }), [id])).isError).toBe(true)
+  const amy = await key('amy')
+  await ok('PATCH', at('members', (await ok('GET', at('members'))).members.find((m: { email: string }) => m.email === 'amy@example.com').userId), { access: 'view' })
+  expect((await drop(amy, [id])).content[0].text).toContain('本人不能刪除')
+  expect(await count()).toBe(before)
+})

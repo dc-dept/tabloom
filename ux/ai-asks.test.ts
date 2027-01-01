@@ -83,3 +83,34 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：AI 填好邀請�
     await expect.poll(async () => (await people()).map((m) => [m.access, m.until?.slice(0, 7), m.limits.map((l) => [l.table, l.hidden])])).toEqual([['edit', '2099-03', [['薪資', true]]]])
   } finally { await page.context().close(); await w.close() }
 })
+
+test.each([['電腦', false], ['手機', true]] as const)('%s：AI 想刪兩筆，先看得到是哪兩筆、連著什麼；按一下才刪，可以復原', { timeout: 60_000 }, async (device, phone) => {
+  const w = await newWorld({ demo: false })
+  await w.call('POST', '/tables', { name: '客戶', fields: [{ name: '名稱', kind: 'text' }, { name: '城市', kind: 'text' }] })
+  await w.call('POST', '/tables', { name: '訂單', fields: [{ name: '單號', kind: 'text' }, { name: '客戶', kind: 'link', linkTable: '客戶' }] })
+  const ids: string[] = []
+  for (const 名稱 of ['大成', '永新', '宏達']) ids.push((await w.call('POST', '/tables/客戶/rows', { values: { 名稱, 城市: '台中' } }) as { id: string }).id)
+  await w.call('POST', '/tables/訂單/rows', { values: { 單號: 'A-1', 客戶: ids[0]! } })
+  const { token } = await w.call('POST', '/my-keys', { name: '我的助理', tables: ['客戶'], write: true, create: false, days: 30 }) as { token: string }
+  const { link } = await w.call('POST', '/tables/客戶/remove', { ids: ids.slice(0, 2) }, token) as { link: string }
+  const page = await w.open(browser, { home: true, phone })
+  page.setDefaultTimeout(12_000)
+  const names = async () => (await w.pool.query('select 名稱 as n from 客戶 order by id')).rows.map((r) => r.n as string)
+  try {
+    const visit = () => page.evaluate((to) => { location.hash = to }, link.split('#')[1]!)
+    await visit()
+    const dialog = page.locator('dialog', { hasText: '「我的助理」想刪除「客戶」的這 2 筆' })
+    await dialog.getByText('永新').waitFor()
+    await dialog.getByText('有 1 筆別的資料連著').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/remove-${device}.png` })
+    expect(await names()).toEqual(['大成', '永新', '宏達'])
+    await dialog.getByRole('button', { name: '只刪這 2 筆' }).click()
+    await page.getByText('已刪除 2 筆').waitFor()
+    expect(await names()).toEqual(['宏達'])
+    await visit()
+    await page.getByText('這些已經刪掉了。').waitFor()
+    await page.locator('dialog').getByRole('button', { name: '關閉' }).last().click()
+    await page.getByRole('button', { name: '復原', exact: true }).click()
+    await expect.poll(names).toEqual(['大成', '永新', '宏達'])
+  } finally { await page.context().close(); await w.close() }
+})
