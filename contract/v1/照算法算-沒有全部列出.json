@@ -1,0 +1,822 @@
+{
+  "about": "組數太多，groups 只列 200 組，groupCount 是全部的組數；value 仍然是全部的",
+  "key": "more",
+  "request": {
+    "method": "POST",
+    "path": "/measures/work",
+    "body": {
+      "name": "測試次數",
+      "by": {
+        "field": "項目"
+      }
+    }
+  },
+  "status": 200,
+  "body": {
+    "value": 20103,
+    "version": 1,
+    "groupCount": 201,
+    "groups": [
+      {
+        "group": "T-200",
+        "value": 200
+      },
+      {
+        "group": "T-199",
+        "value": 199
+      },
+      {
+        "group": "T-198",
+        "value": 198
+      },
+      {
+        "group": "T-197",
+        "value": 197
+      },
+      {
+        "group": "T-196",
+        "value": 196
+      },
+      {
+        "group": "T-195",
+        "value": 195
+      },
+      {
+        "group": "T-194",
+        "value": 194
+      },
+      {
+        "group": "T-193",
+        "value": 193
+      },
+      {
+        "group": "T-192",
+        "value": 192
+      },
+      {
+        "group": "T-191",
+        "value": 191
+      },
+      {
+        "group": "T-190",
+        "value": 190
+      },
+      {
+        "group": "T-189",
+        "value": 189
+      },
+      {
+        "group": "T-188",
+        "value": 188
+      },
+      {
+        "group": "T-187",
+        "value": 187
+      },
+      {
+        "group": "T-186",
+        "value": 186
+      },
+      {
+        "group": "T-185",
+        "value": 185
+      },
+      {
+        "group": "T-184",
+        "value": 184
+      },
+      {
+        "group": "T-183",
+        "value": 183
+      },
+      {
+        "group": "T-182",
+        "value": 182
+      },
+      {
+        "group": "T-181",
+        "value": 181
+      },
+      {
+        "group": "T-180",
+        "value": 180
+      },
+      {
+        "group": "T-179",
+        "value": 179
+      },
+      {
+        "group": "T-178",
+        "value": 178
+      },
+      {
+        "group": "T-177",
+        "value": 177
+      },
+      {
+        "group": "T-176",
+        "value": 176
+      },
+      {
+        "group": "T-175",
+        "value": 175
+      },
+      {
+        "group": "T-174",
+        "value": 174
+      },
+      {
+        "group": "T-173",
+        "value": 173
+      },
+      {
+        "group": "T-172",
+        "value": 172
+      },
+      {
+        "group": "T-171",
+        "value": 171
+      },
+      {
+        "group": "T-170",
+        "value": 170
+      },
+      {
+        "group": "T-169",
+        "value": 169
+      },
+      {
+        "group": "T-168",
+        "value": 168
+      },
+      {
+        "group": "T-167",
+        "value": 167
+      },
+      {
+        "group": "T-166",
+        "value": 166
+      },
+      {
+        "group": "T-165",
+        "value": 165
+      },
+      {
+        "group": "T-164",
+        "value": 164
+      },
+      {
+        "group": "T-163",
+        "value": 163
+      },
+      {
+        "group": "T-162",
+        "value": 162
+      },
+      {
+        "group": "T-161",
+        "value": 161
+      },
+      {
+        "group": "T-160",
+        "value": 160
+      },
+      {
+        "group": "T-159",
+        "value": 159
+      },
+      {
+        "group": "T-158",
+        "value": 158
+      },
+      {
+        "group": "T-157",
+        "value": 157
+      },
+      {
+        "group": "T-156",
+        "value": 156
+      },
+      {
+        "group": "T-155",
+        "value": 155
+      },
+      {
+        "group": "T-154",
+        "value": 154
+      },
+      {
+        "group": "T-153",
+        "value": 153
+      },
+      {
+        "group": "T-152",
+        "value": 152
+      },
+      {
+        "group": "T-151",
+        "value": 151
+      },
+      {
+        "group": "T-150",
+        "value": 150
+      },
+      {
+        "group": "T-149",
+        "value": 149
+      },
+      {
+        "group": "T-148",
+        "value": 148
+      },
+      {
+        "group": "T-147",
+        "value": 147
+      },
+      {
+        "group": "T-146",
+        "value": 146
+      },
+      {
+        "group": "T-145",
+        "value": 145
+      },
+      {
+        "group": "T-144",
+        "value": 144
+      },
+      {
+        "group": "T-143",
+        "value": 143
+      },
+      {
+        "group": "T-142",
+        "value": 142
+      },
+      {
+        "group": "T-141",
+        "value": 141
+      },
+      {
+        "group": "T-140",
+        "value": 140
+      },
+      {
+        "group": "T-139",
+        "value": 139
+      },
+      {
+        "group": "T-138",
+        "value": 138
+      },
+      {
+        "group": "T-137",
+        "value": 137
+      },
+      {
+        "group": "T-136",
+        "value": 136
+      },
+      {
+        "group": "T-135",
+        "value": 135
+      },
+      {
+        "group": "T-134",
+        "value": 134
+      },
+      {
+        "group": "T-133",
+        "value": 133
+      },
+      {
+        "group": "T-132",
+        "value": 132
+      },
+      {
+        "group": "T-131",
+        "value": 131
+      },
+      {
+        "group": "T-130",
+        "value": 130
+      },
+      {
+        "group": "T-129",
+        "value": 129
+      },
+      {
+        "group": "T-128",
+        "value": 128
+      },
+      {
+        "group": "T-127",
+        "value": 127
+      },
+      {
+        "group": "T-126",
+        "value": 126
+      },
+      {
+        "group": "T-125",
+        "value": 125
+      },
+      {
+        "group": "T-124",
+        "value": 124
+      },
+      {
+        "group": "T-123",
+        "value": 123
+      },
+      {
+        "group": "T-122",
+        "value": 122
+      },
+      {
+        "group": "T-121",
+        "value": 121
+      },
+      {
+        "group": "T-120",
+        "value": 120
+      },
+      {
+        "group": "T-119",
+        "value": 119
+      },
+      {
+        "group": "T-118",
+        "value": 118
+      },
+      {
+        "group": "T-117",
+        "value": 117
+      },
+      {
+        "group": "T-116",
+        "value": 116
+      },
+      {
+        "group": "T-115",
+        "value": 115
+      },
+      {
+        "group": "T-114",
+        "value": 114
+      },
+      {
+        "group": "T-113",
+        "value": 113
+      },
+      {
+        "group": "T-112",
+        "value": 112
+      },
+      {
+        "group": "T-111",
+        "value": 111
+      },
+      {
+        "group": "T-110",
+        "value": 110
+      },
+      {
+        "group": "T-109",
+        "value": 109
+      },
+      {
+        "group": "T-108",
+        "value": 108
+      },
+      {
+        "group": "T-107",
+        "value": 107
+      },
+      {
+        "group": "T-106",
+        "value": 106
+      },
+      {
+        "group": "T-105",
+        "value": 105
+      },
+      {
+        "group": "T-104",
+        "value": 104
+      },
+      {
+        "group": "T-103",
+        "value": 103
+      },
+      {
+        "group": "T-102",
+        "value": 102
+      },
+      {
+        "group": "T-101",
+        "value": 101
+      },
+      {
+        "group": "T-100",
+        "value": 100
+      },
+      {
+        "group": "T-099",
+        "value": 99
+      },
+      {
+        "group": "T-098",
+        "value": 98
+      },
+      {
+        "group": "T-097",
+        "value": 97
+      },
+      {
+        "group": "T-096",
+        "value": 96
+      },
+      {
+        "group": "T-095",
+        "value": 95
+      },
+      {
+        "group": "T-094",
+        "value": 94
+      },
+      {
+        "group": "T-093",
+        "value": 93
+      },
+      {
+        "group": "T-092",
+        "value": 92
+      },
+      {
+        "group": "T-091",
+        "value": 91
+      },
+      {
+        "group": "T-090",
+        "value": 90
+      },
+      {
+        "group": "T-089",
+        "value": 89
+      },
+      {
+        "group": "T-088",
+        "value": 88
+      },
+      {
+        "group": "T-087",
+        "value": 87
+      },
+      {
+        "group": "T-086",
+        "value": 86
+      },
+      {
+        "group": "T-085",
+        "value": 85
+      },
+      {
+        "group": "T-084",
+        "value": 84
+      },
+      {
+        "group": "T-083",
+        "value": 83
+      },
+      {
+        "group": "T-082",
+        "value": 82
+      },
+      {
+        "group": "T-081",
+        "value": 81
+      },
+      {
+        "group": "T-080",
+        "value": 80
+      },
+      {
+        "group": "T-079",
+        "value": 79
+      },
+      {
+        "group": "T-078",
+        "value": 78
+      },
+      {
+        "group": "T-077",
+        "value": 77
+      },
+      {
+        "group": "T-076",
+        "value": 76
+      },
+      {
+        "group": "T-075",
+        "value": 75
+      },
+      {
+        "group": "T-074",
+        "value": 74
+      },
+      {
+        "group": "T-073",
+        "value": 73
+      },
+      {
+        "group": "T-072",
+        "value": 72
+      },
+      {
+        "group": "T-071",
+        "value": 71
+      },
+      {
+        "group": "T-070",
+        "value": 70
+      },
+      {
+        "group": "T-069",
+        "value": 69
+      },
+      {
+        "group": "T-068",
+        "value": 68
+      },
+      {
+        "group": "T-067",
+        "value": 67
+      },
+      {
+        "group": "T-066",
+        "value": 66
+      },
+      {
+        "group": "T-065",
+        "value": 65
+      },
+      {
+        "group": "T-064",
+        "value": 64
+      },
+      {
+        "group": "T-063",
+        "value": 63
+      },
+      {
+        "group": "T-062",
+        "value": 62
+      },
+      {
+        "group": "T-061",
+        "value": 61
+      },
+      {
+        "group": "T-060",
+        "value": 60
+      },
+      {
+        "group": "T-059",
+        "value": 59
+      },
+      {
+        "group": "T-058",
+        "value": 58
+      },
+      {
+        "group": "T-057",
+        "value": 57
+      },
+      {
+        "group": "T-056",
+        "value": 56
+      },
+      {
+        "group": "T-055",
+        "value": 55
+      },
+      {
+        "group": "T-054",
+        "value": 54
+      },
+      {
+        "group": "T-053",
+        "value": 53
+      },
+      {
+        "group": "T-052",
+        "value": 52
+      },
+      {
+        "group": "T-051",
+        "value": 51
+      },
+      {
+        "group": "T-050",
+        "value": 50
+      },
+      {
+        "group": "T-049",
+        "value": 49
+      },
+      {
+        "group": "T-048",
+        "value": 48
+      },
+      {
+        "group": "T-047",
+        "value": 47
+      },
+      {
+        "group": "T-046",
+        "value": 46
+      },
+      {
+        "group": "T-045",
+        "value": 45
+      },
+      {
+        "group": "T-044",
+        "value": 44
+      },
+      {
+        "group": "T-043",
+        "value": 43
+      },
+      {
+        "group": "T-042",
+        "value": 42
+      },
+      {
+        "group": "T-041",
+        "value": 41
+      },
+      {
+        "group": "T-040",
+        "value": 40
+      },
+      {
+        "group": "T-039",
+        "value": 39
+      },
+      {
+        "group": "T-038",
+        "value": 38
+      },
+      {
+        "group": "T-037",
+        "value": 37
+      },
+      {
+        "group": "T-036",
+        "value": 36
+      },
+      {
+        "group": "T-035",
+        "value": 35
+      },
+      {
+        "group": "T-034",
+        "value": 34
+      },
+      {
+        "group": "T-033",
+        "value": 33
+      },
+      {
+        "group": "T-032",
+        "value": 32
+      },
+      {
+        "group": "T-031",
+        "value": 31
+      },
+      {
+        "group": "T-030",
+        "value": 30
+      },
+      {
+        "group": "T-029",
+        "value": 29
+      },
+      {
+        "group": "T-028",
+        "value": 28
+      },
+      {
+        "group": "T-027",
+        "value": 27
+      },
+      {
+        "group": "T-026",
+        "value": 26
+      },
+      {
+        "group": "T-025",
+        "value": 25
+      },
+      {
+        "group": "T-024",
+        "value": 24
+      },
+      {
+        "group": "T-023",
+        "value": 23
+      },
+      {
+        "group": "T-022",
+        "value": 22
+      },
+      {
+        "group": "T-021",
+        "value": 21
+      },
+      {
+        "group": "T-020",
+        "value": 20
+      },
+      {
+        "group": "T-019",
+        "value": 19
+      },
+      {
+        "group": "T-018",
+        "value": 18
+      },
+      {
+        "group": "T-017",
+        "value": 17
+      },
+      {
+        "group": "T-016",
+        "value": 16
+      },
+      {
+        "group": "T-015",
+        "value": 15
+      },
+      {
+        "group": "T-014",
+        "value": 14
+      },
+      {
+        "group": "T-013",
+        "value": 13
+      },
+      {
+        "group": "T-012",
+        "value": 12
+      },
+      {
+        "group": "T-011",
+        "value": 11
+      },
+      {
+        "group": "T-010",
+        "value": 10
+      },
+      {
+        "group": "T-009",
+        "value": 9
+      },
+      {
+        "group": "T-008",
+        "value": 8
+      },
+      {
+        "group": "T-007",
+        "value": 7
+      },
+      {
+        "group": "T-006",
+        "value": 6
+      },
+      {
+        "group": "T-005",
+        "value": 5
+      },
+      {
+        "group": "T-004",
+        "value": 4
+      },
+      {
+        "group": "T-003",
+        "value": 3
+      },
+      {
+        "group": "T-002",
+        "value": 2
+      },
+      {
+        "group": "T-001",
+        "value": 1
+      }
+    ]
+  }
+}

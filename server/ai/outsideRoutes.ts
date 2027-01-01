@@ -145,13 +145,13 @@ export const outsideRoutes = (ctx: Context) => {
     registrar.opened(mine?.database ?? shared!.database, mine?.me.id ?? null, '/api/v1')
     if (mine) return personal(mine)
     // 這種金鑰不屬於任何人，所以沒有個人的設定，也只能查。
-    const { pool: target, schema, database, key } = shared!
+    const { pool: target, schema, database, key, until } = shared!
     const read: Caller['read'] = async (run) => {
         const cat = counted(forMe(await Catalog.load(target, schema, metaOf(pool, database, '0', key)), '0'), database, null)
         // 金鑰不是某個人，所以不給同事的 email。
         return handing(database, 'read', key)({ db: target, cat, link: rowLink(database), care: async (t) => ({ ...await careOf(pool, target, cat, t, { database, user: '0' }), who: null }), report: (input) => spots.report(database, key, cat, input), audience: async (asked) => { await spots.listed(database, key); return audienceOf(target, cat, await databases.readers(database), async (user) => (await databases.connect(database, user)).pool, asked) } }, run)
       }
-    return { can: { write: false, create: false, history: false, tell: false }, personal: false, measures: deskAt(database, null, read), read, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, reshape: refused, remove: refused, rescue: refused, share: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) } }
+    return { can: { write: false, create: false, history: false, tell: false }, personal: false, ...(until && { keyExpires: new Date(until).toISOString() }), measures: deskAt(database, null, read), read, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, reshape: refused, remove: refused, rescue: refused, share: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) } }
   }
 
   const deskAt = (database: string, user: string | null, read: Caller['read']) => deskFor(measures, { database, user, read, link: (id) => `${home}#${encodeURIComponent(database)}?measure=${id}`,
