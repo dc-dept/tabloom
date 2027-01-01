@@ -1,6 +1,6 @@
 import net from 'node:net'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { createPool, isPooled, prepare, transaction } from '../server/db.ts'
+import { alwaysAsked, createPool, isPooled, prepare, transaction } from '../server/db.ts'
 import { explainConnectError } from '../server/errors.ts'
 import { createApp } from '../server/app.ts'
 
@@ -82,4 +82,21 @@ test('停用的資料庫只能讀：直接連線與經過連線池都由 Postgre
   }
   // 共用同一條連線的別人不受影響。
   await transaction(pool, (tx) => tx.query(`update ${SCHEMA}.t set 名稱 = 名稱 where id = 1`))
+})
+
+test('替誰問的：直接連線寫在連線上，經過連線池寫在每個交易，共用那條連線的別人看不到', async () => {
+  const WHO = `select current_setting('tabloom.me', true) as me`
+  for (const from of [TEST_URL, through.href]) {
+    const hers = alwaysAsked(createPool({ connectionString: from, max: 1, onConnect: async (c) => { await prepare(c, false, `o'amy@example.com`) } }))
+    try {
+      expect((await hers.query(WHO)).rows).toEqual([{ me: `o'amy@example.com` }])
+      expect(await transaction(hers, async (tx) => (await tx.query(WHO)).rows)).toEqual([{ me: `o'amy@example.com` }])
+      // 查詢有錯之後，同一條連線仍然能用。
+      await expect(hers.query('select 1/0')).rejects.toMatchObject({ code: '22012' })
+      expect((await hers.query(`select $1::text as x`, ['a'])).rows).toEqual([{ x: 'a' }])
+      const bare = await hers.connect()
+      expect((await bare.query(WHO)).rows[0].me || null).toBe(from === TEST_URL ? `o'amy@example.com` : null)
+      bare.release()
+    } finally { await hers.end() }
+  }
 })

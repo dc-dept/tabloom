@@ -82,7 +82,7 @@ export function DeliveryDialog({ what, name, owner, tiles = [], onClose, onDone 
         {!owner && info?.channels.length === 0 && <Hint>還沒有頻道可以挑，請管理者先加一個。</Hint>}
         {adding && info && <NewChannel onAdded={(c) => { setInfo({ ...info, channels: [...info.channels, c] }); setAdding(false); setAdded(c.id); set({ channel: c.id }) }} />}
         {channel !== null && channel === added && <Hint className="notice" role="status">已經送了一則過去，請到 Teams 看看有沒有收到。</Hint>}
-        {channel !== null && <Hint>頻道裡的每個人都看得到，沒有 tabloom 帳號的人也一樣。內容用你的權限產生。
+        {channel !== null && <Hint>頻道裡的每個人都看得到，沒有 tabloom 帳號的人也一樣。{preview?.everyone ? '裡面只有全公司看得到的內容。' : '內容用你的權限產生。'}
           {' '}{owner && <ManageChannel key={channel} channel={info!.channels.find((c) => c.id === channel) ?? { id: channel, name: '' }} onRenamed={(name) => setInfo({ ...info!, channels: info!.channels.map((c) => (c.id === channel ? { ...c, name } : c)) })} onGone={() => { setInfo({ ...info!, channels: info!.channels.filter((c) => c.id !== channel) }); set({ channel: null }) }} />}</Hint>}
         {info?.mail ? (
           <div className="delivery-people">
@@ -95,7 +95,6 @@ export function DeliveryDialog({ what, name, owner, tiles = [], onClose, onDone 
           <div className="teams-preview" aria-label="會送出的內容">
             <p className="hint">會送出的內容</p>
             {preview ? <><strong>{preview.title}</strong><ul>{preview.lines.map((l, i) => <li key={i}>{l}</li>)}</ul></> : <p>{weekly ? '上週沒有變化。沒有變化的那一週不會送。' : '這份報告還是空的。'}</p>}
-            {preview?.everyone && <Hint>頻道裡只會出現全公司看得到的內容。</Hint>}
           </div>
         )}
         {(failed || save.error || stop.error) && <p className="error" role="alert">{failed || save.error || stop.error}</p>}

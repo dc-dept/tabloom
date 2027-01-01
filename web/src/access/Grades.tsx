@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { GradeAsk, GradeAsks, Graded, Level } from '../../../shared/access/grades.ts'
 import type { WhySees } from '../../../shared/access/why.ts'
 import { Eye } from '../account/SeenAs.tsx'
@@ -33,7 +33,7 @@ export function GradePicks({ grades: { asks, now, pick } }: { grades: ReturnType
       <ul className="who-sees">
         {asks.fields.map((f) => (
           <li key={f.name}>
-            <span className="grade-name"><strong className="ellipsis">{f.name}</strong><span className="hint">{f.why}{f.look && '，公開前請看一下內容'}</span></span>
+            <span className="grade-name"><strong className="ellipsis">{f.name}</strong><span className="hint">{f.why}</span></span>
             <span className="see-ways" role="group" aria-label={`別人看不看得到「${f.name}」`}>
               {f.ways.map((w) => <button type="button" key={w} data-as={EYE[w]} aria-pressed={now(f) === w} onClick={() => pick(f.name, w)}><Eye as={EYE[w]} />{SAYS[w]}</button>)}
             </span>
@@ -105,6 +105,9 @@ const SEES: Record<WhySees['sees'], string> = { all: '看得到全部', part: '�
 /** 有人說看不到：打他的 email，照實際判斷的順序說出是哪一條。 */
 export function WhyNot({ table }: { table: string }) {
   const api = useApi(), [who, setWho] = useState(''), [found, setFound] = useState<WhySees | null>(null)
+  // 答案在最下面，手機上剛好在看得到的範圍外。
+  const answer = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (found) answer.current?.scrollIntoView({ block: 'nearest' }) }, [found])
   const ask = useAction(async () => { setFound(null); setFound(await api.whySees(table, who.trim())) }, () => {})
   return (
     <form className="grade-ask why-not" onSubmit={(e) => { e.preventDefault(); ask.run() }}>
@@ -113,7 +116,7 @@ export function WhyNot({ table }: { table: string }) {
       </label>
       {ask.error && <p className="error" role="alert">{ask.error}</p>}
       {found && (
-        <div className="why-found" role="status" data-sees={found.sees}>
+        <div className="why-found" ref={answer} role="status" data-sees={found.sees}>
           <strong>{found.who}：{SEES[found.sees]}</strong>
           {found.lines.map((l) => <p key={l}>{l}</p>)}
           {found.fix && <p className="hint">{found.fix}</p>}

@@ -361,6 +361,16 @@ test('分享給全公司的資料庫，送到頻道的只含全公司看得到�
     const open = await remind('訂單')
     expect((await teams(open)).status).toBe(200)
     expect((await ok('GET', at('views', open, 'teams'))).preview.everyone).toBe(true)
+    // 條件用到收起來的欄位：少了條件的數字會多算，所以不列、不送，要說原因；名稱收起來的也不說成沒有填。
+    const of = async (name: string, config: object) => (await ok('POST', at('tables', '訂單', 'views'), { name, kind: 'grid', config: { ...EMPTY, ...config } })).id as string
+    const king = { filters: [{ field: '業務', op: 'is', value: '小王' }] }, only = await of('小王接的', king), nudge = await of('小王的提醒', { ...king, remind: true })
+    const page = (await ok('POST', at('tables', '訂單', 'views'), { name: '業務報告', kind: 'overview', config: { ...EMPTY, tiles: [{ table: '訂單', view: only }, { table: '訂單', title: '全部幾張' }] } })).id
+    const lines = async () => (await ok('POST', at('deliveries', page, 'preview'), { span: null, detail: false, channel: channel.id, timeZone: 'Asia/Taipei' })).preview.lines as string[]
+    expect(await lines()).toEqual(['小王接的　2 筆', '全部幾張　4 筆'])
+    await ok('PUT', at('tables', '訂單', 'grades'), { levels: { 業務: 'hide', 名稱: 'mask' } })
+    expect(await lines()).toEqual(['注意：有些數字用到收件的人看不到的欄位，沒有列出來', '全部幾張　4 筆'])
+    expect((await teams(nudge)).body.error).toContain('條件用到全公司看不到的欄位')
+    expect((await ok('GET', at('views', open, 'teams'))).preview.lines[0]).toMatch(/^名稱沒有公開/)
   } finally {
     const { rows: [s] } = await pool.query(`select id::text from tabloom.shares where group_id = $1`, [whole])
     await ok('DELETE', at('groups', s.id))

@@ -116,7 +116,7 @@ function gradeOne(about: About, near: boolean, field: GradeField, policy: GradeP
   // 沒有管的那一類也不必提醒。
   if (found && policy.topics.includes(found.topic)) return { level: TOPICS[found.topic].level, ...found }
   const text = kind === 'longtext' || kind === 'text' && /備註|說明|摘要|重點|內容|紀錄|談了|聊了|note|remark|memo/i.test(name)
-  if (text && (near || samples.some(mentions))) return { level: 'open', topic: null, why: '這種文字裡可能寫到客戶，系統看不出來，請看一下', look: true }
+  if (text && (near || samples.some(mentions))) return { level: 'open', topic: null, why: '這種文字裡可能寫到客戶，系統看不出來，公開前請看一下內容', look: true }
   return { level: 'open', topic: null, why: '看不出有敏感的內容' }
 }
 
