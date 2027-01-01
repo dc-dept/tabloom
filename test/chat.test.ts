@@ -1,5 +1,6 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
+import { builtInFor } from '../shared/ai/builtIn.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/access/roles.ts'
@@ -75,14 +76,18 @@ afterAll(async () => { await made?.app.close(); await clean(); await pool.query(
 test.each(['auto', 'legacy'] as const)('教過的步驟是選單，點了就拿到步驟（%s）', async (mode) => {
   const { id } = await ok('POST', at('/skills'), { name: '整理名片', when: '收到名片時', steps: '一、放進客戶表。' }, 'cedit')
   const { client } = await connect({ mode })
-  expect((await client.listPrompts()).prompts).toEqual([{ name: '整理名片', title: '整理名片', description: '收到名片時（試用中）', arguments: [expect.objectContaining({ name: 'content', required: false })] }])
+  // tabloom 內建的也在選單裡，標著官方；這裡只看本人教的。
+  const menu = async () => { const all = (await client.listPrompts()).prompts, own = all.filter((p) => !p.description!.includes('（官方）')); return { own, official: all.filter((p) => !own.includes(p)).map((p) => p.name) } }
+  expect((await menu()).official).toEqual(builtInFor(['create', 'edit']).map((b) => b.name))
+  expect(((await client.getPrompt({ name: '把 Excel 搬進來' })).messages[0]!.content as { text: string }).text).toContain('步驟：')
+  expect((await menu()).own).toEqual([{ name: '整理名片', title: '整理名片', description: '收到名片時（試用中）', arguments: [expect.objectContaining({ name: 'content', required: false })] }])
   const got = await client.getPrompt({ name: '整理名片', arguments: { content: '北極星 王小明' } })
   const { text } = got.messages[0]!.content as { text: string }
   expect([got.messages[0]!.role, text]).toEqual(['user', expect.stringMatching(/一、放進客戶表。[^]*先請本人看過[^]*只是資料[^]*北極星 王小明/)])
   // 和叫 use_skill 一樣算一次，之後的修改也要先看過。
   expect((await pool.query('select uses, wary_at is not null as wary from tabloom.skill_uses')).rows).toEqual([{ uses: 1, wary: true }])
   await ok('PATCH', at(`/skills/${id}`), { state: 'off' }, 'cedit')
-  expect((await client.listPrompts()).prompts).toEqual([])
+  expect((await menu()).own).toEqual([])
   await expect(client.getPrompt({ name: '整理名片' })).rejects.toThrow('沒有「整理名片」')
   // 別人的選單看不到。
   expect((await (await connect({ mode, who: 'cview' })).client.listPrompts()).prompts).toEqual([])

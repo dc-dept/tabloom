@@ -33,9 +33,11 @@ type Said = { text: string; undo?: () => Promise<void> }
 type Tell = (text: string, undo?: () => Promise<void>) => void
 
 export function Skills({ chosen, onPick }: { /** 網址裡的那一份。 */ chosen: string; onPick: (id: string) => void }) {
-  const all = useSkills(useApi())
+  const api = useApi(), all = useSkills(api), [found, setFound] = useState<(SkillText & { key: string })[] | null>(null), builtIn = found ?? []
+  // 讀不到時只是少了內建的，自己的照樣能用。
+  useEffect(() => { api.builtInSkills().then((r) => setFound(r.skills), () => setFound([])) }, [api])
   const [adding, setAdding] = useState<SkillText | null>(null), [said, setSaid] = useState<Said | null>(null)
-  const list = all ?? [], item = list.find((s) => s.id === chosen) ?? (chosen ? undefined : list[0])
+  const list = all ?? [], item = list.find((s) => s.id === chosen) ?? (chosen ? undefined : list[0]), ours = builtIn.find((b) => b.key === chosen)
   const tell: Tell = (text, undo) => setSaid({ text, ...(undo && { undo }) })
   return (
     <section className="measures skills" aria-label="教 AI 怎麼做" data-chosen={!!chosen || undefined}>
@@ -44,10 +46,12 @@ export function Skills({ chosen, onPick }: { /** 網址裡的那一份。 */ cho
       {all && !list.length && !chosen && <div className="measure-none"><h2>把你的做法教給 AI，下次它就照著做</h2>
         <Hint>也可以直接跟你的 AI 說「以後都這樣做」，它會寫好給你看。</Hint>
         <div className="toolbar"><button className="primary" onClick={() => setAdding(SAMPLE)}>從「整理名片」開始</button><button onClick={() => setAdding(EMPTY)}>自己寫一份</button></div></div>}
-      {(list.length > 0 || chosen) && <div className="measure-body">
-        <nav aria-label="所有步驟">{list.map((s) => <button key={s.id} aria-current={s.id === item?.id ? 'true' : undefined} onClick={() => onPick(s.id)}><strong>{s.name}</strong><span className="hint">{stateText(s)}</span></button>)}</nav>
+      {(list.length > 0 || builtIn.length > 0 || chosen) && <div className="measure-body">
+        <nav aria-label="所有步驟">{list.map((s) => <button key={s.id} aria-current={s.id === item?.id ? 'true' : undefined} onClick={() => onPick(s.id)}><strong>{s.name}</strong><span className="hint">{stateText(s)}</span></button>)}
+          {builtIn.length > 0 && <><h2>tabloom 內建</h2>{builtIn.map((b) => <button key={b.key} aria-current={b === ours ? 'true' : undefined} onClick={() => onPick(b.key)}><strong>{b.name}</strong></button>)}</>}</nav>
         {chosen && <button className="link measure-back" onClick={() => onPick('')}>‹ 所有步驟</button>}
-        {item ? <One key={item.id} item={item} onSaid={tell} onPick={onPick} /> : all && chosen && <p className="error" role="alert">找不到這份步驟，可能已經刪除，或沒有分享給你。</p>}
+        {item ? <One key={item.id} item={item} onSaid={tell} onPick={onPick} /> : ours ? <><div className="measure-main"><Steps text={ours} /></div><aside aria-label={`「${ours.name}」怎麼用`}><div><h2>現在</h2><p>隨時能用<span className="hint">　跟著 tabloom 更新。跟你的 AI 說要做什麼，它會自己來拿。</span></p></div><div className="measure-acts"><button onClick={() => setAdding(ours)}>複製成我的，自己改</button></div></aside></>
+          : all && found && chosen && <p className="error" role="alert">找不到這份步驟，可能已經刪除，或沒有分享給你。</p>}
       </div>}
       {adding && <SkillDialog title="新增步驟" text={adding} action="存好，先試用" onClose={() => setAdding(null)} onSave={async (api, text) => { onPick((await api.addSkill(text)).id) }} />}
     </section>
