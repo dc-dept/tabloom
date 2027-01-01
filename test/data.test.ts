@@ -370,7 +370,7 @@ test('OpenAPI 說明不需要金鑰，也不透露有哪些表格', async () => 
   const { status, body } = await call('GET', '/api/v1/openapi.json', undefined, {})
   expect(status).toBe(200)
   expect(body.servers).toEqual([{ url: 'http://localhost:3000/api/v1' }])
-  expect(Object.keys(body.paths)).toEqual(['/tables', '/tables/{table}/query', '/tables/{table}/rows/{id}', '/answers/check'])
+  expect(Object.keys(body.paths)).toEqual(['/tables', '/tables/{table}/query', '/tables/{table}/rows/{id}', '/measures', '/measures/work', '/answers/check'])
   expect(JSON.stringify(body)).not.toContain('訂單')
   // 有些平台不接受好幾種 type 與自由取名的參數。
   const { requestBody } = body.paths['/tables/{table}/query'].post
@@ -399,7 +399,7 @@ test.each(['auto', 'legacy'] as const)('AI 助理用 MCP 連線（%s）', async 
   const { client, sent } = await connect(await newKey('訂單', '客戶'), mode)
   expect(sent[0]).toBe(mode === 'auto' ? 'server/discover' : 'initialize')
   expect(sent.includes('initialize')).toBe(mode === 'legacy')
-  expect((await client.listTools()).tools.map((t) => [t.name, t.annotations?.readOnlyHint])).toEqual([['list_tables', true], ['query_table', true], ['get_row', true], ['check_answer', true]])
+  expect((await client.listTools()).tools.map((t) => [t.name, t.annotations?.readOnlyHint])).toEqual([['list_tables', true], ['query_table', true], ['get_row', true], ['check_answer', true], ['list_measures', true], ['work_measure', true]])
 
   const found = await client.callTool({ name: 'query_table', arguments: { table: '訂單', filters: [{ field: '數量', op: 'lt', value: 10 }], fields: ['品名'] } })
   expect(found.structuredContent).toMatchObject({ total: 1, rows: [{ id: '1', values: { 品名: '螢幕' } }] })

@@ -48,9 +48,10 @@ import { ReportCount } from './care/Reports.tsx'
 import { FilledForms, GuestForm } from './view/FormView.tsx'
 import { MyEmail } from './view/marks.ts'
 import { useCards, usePhone } from './ui/phone.ts'
+import { Measures } from './measure/Measures.tsx'
 import { ArrivedNotice } from './care/Missing.tsx'
 import { Integrations, useLinkDuties } from './ai/Integrations.tsx'
-import { bomHref, findHref, linksHref, todoHref, go, lastDatabase, linkTo, PLATFORM, rememberDatabase, tableHref, useLastViews, usePlace, stageHref, togetherHref } from './ui/place.ts'
+import { bomHref, findHref, linksHref, measureHref, todoHref, go, lastDatabase, linkTo, PLATFORM, rememberDatabase, tableHref, useLastViews, usePlace, stageHref, togetherHref } from './ui/place.ts'
 import { At, PictureViewer } from './row/pictures.tsx'
 import { PasteView } from './import/PasteView.tsx'
 import { linksOf } from './table/diagram.ts'
@@ -145,7 +146,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const place = usePlace()
   /** 正在看不屬於某張表的畫面。 */
   const overall = me.admin && place.db === PLATFORM
-  const away = overall || place.find !== undefined || place.todo !== undefined || place.links !== undefined || place.together !== undefined || !!place.bom
+  const away = overall || place.find !== undefined || place.todo !== undefined || place.links !== undefined || place.measure !== undefined || place.together !== undefined || !!place.bom
   const [databases, setDatabases] = useState<Database[] | null>(null)
   const [error, setError] = useState('')
   const [inviting, setInviting] = useState<InviteStart>()
@@ -350,7 +351,9 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   // 沒送到其他系統的，不說的話管理者不會知道。
   const unsent = useShared(database?.owner ? api : null, 'unsent', (a) => a.unsent())
   const [resending, setResending] = useState<Unsent | null>(null)
-  const asks = useMemo(() => [...unsent.map((u) => ({ key: `unsent ${u.id}`, text: `「${u.name}」有 ${u.count.toLocaleString()} 筆沒有送到其他系統`, count: 1, ...(u.error && { title: u.error }), open: () => { setListOpen(false); setResending(u) } })), ...handoff.duties, ...drafts.map((d) => ({ key: `draft ${d.table}`, text: `草稿「${d.table}」`, count: 1, title: `放了 ${d.days} 天，要${d.mine ? '給大家用' : '留著'}嗎？`, open: () => { setListOpen(false); location.hash = stageHref(id!, d.table) } }))], [unsent, handoff.duties, drafts, id])
+  // 有人提出修改、說數字不對，或算法用到的欄位不在了。
+  const measured = useShared(current?.tables.length ? api : null, 'measures', async (a) => [await a.measures()])[0]?.measures
+  const asks = useMemo(() => [...(measured ?? []).filter((m) => m.todo).map((m) => ({ key: `measure ${m.id}`, text: m.n ? `「${m.name}」的算法有 ${m.todo} 件等你決定` : `AI 準備好「${m.name}」的算法，等你確認`, count: m.todo, open: () => startMeasures(m.id) })), ...unsent.map((u) => ({ key: `unsent ${u.id}`, text: `「${u.name}」有 ${u.count.toLocaleString()} 筆沒有送到其他系統`, count: 1, ...(u.error && { title: u.error }), open: () => { setListOpen(false); setResending(u) } })), ...handoff.duties, ...drafts.map((d) => ({ key: `draft ${d.table}`, text: `草稿「${d.table}」`, count: 1, title: `放了 ${d.days} 天，要${d.mine ? '給大家用' : '留著'}嗎？`, open: () => { setListOpen(false); location.hash = stageHref(id!, d.table) } }))], [measured, unsent, handoff.duties, drafts, id])
   const duties = useMemo(() => [...asks, ...linkDuties, ...programs, ...others], [asks, linkDuties, programs, others])
   const finding = place.find !== undefined && !!current?.tables.length && !greeting && !pasting && !asking && !relating
   const keeps = !!current?.tables.some((t) => t.can.update)
@@ -358,6 +361,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const busy = !!current?.tables.length || duties.length > 0
   const doing = place.todo !== undefined && !!current && !greeting && !pasting && !asking && !relating
   const linking = place.links !== undefined && !!current && !greeting && !pasting && !asking && !relating
+  const measuring = place.measure !== undefined && !!current && !greeting && !pasting && !asking && !relating
   const together = place.together !== undefined && !greeting && !pasting && !asking && !relating ? listed.find((t) => t.name === place.together) : undefined
   const structure = place.bom && !greeting && !pasting && !asking && !relating ? bomsOf(listed, place.table).find((b) => b.table.name === place.bom!.by) : undefined
   const { week, sawWeek } = useWeek(id && keeps ? api : null, id)
@@ -366,8 +370,9 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const startPlatform = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); go(PLATFORM) }
   const startTodo = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); location.hash = todoHref(id!) }
   const startLinks = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); location.hash = linksHref(id!) }
+  const startMeasures = (m = '') => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); location.hash = measureHref(id!, m) }
   useEffect(() => { if (greeting) setListOpen(false) }, [greeting])
-  useUsage(overall ? 'platform' : !current ? null : pasting ? 'paste' : asking ? 'ask' : relating ? 'relations' : finding ? 'find' : doing ? 'todo' : linking ? 'links' : together ? 'together' : structure ? 'bom' : greeting ? 'welcome' : homing ? 'home' : table ? view?.kind ?? 'grid' : null)
+  useUsage(overall ? 'platform' : !current ? null : pasting ? 'paste' : asking ? 'ask' : relating ? 'relations' : finding ? 'find' : doing ? 'todo' : linking ? 'links' : measuring ? 'measures' : together ? 'together' : structure ? 'bom' : greeting ? 'welcome' : homing ? 'home' : table ? view?.kind ?? 'grid' : null)
   const choose = (m: Modal) => { setMenu(false); setModal(m) }
 
   const phone = usePhone(), showsCards = useCards()
@@ -416,7 +421,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const tourAt = useRef<TourAt | null>(null)
   // 從連結來看某一筆、某個畫面的人，先讓他把事情做完；之後回到首頁才帶。
   const [fetched] = useState(() => !!place.view || place.row !== undefined || place.answer !== undefined || away || !!place.ai)
-  const seeing = !!table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !linking && place.together === undefined && !place.bom
+  const seeing = !!table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !linking && !measuring && place.together === undefined && !place.bom
   /** 導讀換畫面時不另外留紀錄，按一次「上一頁」就回到原本的地方。 */
   const jump = (hash: string) => { history.replaceState({ tour: true }, '', hash || '#'); dispatchEvent(new HashChangeEvent('hashchange')) }
   const guideOn = (name: string | undefined): Who | null => {
@@ -539,10 +544,11 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             {(busy || doing) && <button className="find-button" data-guide="todo" aria-current={doing ? 'page' : undefined} title="通知、到期、漏填和可能打錯的，所有表格一次看完" onClick={startTodo}><BarIcon kind="todo" />要處理的{week !== null && !doing && <NewsDot says="上週整理好了" />}<ReportCount key={id} duties={duties} /></button>}
             {!!current?.tables.length && <button className="find-button" data-guide="find" aria-current={finding ? 'page' : undefined} title="在你看得到的每一張表裡找（Ctrl+K）" onClick={() => startFind()}><BarIcon kind="find" />找所有表格</button>}
             {!EXPERT && !!current?.tables.length && <button className="find-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}><BarIcon kind="ask" />問問看</button>}
+            {!!current?.tables.length && <button className="find-button" aria-current={measuring ? 'page' : undefined} title="準時完成率這類大家共用的數字怎麼算" onClick={() => startMeasures()}><BarIcon kind="measure" />數字的算法</button>}
             {!!current?.tables.length && <SidePins key={id} db={id!} tables={current.tables} onGo={() => setListOpen(false)} />}
             {!!current?.tables.length && <div className="side-head"><h2>表格</h2>{linksOf(current.tables).length > 0 && <button className="link" title="一張圖看哪些表連在一起；清單上用線括起來的也是" aria-current={relating ? 'page' : undefined} onClick={() => startMap(true)}>看關係圖</button>}</div>}
             {current && <SideTables key={`tables ${id}`} contents={current} reload={reload} onMap={startMap} together={together?.name ?? null} onTogether={(name) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); location.hash = togetherHref(id!, name) }} structure={structure?.table.name ?? null} onStructure={(b) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); location.hash = bomHref(id!, b.parts.name, b.table.name) }} onMoved={(to) => go(id, to, to && place.view)}
-              current={table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !linking && !together && !place.bom && !overall ? table.name : null}
+              current={table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !linking && !measuring && !together && !place.bom && !overall ? table.name : null}
               onOpen={(t) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }} />}
             {adder}
             {!!current?.tables.length && <button className="find-button" title="傳過的檔案與圖片：找內容、下載、放進表格" onClick={() => { setListOpen(false); setModal('files') }}><BarIcon kind="file" />檔案</button>}
@@ -637,6 +643,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           {place.together !== undefined && current && !together && !greeting && !pasting && !asking && !relating && <p className="error" role="alert">這張表已經改名、刪除，或是你沒有權限看。</p>}
           {doing && <Todo outcome={outcome} duties={duties} quiet={stopped} waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={listed} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
           {linking && <Integrations key={`${id} links`} at={place.links!} database={database!} tables={listed} />}
+          {measuring && <Measures key={`measures ${id}`} tables={listed} chosen={place.measure!} onPick={(m) => startMeasures(m)} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => { setPicked(null); setModal('import') }} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }} onPractice={practice && !practicing ? openPractice : undefined}
             onSkip={listed.length ? () => go(id, listed[0]!.name) : null} />}
           <WhoSees db={id!} owner={!!database?.owner} table={table} onInvite={() => { setInviting(undefined); setModal('members') }}>
@@ -652,7 +659,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         </main>
         {(!!databases?.length || (me.admin && databases)) && <nav className="bottombar" aria-label="主要的地方">
           {homely && <button aria-current={homing && !listOpen ? 'page' : undefined} onClick={startHome}><BarIcon kind="home" />首頁{!homing && !listOpen && <ReportCount duties={duties} />}</button>}
-          {nearby.map((t) => <button key={t.name} aria-current={t === table && !together && !place.bom && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !linking && !overall && !listOpen ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}><BarIcon kind={barIconOf(t.name)} /><span className="ellipsis">{t.name}</span></button>)}
+          {nearby.map((t) => <button key={t.name} aria-current={t === table && !together && !place.bom && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !linking && !measuring && !overall && !listOpen ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}><BarIcon kind={barIconOf(t.name)} /><span className="ellipsis">{t.name}</span></button>)}
           <button aria-current={listOpen ? 'page' : undefined} onClick={() => { setListOpen(!listOpen); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelectorAll('.sidebar, .side-scroll').forEach((e) => e.scrollTo(0, 0))) }}><BarIcon kind="list" />{databases?.length ? '所有表格' : '選單'}</button>
         </nav>}
         <AutomatedNote key={`a${id}`} db={id ?? ''} />

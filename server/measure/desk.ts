@@ -1,0 +1,95 @@
+import type { Content, MeasureItem } from '../../shared/measure/api.ts'
+import type { Condition, Piece, Recipe, Scope } from '../../shared/measure/recipe.ts'
+import { piecesIn } from '../../shared/measure/recipe.ts'
+import { leftText, spanOf, valueOf } from '../../shared/measure/say.ts'
+import type { Access, Every, FilterOp } from '../../shared/types.ts'
+import { isDate, toNumber, sourcesOf, type Reader } from '../ai/data.ts'
+import { shift } from '../ask/askWords.ts'
+import { UserError } from '../errors.ts'
+import { canSee, checkRecipe, onlyText, recipeText, work } from './work.ts'
+import { sameName, type At, type Measures } from './store.ts'
+
+// 給 AI 與其他系統用的算法：和網頁同一份，用同一個功能算，照金鑰看得到的範圍。
+
+const ZONE = 'Asia/Taipei'
+type Value = string | number | boolean
+interface Asked { field: string; op: FilterOp; value?: Value }
+type AskedPiece = Omit<Piece, 'filters' | 'match'> & { filters?: Asked[]; match?: Piece['match'] }
+export interface MeasureInput { name?: string; /** 沒有共用的算法時，這次要怎麼算。 */ recipe?: NonNullable<MeasureTell['recipe']>; from?: string; to?: string; filters?: Asked[]; by?: { field?: string; every?: Every } }
+export interface MeasureTell {
+  do: 'new' | 'change' | 'wrong' | 'word'; name: string
+  recipe?: { first: AskedPiece; then?: { op: 'minus' | 'over'; piece: AskedPiece }; percent?: boolean }
+  unit?: string; note?: string; also?: string[]; why?: string
+  from?: string; to?: string; filters?: Asked[]; expected?: string | number; word?: string
+}
+export interface Desk { list: () => Promise<object>; work: (input: MeasureInput) => Promise<object>; tell: (input: MeasureTell) => Promise<object> }
+export interface Who { database: string; /** 共用的金鑰是 null。 */ user: string | null; manager: () => Promise<boolean>; access: () => Promise<Access | null>; link: (id: string) => string; read: <T>(run: (reader: Reader) => Promise<T>) => Promise<T> }
+
+const conditions = (filters: Asked[] = []): Condition[] => filters.map(({ field, op, value }) => ({ field, op, ...(value !== undefined && { value: String(value) }) }))
+const pieceOf = ({ filters, match = 'all', ...p }: AskedPiece): Piece => ({ ...p, match, filters: conditions(filters) })
+const recipeOf = ({ first, then, percent }: NonNullable<MeasureTell['recipe']>): Recipe => ({ first: pieceOf(first), ...(then && { then: { op: then.op, piece: pieceOf(then.piece) } }), ...(percent && { percent: true as const }) })
+function scopeOf({ from, to, filters, by }: Omit<MeasureInput, 'name' | 'recipe'>): Scope {
+  for (const d of [from, to]) if (d !== undefined && !isDate(d)) throw new UserError(`「${d}」不是正確的日期，請寫成 YYYY-MM-DD。`)
+  if (by && (by.field === undefined) === (by.every === undefined)) throw new UserError('by 只寫一種：field 是依欄位分，every 是依時間分。')
+  return { ...(from !== undefined && { from }), ...(to !== undefined && { until: shift(to, 1) }), ...(filters?.length && { filters: conditions(filters) }), ...(by && { by: by.every !== undefined ? { every: by.every } : { field: by.field! } }) }
+}
+
+export function deskFor(measures: Measures, who: Who): Desk {
+  const clock = () => ({ today: new Intl.DateTimeFormat('sv', { timeZone: ZONE }).format(), timeZone: ZONE })
+  const as = <T>(run: (at: At, reader: Reader) => Promise<T>) => who.read(async (reader) => run({ database: who.database, user: who.user ?? '0', db: reader.db, cat: reader.cat, access: who.user === null ? 'view' : await who.access(), manager: who.user !== null && await who.manager() }, reader))
+  const pick = async (at: At, name: string) => {
+    const { measures: all, words } = await measures.list(at), known = all.filter((m) => m.n && !m.broken)
+    const shared = known.find((m) => [m.name, ...m.also].some((n) => sameName(n, name))), own = shared ? undefined : words.find((w) => w.sure && sameName(w.word, name))
+    const m = shared ?? known.find((x) => x.id === own?.measure)
+    if (!m) throw new UserError(`沒有「${name}」這個算法，或它用到沒有開放給你看的資料。${known.length ? `有的是：${known.slice(0, 50).map((x) => x.name).join('、')}。` : '現在沒有可以用的算法。'}`, 404)
+    return { m, filters: own?.filters ?? [], own }
+  }
+  const described = (m: MeasureItem) => ({ name: m.name, ...(m.also.length && { alsoCalled: m.also }), how: m.text, recipe: m.recipe, ...(m.note && { note: m.note }), ...(m.unit && { unit: m.unit }), version: m.n, since: m.at, ...(who.user !== null && m.owner && { owner: m.owner }), ...(m.waiting && { changing: '有人提出修改，還沒有決定；現在照原本的算' }), link: who.link(m.id) })
+  return {
+    list: () => as(async (at) => {
+      const { measures: all, words } = await measures.list(at), known = all.filter((m) => m.n && !m.broken)
+      return { measures: known.map(described), ...(words.length && { myWords: words.filter((w) => w.sure).map((w) => ({ word: w.word, means: known.find((m) => m.id === w.measure)?.name, ...(w.filters.length && { filters: w.filters }) })) }), ...(!known.length && { message: '還沒有共用的算法。' }) }
+    }),
+    work: ({ name, recipe, ...input }) => as(async (at, reader) => {
+      if ((name === undefined) === (recipe === undefined)) throw new UserError('name 與 recipe 只寫一個。')
+      const once = recipe && recipeOf(recipe)
+      if (once && !canSee(at.cat, once)) throw new UserError('用到的表或欄位不存在，或沒有開放給你看。請照 list_tables 列出的寫。', 404)
+      if (once) checkRecipe(at.cat, once)
+      const { m, filters, own } = once ? { m: { id: '', name: '這次的算法', text: recipeText(at.cat, once), recipe: once, unit: '', note: '不是大家共用的算法，回答時要說出是怎麼算的。', n: 0, waiting: false }, filters: [], own: undefined } : await pick(at, name!), asked = scopeOf(input), all = [...filters, ...asked.filters ?? []]
+      const scope = { ...asked, ...(all.length && { filters: all }) }, r = once ? await work(at.db, at.cat, once, scope, clock()) : await measures.work(at, m.id, scope, clock())
+      const used = [...new Set(piecesIn(m.recipe).map((p) => p.table))].map((t) => at.cat.table(t))
+      await reader.used?.(used)
+      const where = [spanOf(scope), all.length ? onlyText(at.cat, m.recipe, all) : ''].filter(Boolean).join('，')
+      return {
+        summary: `「${m.name}」${where && `（${where}）`}${r.value === null ? '沒有數字：' : '是 '}${valueOf(r, m.unit, m.recipe.percent)}。`, name: m.name, ...(own && { said: `本人說的「${own.word}」就是「${m.name}」` }), value: r.value === null ? null : toNumber(r.value), ...(r.why && { cannot: valueOf({ value: null, why: r.why, pieces: [] }, '') }),
+        ...(m.unit && { unit: m.unit }), how: m.text, ...(m.note && { note: m.note }), ...(m.n && { version: m.n }), pieces: piecesIn(m.recipe).map((p, i) => ({ table: p.table, value: r.pieces[i] == null ? null : toNumber(r.pieces[i]) })),
+        ...(r.groups && { groupCount: r.groupCount, groups: r.groups.map((g) => ({ group: g.label, value: g.value === null ? null : toNumber(g.value), ...(g.why && { cannot: valueOf({ value: null, why: g.why, pieces: [] }, '') }) })) }),
+        ...(r.left.length && { notCounted: leftText(r) }), ...(r.partial && { partial: '這把金鑰只看得到一部分資料，所以這個數字不是全部；回答時一定要說。' }), ...(m.waiting && { changing: '有人提出修改這個算法，還沒有決定；這是照現在的算法。' }),
+        ...(m.id && { link: who.link(m.id) }), sources: await sourcesOf(reader, used, {}),
+      }
+    }),
+    tell: async (input) => {
+      const { do: what, name, why = '', note = '', unit = '', also = [] } = input
+      const content = (old?: Content): Content => ({ recipe: input.recipe ? recipeOf(input.recipe) : old!.recipe, unit: input.unit ?? old?.unit ?? unit, note: input.note ?? old?.note ?? note, also: input.also ?? old?.also ?? also })
+      return as(async (at) => {
+        if (what === 'new') {
+          if (!input.recipe) throw new UserError('新的算法要寫 recipe。')
+          const id = await measures.add(at, name, content(), { ai: true, why, zone: ZONE })
+          return { state: 'waiting', message: `「${name}」準備好了，還沒有開始用。請本人打開 link，看過算出來的數字，按「開始用」。`, link: who.link(id) }
+        }
+        const { m } = await pick(at, name), link = who.link(m.id)
+        if (what === 'word') {
+          if (!input.word) throw new UserError('word 要寫他平常怎麼說。')
+          await measures.say(at, { word: input.word, measure: m.id, filters: conditions(input.filters) }, clock(), true)
+          return { state: 'waiting', message: `「${input.word}」還沒有開始用。請本人打開 link，按「對，就是這個意思」。只有他自己看得到。`, link }
+        }
+        if (what === 'wrong') {
+          await measures.doubt(at, m.id, scopeOf({ from: input.from, to: input.to, filters: input.filters }), input.expected === undefined ? null : String(input.expected), note, clock(), true)
+          return { message: `已經告訴「${m.name}」的負責人。現在的算法還沒有改，這次仍然照現在的數字回答，並說有疑問。`, link }
+        }
+        await measures.change(at, m.id, m.n, content(m), { why, zone: ZONE, ai: true })
+        return { state: 'waiting', message: `已經提出來，現在還是照原本的算法。${m.can === 'change' ? '請本人打開 link，看過前後差多少再決定。' : '負責人看到之後三個工作天沒有人反對，就會換新；用到重要的表時，要有人按同意。'}`, link }
+      })
+    },
+  }
+}

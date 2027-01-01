@@ -1,4 +1,6 @@
 import type { AskKind, LinkAsk } from '../../shared/ai/integration.ts'
+import type { MeasureApi } from '../../shared/measure/api.ts'
+import type { Recipe, Scope } from '../../shared/measure/recipe.ts'
 import type { Asks, Call, Gives, In, Sends } from '../../shared/api.ts'
 import type { Person } from '../../shared/account/people.ts'
 import type { RelocateRequest } from '../../shared/table/relocate.ts'
@@ -36,7 +38,7 @@ export interface ProposedDetail { count: number; some: boolean }
 /** 在資料庫裡做完一個動作；動手練習用來看有沒有做對。 */
 export const ACTED = 'tabloom:acted'
 /** 只是讀取、試算或記住看到哪裡的，不算做了什麼。 */
-const QUIET = /\/(query|chart|fresh|across|groups|narrow|reminders|read|preview|suggest|find|ask|weekly|seen|last|recent|folded|links|match|compare|suspects|past|check|practice|diagram|news)$/
+const QUIET = /\/(query|chart|fresh|across|groups|narrow|reminders|read|preview|suggest|find|ask|work|weekly|seen|last|recent|folded|links|match|compare|suspects|past|check|practice|diagram|news)$/
 const act = (method: string, path: string) => { if (method !== 'GET' && path.startsWith('/databases/') && !QUIET.test(path)) dispatchEvent(new Event(ACTED)) }
 /** 存好的條件跟著改了名稱，要重新讀取。 */
 export const FOLLOWED = 'tabloom:followed'
@@ -516,6 +518,23 @@ export const databaseApi = (db: string) => {
     /** 照他寫的改完又復原：這一件也回到還沒處理。 */
     reopenReport: (id: string) => changed(request('POST /databases/:db/reports/:id/done', { db, id }, { undo: true })),
     /** 同事透過 AI 查不到的。 */
+    measures: () => request('GET /databases/:db/measures', { db }),
+    measure: (id: string) => request('GET /databases/:db/measures/:id', { db, id }),
+    addMeasure: (m: MeasureApi['POST /databases/:db/measures']['sends']) => changed(request('POST /databases/:db/measures', { db }, m)),
+    previewMeasure: (recipe: Recipe, scope: Scope) => request('POST /databases/:db/measures/preview', { db }, { recipe, scope, clock: clock() }),
+    askMeasure: (text: string) => request('POST /databases/:db/measures/ask', { db }, { text, clock: clock() }),
+    workMeasure: (id: string, scope: Scope) => request('POST /databases/:db/measures/:id/work', { db, id }, { scope, clock: clock() }),
+    compareMeasure: (id: string, scope: Scope, recipe?: Recipe) => request('POST /databases/:db/measures/:id/compare', { db, id }, { scope, clock: clock(), ...(recipe && { recipe }) }),
+    changeMeasure: (id: string, edit: MeasureApi['PUT /databases/:db/measures/:id']['sends']) => changed(request('PUT /databases/:db/measures/:id', { db, id }, edit)),
+    manageMeasure: (id: string, to: { name?: string; owner?: string }) => changed(request('PATCH /databases/:db/measures/:id', { db, id }, to)),
+    removeMeasure: (id: string) => changed(request('DELETE /databases/:db/measures/:id', { db, id })),
+    restoreMeasure: (id: string) => changed(request('POST /databases/:db/measures/:id/restore', { db, id })),
+    decideMeasure: (id: string, change: string, ok: boolean, said: string) => changed(request('POST /databases/:db/measures/:id/decide', { db, id }, { change, ok, said })),
+    sayMeasure: (word: MeasureApi['PUT /databases/:db/measures/words']['sends']) => changed(request('PUT /databases/:db/measures/words', { db }, word)),
+    forgetMeasureWord: (word: string) => changed(request('POST /databases/:db/measures/words/forget', { db }, { word })),
+    doubtMeasure: (id: string, scope: Scope, expected: string | null, note: string) => changed(request('POST /databases/:db/measures/:id/checks', { db, id }, { scope, expected, note })),
+    keepMeasureCheck: (id: string, check: string, expected: string) => changed(request('PUT /databases/:db/measures/:id/checks/:check', { db, id, check }, { expected })),
+    dropMeasureCheck: (id: string, check: string) => changed(request('DELETE /databases/:db/measures/:id/checks/:check', { db, id, check })),
     missing: () => request('GET /databases/:db/missing', { db }),
     addMissing: (table: string | null, note: string) => changed(request('POST /databases/:db/missing', { db }, { table, note })),
     arrivedMissing: (receipts: string[]) => request('POST /databases/:db/missing/arrived', { db }, { receipts }),

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import type { Db } from './db.ts'
 import { PEOPLE } from './account/people.ts'
 import { ORIGINALS } from './row/originals.ts'
+import { MEASURES } from './measure/sql.ts'
 import { TRAIL } from './access/trail.ts'
 import { INTEGRATIONS } from './ai/integrations.ts'
 
@@ -948,4 +949,5 @@ export async function ensureSettings(db: Db) {
   await applyOnce(db, TRAIL)
   await applyOnce(db, PEOPLE)
   await applyOnce(db, ORIGINALS)
+  await applyOnce(db, MEASURES)
 }

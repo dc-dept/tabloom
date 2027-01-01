@@ -48,6 +48,7 @@ import { Originals, type OriginalsOptions } from './row/originals.ts'
 import { Pictures } from './row/pictures.ts'
 import { Comments } from './notify/comments.ts'
 import { MissingData } from './ai/missing.ts'
+import { Measures } from './measure/store.ts'
 import { Reports } from './care/reports.ts'
 import { Orders } from './database/orders.ts'
 import type { Provisioner } from './database/provision.ts'
@@ -176,6 +177,10 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   }
   const reports = new Reports(pool, secret)
   const missing = new MissingData(pool, secret)
+  const measures = new Measures(pool, secret, async (database) => {
+    const { pool: db, schema, user } = await databases.manager(database)
+    return { database, user, db, cat: await Catalog.load(db, schema, metaOf(pool, database, user)), access: null, manager: true }
+  })
   const comments = new Comments(pool, secret)
   const requests = new Requests(pool)
   const orders = new Orders(pool)
@@ -242,7 +247,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
     } catch (e) { console.error(`練習的表格沒有清掉：${(e as Error).message}`) }
   }
   // 期限到了、公司帳號太久沒登入的，一小時整理一次；能不能用不必等整理。
-  const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).then(() => reviews.mail()).catch(() => {}); purgeAll().catch(() => {}); purgeTables().catch(() => {}); purgePractice().catch(() => {}); closeLapsed(pool, databases).catch(() => {}) }, 3_600_000).unref()
+  const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).then(() => reviews.mail()).catch(() => {}); purgeAll().catch(() => {}); purgeTables().catch(() => {}); purgePractice().catch(() => {}); closeLapsed(pool, databases).catch(() => {}); measures.tidy().catch(() => {}) }, 3_600_000).unref()
   const flush = setInterval(() => { usage.flush().catch(() => {}) }, 60_000).unref()
   const beat = setInterval(() => { registrar.beat().then(() => registrar.flush()).then(() => idle.flush()).catch(() => {}) }, 60_000).unref()
   /** 負責的人離開了，寄信給能決定的人；沒有郵件伺服器時只在畫面上提醒。 */
@@ -305,7 +310,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
 
   return {
     platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld, projections, prefs,
-    suspects, missions, advice, missing, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
+    suspects, missions, advice, missing, measures, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
     voice, wishes, siteName, assistant, backup, restart, staff, handoff, groups, org, reviews, usage, hostFile, version, feedback, sorting, ideas, playground, playgroundDaily,
     provisioner, orders, requests, automations, hooks, plans, comments, proposals, pictures, files, originals, presence, watches, openAs, ai, deliveries, teams, pins,
     publicHost, dist, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, logger,

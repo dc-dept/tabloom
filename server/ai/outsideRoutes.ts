@@ -10,7 +10,7 @@ import { PLAIN } from '../../shared/account/theme.ts'
 import { aiState, everywhere, startAi } from './aiAccess.ts'
 import { applyChange } from '../row/changes.ts'
 import { Catalog, forMe } from '../table/catalog.ts'
-import { adviceInput, changesInput, find, getRecord, listTables, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, TOOLS, type Caller, type ChangesInput, type DataQuery, type TableInput, type TellInput } from './data.ts'
+import { adviceInput, changesInput, find, getRecord, listTables, measureInput, measureTell, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, TOOLS, type Caller, type ChangesInput, type DataQuery, type TableInput, type TellInput } from './data.ts'
 import { transaction, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
 import { listChanges } from './changed.ts'
@@ -22,6 +22,7 @@ import * as rows from '../row/rows.ts'
 import { explainViolation } from '../table/rules.ts'
 import * as schemaOps from '../table/schema.ts'
 import { filing, type FindInput, type OpenInput } from './filing.ts'
+import { deskFor, type MeasureInput, type MeasureTell } from '../measure/desk.ts'
 import { careOf } from '../care/care.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
 import { checkRefs, hasRefs } from '../access/seen.ts'
@@ -35,7 +36,7 @@ const KEY_LIMIT = 300
 export const outsideRoutes = (ctx: Context) => {
   const {
   pool, url, platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
-  projections, prefs, suspects, advice, missing, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
+  projections, prefs, suspects, advice, missing, measures, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
   automate, changed, propose, setStage, linkTo, canCreate, newTable, makes, originals, pictures, files,
   } = ctx, connect = connecting(ctx)
   /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
@@ -91,7 +92,7 @@ export const outsideRoutes = (ctx: Context) => {
   const stranger = (reason: UserError): Caller => {
     const no = async (): Promise<never> => { throw reason }
     // 知道是誰、只是還沒開放，不算出錯：問有哪些表格時告訴他怎麼開放。
-    return { can: { write: true, create: true, history: true, tell: true, connect: true, files: true }, connect: { guide: no, prepare: no }, platform: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), sort: no, read: no, save: no, create: no, doubts: no, advise: no, changes: no, tell: no, files: { find: no, open: no } }
+    return { can: { write: true, create: true, history: true, tell: true, connect: true, files: true }, connect: { guide: no, prepare: no }, platform: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), sort: no, measures: { list: no, work: no, tell: no }, read: no, save: no, create: no, doubts: no, advise: no, changes: no, tell: no, files: { find: no, open: no } }
   }
   /** AI 與其他系統查過的表，也算有人用。 */
   const counted = (cat: Catalog, db: string, user: string | null) => { cat.used = (table) => idle.opened(db, table, user); return cat }
@@ -115,14 +116,16 @@ export const outsideRoutes = (ctx: Context) => {
     if (mine) return personal(mine)
     // 這種金鑰不屬於任何人，所以沒有個人的設定，也只能查。
     const { pool: target, schema, database, key } = shared!
-    return { can: { write: false, create: false, history: false, tell: false }, personal: false, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) },
-      read: async (run) => {
+    const read: Caller['read'] = async (run) => {
         const cat = counted(forMe(await Catalog.load(target, schema, metaOf(pool, database, '0', key)), '0'), database, null)
         // 金鑰不是某個人，所以不給同事的 email。
         return run({ db: target, cat, link: rowLink(database), care: async (t) => ({ ...await careOf(pool, target, cat, t, { database, user: '0' }), who: null }) })
-      } }
+      }
+    return { can: { write: false, create: false, history: false, tell: false }, personal: false, measures: deskAt(database, null, read), read, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) } }
   }
 
+  const deskAt = (database: string, user: string | null, read: Caller['read']) => deskFor(measures, { database, user, read, link: (id) => `${home}#${encodeURIComponent(database)}?measure=${id}`,
+    manager: () => databases.isOwner(database, user!), access: async () => (await databases.connect(database, user!)).access })
   const oidsOf = async (target: Db, schema: string, names: string[]) => new Set((await target.query<{ oid: string }>('select c.oid::text as oid from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relname = any($2)', [schema, names])).rows.map((r) => r.oid))
   const forProgram = (p: UsedProgram): Caller => {
     const { database, me } = p, who = { database, user: me.id }, meta = metaOf(pool, database, me.id)
@@ -150,7 +153,7 @@ export const outsideRoutes = (ctx: Context) => {
     const names = (name: string) => grantOf(p, name).table
     /** 金鑰有勾，但開的人自己看不到了。 */
     const at = (cat: Catalog, name: string) => { const t = cat.tables.find((x) => x.name === name); if (!t) throw new UserError(`開金鑰的人現在看不到「${name}」，所以程式也不能用。`, 403); rows.checkOpen(t); return t }
-    return { can: { write: false, create: p.create, history: true, tell: false }, personal: false, program: true, read, names,
+    return { can: { write: false, create: p.create, history: true, tell: false }, personal: false, program: true, read, names, measures: deskAt(database, me.id, read),
       changes: (name, q) => read(async (reader) => listChanges(reader, names(name), q, history, trash, { ...who, every: await databases.owner(database) === me.id }, me.email)),
       save: no('程式用的金鑰請改用 PUT /api/v1/tables/{表名}/rows：有就更新，沒有就新增，重送也不會變兩筆。'),
       tell: no('程式用的金鑰不能回報問題，請本人在 tabloom 處理。'), doubts: no(NOT_ALLOWED), advise: no(NOT_ALLOWED),
@@ -246,7 +249,7 @@ export const outsideRoutes = (ctx: Context) => {
       return run()
     }
     const refused = async (): Promise<never> => { throw new UserError(platform ? NOT_OPENED : NOT_ALLOWED, 403) }
-    return { can: { write: key.write, create: key.create, history: true, tell: true, connect: true, files: true }, connect: connect({ database, me }, read), ...(platform && { platform: true as const }), personal: true, user: me.id, read, tell: (input) => tellFor(key, input),
+    return { can: { write: key.write, create: key.create, history: true, tell: true, connect: true, files: true }, connect: connect({ database, me }, read), ...(platform && { platform: true as const }), personal: true, user: me.id, read, measures: deskAt(database, me.id, read), tell: (input) => tellFor(key, input),
       files: { find: async (input) => fromFiles.find(read, await seatOf(key), filesLink(database), input), open: async (input) => fromFiles.open(read, await seatOf(key), input) },
       changes: (name, q) => read(async (reader) => {
         const found = await listChanges(reader, name, q, history, trash, { database, user: me.id, every: await databases.owner(database) === me.id }, me.email)
@@ -435,6 +438,13 @@ export const outsideRoutes = (ctx: Context) => {
   const filesOf = async (req: FastifyRequest, reply: FastifyReply) => { const c = await callerAt(req, reply, req.body); if (!c.files) throw new UserError(NO_FILES, 403); return c.files }
   app.post<{ Body: FindInput }>('/api/v1/files/find', { config: open, schema: { body: toolSchema('find_files') } }, async (req, reply) => (await filesOf(req, reply)).find(req.body))
   app.post<{ Body: OpenInput }>('/api/v1/files/open', { config: open, schema: { body: toolSchema('open_file') } }, async (req, reply) => (await filesOf(req, reply)).open(req.body))
+  app.get('/api/v1/measures', { config: open }, async (req, reply) => (await caller(req, reply)).measures!.list())
+  app.post<{ Body: MeasureInput }>('/api/v1/measures/work', { config: open, schema: { body: measureInput(true) } }, async (req, reply) => (await callerAt(req, reply, req.body)).measures!.work(req.body))
+  app.post<{ Body: MeasureTell }>('/api/v1/measures/suggest', { config: open, schema: { body: measureTell(true) } }, async (req, reply) => {
+    const c = await callerAt(req, reply, req.body)
+    if (!c.can.tell) throw new UserError(c.program ? '程式用的金鑰不能提出算法，請本人在 tabloom 處理。' : NOBODY, 403)
+    return c.measures!.tell(req.body)
+  })
   app.post<{ Body: TellInput }>('/api/v1/tell', { config: open, schema: { body: tellInput(true) } },
     async (req, reply) => (await callerAt(req, reply, req.body)).tell(req.body))
   const connects = (c: Caller) => { if (!c.connect) throw new UserError(NO_CONNECT, 403); return c.connect }

@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http'
-import { guideFor, spanning, TOOLS, toolsFor, type Caller } from './data.ts'
+import { guideFor, LISTS, spanning, TOOLS, toolsFor, type Caller } from './data.ts'
 import type { UserError } from '../errors.ts'
 import type { Shown } from './filing.ts'
 
@@ -109,7 +109,7 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
       const args = withoutBlanks(params.arguments ?? {}, schema), wrong = check(schema, args)
       if (wrong) return refuse(`參數不正確：${wrong}`)
       try {
-        const { database, ...rest } = args as { database?: string }, spans = caller.at && tool.name !== 'list_tables' && !tool.apart
+        const { database, ...rest } = args as { database?: string }, spans = caller.at && !LISTS.includes(tool.name) && !tool.apart
         const result = await tool.run(spans ? await caller.at!(rest, database) : caller, (spans ? rest : args) as never)
         // 圖片另外放，AI 才看得到圖，文字也不會夾著很長的編碼。
         const { pictures, ...said } = result as object & Shown

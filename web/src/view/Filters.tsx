@@ -25,7 +25,8 @@ export const A_KEY = '金鑰'
 const nobody = (who: string) => who === A_KEY || who.startsWith('群組「')
 
 /** 一組條件。who 有值時是替別人設定範圍：「是我自己」指的是他，也不能用每天會變的條件。 */
-export function Filters({ text, fields, value: { match, filters }, who, onDone, onChange }: {
+export function Filters({ text, fields, value: { match, filters }, who, plain, onDone, onChange }: {
+  /** 只和固定的內容比，不和別的欄位比。 */ plain?: boolean
   onDone?: () => void; text: string; fields: Field[]; value: Condition; who?: string; onChange: (value: Condition) => void
 }) {
   const byName = (name: string) => fields.find((f) => f.name === name)!
@@ -54,7 +55,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onDone, 
       {filters.map((f, i) => {
         return (
           <div className="condition" key={i}>
-            <ConditionInputs fields={fields} value={f} who={who} onDone={onDone} onChange={(next) => set(filters.with(i, next))} />
+            <ConditionInputs fields={fields} value={f} who={who} plain={plain} onDone={onDone} onChange={(next) => set(filters.with(i, next))} />
             <button type="button" className="icon" aria-label="移除條件" onClick={() => set(filters.toSpliced(i, 1))}>✕</button>
           </div>
         )
@@ -92,11 +93,11 @@ export const CheckAgainst = createContext<((text: string) => void) | null>(null)
 const OWN = 'own'
 
 /** 一個條件：哪個欄位、怎麼比、比什麼。 */
-export function ConditionInputs({ fields, value: f, who, only, onDone, onChange: setFilter }: { fields: Field[]; value: Filter; who?: string; /** 只看這一欄，不換成別的。 */ only?: boolean; /** 勾好選項、按了「完成」以後。 */ onDone?: () => void; onChange: (value: Filter) => void }) {
+export function ConditionInputs({ fields, value: f, who, only, plain, onDone, onChange: setFilter }: { fields: Field[]; value: Filter; who?: string; plain?: boolean | undefined; /** 只看這一欄，不換成別的。 */ only?: boolean; /** 勾好選項、按了「完成」以後。 */ onDone?: () => void; onChange: (value: Filter) => void }) {
   const byName = (name: string) => fields.find((x) => x.name === name)!
   const field = byName(f.field)
   // 每個人看得到哪些資料的條件只能比固定的內容。
-  const others = who ? [] : comparable(fields, f)
+  const others = who || plain ? [] : comparable(fields, f)
   // 選項可以直接勾好幾個，一個是「是」，好幾個是「是其中一個」；選項名稱裡有頓號的分不開，照原本的。
   const tick = field.kind === 'select' && ['is', 'oneOf'].includes(f.op) && !field.options!.some((o) => o.includes('、'))
   const ticked = tick ? (f.op === 'oneOf' ? (f.value ?? '').split('、').map((v) => v.trim()).filter(Boolean) : f.value ? [f.value] : []) : []

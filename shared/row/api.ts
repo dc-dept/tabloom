@@ -1,6 +1,6 @@
 import type { SignInput } from './sign.ts'
-import type { AttachmentBasis, Found, Original, Piece, Shelf } from './originals.ts'
-import type { Attached, Backlink, CellValue, Change, ChangeResult, ChartPick, Clock, CompareResult, DeletedRow, Filter, GroupPath, HistoryEntry, ImportReverted, LinkCounts, Numbering, PastQuery, PastTable, PasteResult, Pin, Row, RowPage, ShelfItem, Sort, TableHistory, Total } from '../types.ts'
+import type { Basis, Found, Original, Piece, Shelf } from './originals.ts'
+import type { Attachment, Backlink, CellValue, Change, ChangeResult, ChartPick, Clock, CompareResult, DeletedRow, Filter, GroupPath, HistoryEntry, ImportReverted, LinkCounts, Numbering, PastQuery, PastTable, PasteResult, Pin, Row, RowPage, ShelfItem, Sort, TableHistory, Total } from '../types.ts'
 
 export interface RowQuery {
   match: 'all' | 'any'
