@@ -257,7 +257,7 @@ test('申請使用與刪除資料庫，也拿別人的試過', async () => {
 })
 
 test('程式裡真的開著的網址，和檢查用的清單一樣', () => {
-  const at: string[] = [], open: string[] = []
+  const at: string[] = [], open: string[] = [], known = new Set(routes())
   for (const line of app.printRoutes({ commonPrefix: false }).split('\n')) {
     const found = /^((?:[│ ] {3})*)[├└]── (.*?)(?: \(([A-Z, ]+)\))?$/.exec(line)
     if (!found) continue
@@ -267,5 +267,5 @@ test('程式裡真的開著的網址，和檢查用的清單一樣', () => {
   }
   expect(open.length).toBeGreaterThan(400)
   // 網頁的檔案、用變數寫網址的登出，以及不能用 GET 打開的 MCP。
-  expect(open.filter((r) => !/^(GET|OPTIONS) \/?\*?$/.test(r) && !routes().includes(r)).toSorted()).toEqual(['DELETE /mcp', 'GET /mcp', 'POST /api/logout'])
+  expect(open.filter((r) => !/^(GET|OPTIONS) \/?\*?$/.test(r) && !known.has(r)).toSorted()).toEqual(['DELETE /mcp', 'GET /mcp', 'POST /api/logout'])
 })
