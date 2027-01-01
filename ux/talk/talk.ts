@@ -19,7 +19,7 @@ export async function openTalk(url: string, scene: Scene, save: (results: Result
   await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
   const { app, auth } = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' })
   const cookie: Record<string, string> = {}
-  for (const who of ['owner', 'mei']) cookie[who] = `tabloom_session=${(await auth.acceptInvite(await auth.invite(`${who}@example.com`, who === 'owner'), PASSWORD)).token}`
+  for (const who of ['owner', 'mei', ...scene.people ?? []]) cookie[who] = `tabloom_session=${(await auth.acceptInvite(await auth.invite(`${who}@example.com`, who === 'owner'), PASSWORD)).token}`
   const send = async <T = any>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, payload?: object, who = 'mei'): Promise<T> => {
     const res = await app.inject({ method, url: `/api/databases${encodeURI(path)}`, payload, headers: { host: 'localhost:3000', cookie: cookie[who]! } })
     if (res.statusCode !== 200) throw new Error(`${path} ${res.body}`)
@@ -33,6 +33,7 @@ export async function openTalk(url: string, scene: Scene, save: (results: Result
   for (const [姓名, 月薪] of [['王小明', '58300'], ['李大華', '61200']]) await send('POST', `/${id}/tables/薪資/rows`, { values: { 姓名, 月薪 } }, 'owner')
   for (const 對象 of ['永續能源', '南風海運', '宏昇金屬', '光磊電子']) await send('POST', `/${id}/tables/付款條件/rows`, { values: { 對象, 付款天數: '30' } }, 'owner')
   await send('POST', `/${id}/members`, { email: 'mei@example.com', access: 'edit', hidden: ['薪資'] }, 'owner')
+  for (const p of scene.people ?? []) await send('POST', `/${id}/members`, { email: `${p}@example.com`, access: 'edit', hidden: ['薪資'] }, 'owner')
   await send('PUT', `/${id}/tables/付款條件/gate`, { fields: 'all', add: true, del: true, only: null, people: [] }, 'owner')
   // ERP 的資料由程式每天寫進來；金鑰是管理者開的，同事改這張表要先經過同意。
   const erp = (await send<{ token: string }>('POST', `/${id}/programs`, { name: 'ERP 每晚同步', tables: [], create: true, remove: false, days: 90 }, 'owner')).token
@@ -43,10 +44,14 @@ export async function openTalk(url: string, scene: Scene, save: (results: Result
   const given = scene.given ?? []
   const sync = ({ name, fields }: Given, rows: string[][]) => put('PUT', `/${name}/rows`, { rows: rows.map((r) => Object.fromEntries(fields.map(([f], i) => [f, r[i]!]))) })
   for (const g of given) {
-    await put('POST', '', { name: g.name, key: [g.key], description: g.about, fields: g.fields.map(([name, kind]) => ({ name, kind })) })
+    await put('POST', '', { name: g.name, key: [g.key].flat(), description: g.about, fields: g.fields.map(([name, kind]) => ({ name, kind: kind.split(':')[0], ...(kind.startsWith('link:') && { linkTable: kind.slice(5) }) })) })
     await sync(g, g.rows)
     await put('PUT', `/${g.name}/stage`, { draft: false })
-    await send('PUT', `/${id}/tables/${g.name}/gate`, { fields: 'all', add: true, del: true, only: null, people: [] }, 'owner')
+    if (!g.open) await send('PUT', `/${id}/tables/${g.name}/gate`, { fields: 'all', add: true, del: true, only: null, people: [] }, 'owner')
+    if (g.mine) {
+      const { members } = await send<{ members: { userId: string; email: string }[] }>('GET', `/${id}/members`, undefined, 'owner')
+      await send('PUT', `/${id}/members/${members.find((m) => m.email === 'mei@example.com')!.userId}/limits/${g.name}`, { match: 'all', filters: [{ field: g.mine, op: 'isMe' }] }, 'owner')
+    }
   }
   const { token } = await send<{ token: string }>('POST', `/${id}/my-keys`, { name: '我的助理', tables: ['付款條件', ...given.map((g) => g.name)], write: true, create: true, days: 30 })
 
@@ -61,6 +66,7 @@ export async function openTalk(url: string, scene: Scene, save: (results: Result
   const press = async (link: string) => {
     const a = await send<Ask>('POST', `/${id}/ai-asks/open`, { ask: link })
     if (a.about === 'share') return void await send('POST', `/${id}/members`, { email: a.people[0], access: a.access })
+    if (a.about === 'guests') { const { draft } = await send('GET', `/${id}/tables/${a.table}/stage`); return void await send('PUT', `/${id}/tables/${a.table}/stage`, { draft: true, guests: [...draft.guests, ...a.people.map((p) => p.user)] }) }
     const at = `/${id}/tables/${a.table}`
     if (a.about === 'see') {
       const { members } = await send<{ members: { userId: string; email: string }[] }>('GET', `${at}/people`)

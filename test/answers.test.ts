@@ -83,6 +83,19 @@ test('相差與占比由 tabloom 算；方向寫反了也擋下來', async () =>
   expect((await check('12 月 1 元，11 月 50,590 元，少了 17,130 元。', [{ ...both[0], text: '1 元' }, both[1]!, { calc: 'difference', of: [1, 2], text: '少了 17,130 元' }])).problems!.map((p) => p.text)).toEqual(['1 元', '少了 17,130 元'])
 })
 
+test('好幾個數字可以加起來，也可以一路減下去，例如名額減掉報名的人和同行的人', async () => {
+  const eq = { ...EQ, text: '64 台' }, fix = { table: '維修', filters: [{ field: '費用', op: 'gt', value: '5000' }], text: '20 次' }, dec = { table: '維修', op: 'sum', field: '費用', filters: [{ field: '日期', op: 'gte', value: '2026-12-01' }, { field: '日期', op: 'lt', value: '2027-01-01' }], text: '33,460 元' }
+  const say = (calc: string, of: number[], text: string) => check(`設備 64 台，貴的 20 次，花了 33,460 元，${text}。`, [eq, fix, dec, { calc, of, text }])
+  expect(await say('sum', [1, 2], '一共 84')).toMatchObject({ ok: true })
+  expect(await say('sum', [1, 2, 3], '一共 33,544')).toMatchObject({ ok: true })
+  expect((await say('sum', [1, 2], '一共 85')).problems).toMatchObject([{ actual: '84' }])
+  expect(await say('difference', [3, 1, 2], '剩下 33,376')).toMatchObject({ ok: true })
+  expect((await say('difference', [1, 2, 3], '剩下 33,416')).ok).toBe(false)
+  expect((await say('sum', [1, 1], '一共 128')).problems![0]!.why).toContain('寫了兩次')
+  expect((await say('sum', [1, 4], '一共 84')).problems![0]!.why).toContain('不能再拿來算')
+  expect((await say('share', [1, 2, 3], '占 320%')).problems![0]!.why).toContain('兩項')
+})
+
 test('某一筆的內容、日期、名稱與分組也核對得到', async () => {
   const { rows: [r] } = await bank.tool('query_table', { table: '設備', filters: [{ field: '名稱', op: 'is', value: 'EQ-017' }] })
   const cell = (field: string, text: string) => ({ ...EQ, id: r.id, field, text })

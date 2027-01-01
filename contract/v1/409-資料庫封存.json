@@ -1,0 +1,11 @@
+{
+  "about": "表格裡沒有列的 4xx：停下來通知負責人",
+  "request": {
+    "method": "GET",
+    "path": "/tables"
+  },
+  "status": 409,
+  "body": {
+    "error": "這份資料已經封存，不能再查。"
+  }
+}

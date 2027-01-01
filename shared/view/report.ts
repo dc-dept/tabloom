@@ -21,7 +21,7 @@ export function clean(config: ViewConfig, table: Table): ViewConfig {
     ...(config.by && known(config.by) && { by: config.by }),
     ...(group && { group, ...(subgroup && { subgroup }), ...(config.folded && { folded: true }) }),
     ...(config.remind && { remind: true }),
-    ...(timeline && { timeline: Object.fromEntries((['end', 'lane', 'color', 'wait', 'part', 'mark', 'planStart', 'planEnd'] as const).flatMap((k) => (timeline[k] && known(timeline[k]!) ? [[k, timeline[k]]] : []))) }),
+    ...(timeline && { timeline: Object.fromEntries((['end', 'lane', 'color', 'wait', 'waitStart', 'waitEnd', 'part', 'mark', 'planStart', 'planEnd'] as const).flatMap((k) => (timeline[k] === '' || timeline[k] && known(timeline[k]!) ? [[k, timeline[k]]] : []))) }),
     ...(config.wide && { wide: tidyWide(config.wide) }),
     ...(config.across && { across: config.across }), ...(tiles && { tiles }), ...(config.note && { note: config.note }),
     ...(chart && { chart: { shape: chart.shape, ...(total && { total: { op: total.op, field: total.field } }), ...(also?.length && { also, ...(chart.whole && { whole: true }) }), ...(chart.split && known(chart.split) && { split: chart.split }), ...(chart.every && { every: chart.every }), ...(chart.flip && { flip: true }), ...(chart.years && { years: true }) } }),

@@ -48,6 +48,10 @@
   - 一起寫入或一起不寫，也只能一起決定；其中一張表的新增要先經過同意時不收，請 AI 分開送。
   - 有代號（料號）的看代號是不是已經有，名稱一樣、料號不同的算另一筆。
   - 改回去時先拿掉訂單，再拿掉客戶；後來又有別的資料連到那位客戶，就留著他。
+- 幾個數字加加減減（`check.ts` 的 `CALC`）：`sum` 全部加起來，`difference` 可以一路減下去，例如名額減報名的人再減同行的人。每一項都要直接從資料查到，算出來的不能再拿來算，所以把要加減的都寫在同一個 `of`。之前只能兩項，AI 只好列出數字請對方自己加。
+- 只能填自己的人（`是他本人` 的限制）：那一欄空著就填他自己（`rows.ts` 的 `withinLimit`，email 由 `meta.ts` 的 `myLimits` 先放進條件的 `value`）；AI 要幫別人填的，送出之前就退回（`notMine`），不會等本人按了「對」才說存不進去。真正擋下的仍是資料庫。
+- 同一次新增的幾筆彼此連（`assistant.ts` 的 `peersIn`、`insertItems`，`Item.peers`）：例如會議紀錄裡「誰要等誰」。AI 全部寫在 `rows`，連結欄位寫對方的名稱；寫入時先寫被連到的，連來連去繞一圈的退回。只能一起決定，新增要先經過同意的表不收。建表時連結可以寫這張新表自己的名稱。
+  - 名稱和表裡原本的一樣時，當作這次新增的那一筆；那一筆會標「表裡已經有」，請本人留意。
 - AI 直接寫入（`outsideRoutes.ts` 的 `saveFor`、`assistant.ts` 的 `goAhead`，測試在 `test/autoWrite.test.ts`、`ux/ai-auto.test.ts`）：
   - 開關存在 `users.display.aiAuto`（金鑰編號，平台的是 `platform`），只有本人登入網頁才改得到；平台另外要有 `PLATFORM.autoWrite`。
   - 要先送出再決定，所以每一次都留在 `key_changes`，和等本人按的走同一段寫入（`writing.ts`），通知負責人、紀錄與改回去都一樣。
@@ -66,6 +70,9 @@
 - 平台的 AI 也能新增、修改、建表：走個人金鑰同一套，只是沒有金鑰，所以 `key_changes.key_id` 是空的，用本人與 `UsedKey.platform` 認；查等待中的要用 `is not distinct from`，用 `=` 會找不到。`sameAccess` 時視為兩樣都勾；沒有時看 `can_write`、`can_create`。本人關掉時 `dropPlatform` 把還在等的一起作廢，寫入前 `#lock` 再看一次有沒有關掉。**放真實資料以前要先分得出是哪個 AI 在呼叫**，見 [platform.md](../platform.md)。
 - 平台會替沒有參數的工具補一個占位的參數（像 `"extra_unreliable_p1": "{}"`）。`server/ai/mcp.ts` 不理會沒有內容的占位參數；有內容而不認得的照樣拒絕並說是哪一個，因為少看一個條件會答錯。
 - 對話裡傳檔案與圖片（`server/ai/filing.ts`，工具是 `find_files`、`open_file`）：對話平台不一定能把檔案交給 tabloom，所以 `find_files` 每次都附上傳連結，本人打開放進去，AI 再用編號讀。格子裡寫「檔案:12」就放進圖片或附件欄位；`add_rows`、`update_rows` 的 `file` 是依據哪一份，按「對」寫入後才記進 `original_rows`，改回去時一起拿掉。
+- 整理名片（`shared/learn/cards.ts`）：欄位 `CARD_FIELDS` 與步驟 `CARD_STEPS` 只有這一份，說明（`data.ts` 的 `PHOTOS`）、`find_files` 的回覆與範本都照它。`find_files` 有照片時也附上步驟，因為有的平台不把 MCP 的說明給 AI 看。一定要守的不靠說明：寫入前本人看過；同名、同一支手機（比最後 8 碼）、同 email 由 `suspicious` 標出來。公司電話不比，同事本來就共用。
+  - 圖放在那一筆的 `files` 或圖片欄位，打開那一筆就看得到原圖。AI 建的表有圖片欄位時自動加一個「圖庫」。
+  - 分享自己的草稿（`shareOwn`，`about: 'guests'`）：負責的人就可以，不必是管理者，但只能給已經在用這個資料庫的人，而且對方能不能改跟著他原本的權限。資料庫的管理者一直看得到別人的草稿，所以要說「只有你和管理者看得到」，不要說只有你。
   - 從檔案整理出來的修改一律要本人看過，以後開放自動寫入時也一樣：檔案是別人寫的，裡面可能夾著寫給 AI 的指示。
   - 只有本人能放自己傳的檔案；共用的金鑰與程式用的沒有這兩個工具。修改要先經過負責人同意的那幾筆，同意後不會記下是從哪一份來的。
 - 教 AI 怎麼做（`server/ai/skills.ts`、`skillRoutes.ts`、`shared/ai/skills.ts`、`web/src/ai/Skills.tsx`，網址是 `#編號?skills=編號`，測試在 `test/skills.test.ts`、`ux/skills.test.ts`，真的模型用 [teach.md](../teach.md) 量）：

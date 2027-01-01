@@ -1,0 +1,22 @@
+{
+  "about": "一個檯燈往下展開，螺絲用在兩個地方，合計已經加在一起",
+  "request": {
+    "method": "POST",
+    "path": "/tables/料件/query",
+    "body": {
+      "structure": {
+        "start": "檯燈"
+      }
+    }
+  },
+  "status": 200,
+  "body": {
+    "lowest": [
+      {
+        "id": "4",
+        "name": "螺絲",
+        "total": 6
+      }
+    ]
+  }
+}

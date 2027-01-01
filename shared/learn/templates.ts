@@ -289,25 +289,27 @@ const projects: Template = {
         { name: '里程碑', kind: 'checkbox', note: '重要的日子，甘特圖上畫成 ◆。' },
         { name: '屬於哪個大項', kind: 'link', from: '專案工作', note: '大項自己不用填日期，照底下的小項算。' },
         { name: '原定開始日', kind: 'date' }, { name: '原定完成日', kind: 'date', note: '一開始談好的日期，用來看現在晚了幾天。' }, { name: '備註', kind: 'text' },
+        { name: '跟著開始', kind: 'links', from: '專案工作', note: '和這幾件一起開始，甘特圖上從頭連到頭。' }, { name: '跟著做完', kind: 'links', from: '專案工作', note: '和這幾件一起做完，甘特圖上從尾連到尾。' },
       ],
       rows: [
-        ['內容準備', to('官網改版'), '進行中', 'me', null, null, null, false, null, null, null, '大項，日期照底下的小項算'],
-        ['整理舊網站內容', to('官網改版'), '完成', 'me', day(-20), day(-14), null, false, to('內容準備'), day(-20), day(-14), null],
-        ['拍產品照片', to('官網改版'), '卡住了', null, day(-3), day(4), to('整理舊網站內容'), false, to('內容準備'), day(-6), day(0), '等樣品寄到'],
-        ['製作與上線', to('官網改版'), '進行中', 'me', null, null, null, false, null, null, null, '大項，日期照底下的小項算'],
-        ['畫新版首頁', to('官網改版'), '進行中', 'me', day(-8), day(2), to('整理舊網站內容'), false, to('製作與上線'), day(-10), day(0), null],
-        ['套用到每一頁', to('官網改版'), '還沒開始', null, day(5), day(14), to('畫新版首頁', '拍產品照片'), false, to('製作與上線'), day(1), day(10), null],
-        ['上線前測試', to('官網改版'), '還沒開始', null, day(15), day(22), to('套用到每一頁'), false, to('製作與上線'), day(11), day(18), null],
-        ['新官網上線', to('官網改版'), '還沒開始', 'me', day(23), day(23), to('上線前測試'), true, to('製作與上線'), day(19), day(19), '里程碑'],
-        ['量新倉庫尺寸', to('倉庫搬遷'), '完成', null, day(-10), day(-7), null, false, null, null, null, null],
-        ['訂貨架', to('倉庫搬遷'), '進行中', 'me', day(-5), day(-1), to('量新倉庫尺寸'), false, null, null, null, '廠商說會晚兩天'],
-        ['搬貨與盤點', to('倉庫搬遷'), '還沒開始', null, day(6), day(10), to('訂貨架'), false, null, null, null, null],
-        ['選攤位', to('年度展覽'), '還沒開始', 'me', day(3), day(8), null, false, null, null, null, null],
+        ['內容準備', to('官網改版'), '進行中', 'me', null, null, null, false, null, null, null, '大項，日期照底下的小項算', null, null],
+        ['整理舊網站內容', to('官網改版'), '完成', 'me', day(-20), day(-14), null, false, to('內容準備'), day(-20), day(-14), null, null, null],
+        ['拍產品照片', to('官網改版'), '卡住了', null, day(-3), day(4), to('整理舊網站內容'), false, to('內容準備'), day(-6), day(0), '等樣品寄到', null, null],
+        ['製作與上線', to('官網改版'), '進行中', 'me', null, null, null, false, null, null, null, '大項，日期照底下的小項算', null, null],
+        ['畫新版首頁', to('官網改版'), '進行中', 'me', day(-8), day(2), to('整理舊網站內容'), false, to('製作與上線'), day(-10), day(0), null, null, null],
+        ['套用到每一頁', to('官網改版'), '還沒開始', null, day(5), day(14), to('畫新版首頁', '拍產品照片'), false, to('製作與上線'), day(1), day(10), null, null, null],
+        ['上線前測試', to('官網改版'), '還沒開始', null, day(15), day(22), to('套用到每一頁'), false, to('製作與上線'), day(11), day(18), null, null, null],
+        ['新官網上線', to('官網改版'), '還沒開始', 'me', day(23), day(23), to('上線前測試'), true, to('製作與上線'), day(19), day(19), '里程碑', null, null],
+        ['量新倉庫尺寸', to('倉庫搬遷'), '完成', null, day(-10), day(-7), null, false, null, null, null, null, null, null],
+        ['訂貨架', to('倉庫搬遷'), '進行中', 'me', day(-5), day(-1), to('量新倉庫尺寸'), false, null, null, null, '廠商說會晚兩天', null, null],
+        ['搬貨與盤點', to('倉庫搬遷'), '還沒開始', null, day(6), day(10), to('訂貨架'), false, null, null, null, null, null, null],
+        ['選攤位', to('年度展覽'), '還沒開始', 'me', day(3), day(8), null, false, null, null, null, null, null, null],
+        ['做展覽海報', to('年度展覽'), '還沒開始', null, day(7), day(13), null, false, null, null, null, null, to('選攤位'), null],
       ],
       automations: [{ name: '工作卡住了就通知負責人', config: { match: 'all', filters: [{ field: '狀態', op: 'is', value: '卡住了' }], notify: { fields: ['負責人'], people: [] } } }],
       comments: [{ row: '拍產品照片', text: '範例留言：樣品改成下星期寄到，拍照先往後排。' }],
       tries: [
-        { kind: '畫面', what: '甘特圖', pic: 'gantt', view: '甘特圖', how: '點橫條改內容，點線改先後，按「＋」加一件事。' },
+        { kind: '畫面', what: '甘特圖', pic: 'gantt', view: '甘特圖', how: '照「能做的 11 件事」一件一件試，做到了會打勾。' },
         { kind: '畫面', what: '看板', pic: 'kanban', view: '看板', how: '拖卡片到另一欄，狀態就改了。' },
         { kind: '提醒與把關', what: '自動通知同事', pic: 'bell', how: '同事把你負責的工作改成「卡住了」，你就會收到通知。' },
         { kind: '提醒與把關', what: '留言與提到同事', pic: 'chat', how: '打開「拍產品照片」，拉到最下面。輸入 @ 提到同事。' },
@@ -317,7 +319,7 @@ const projects: Template = {
       marks: [{ field: '截止日', op: 'past', and: [{ field: '狀態', op: 'isNot', value: '完成' }], color: RED, row: false }],
       views: [
         { kind: 'kanban', name: '看板', config: { by: '狀態' } },
-        { kind: 'timeline', name: '甘特圖', config: { first: true, by: '開始日', timeline: { end: '截止日', color: '狀態', wait: '要等哪幾件', part: '屬於哪個大項', mark: '里程碑', planStart: '原定開始日', planEnd: '原定完成日' } } },
+        { kind: 'timeline', name: '甘特圖', config: { first: true, by: '開始日', timeline: { end: '截止日', color: '狀態', wait: '要等哪幾件', waitStart: '跟著開始', waitEnd: '跟著做完', part: '屬於哪個大項', mark: '里程碑', planStart: '原定開始日', planEnd: '原定完成日' } } },
         { kind: 'calendar', name: '截止日曆', config: { by: '截止日', timeline: { color: '狀態' } } },
         { kind: 'grid', name: '快到期', config: { filters: [{ field: '截止日', op: 'within', value: '7' }, { field: '狀態', op: 'isNot', value: '完成' }], sorts: [{ field: '截止日', desc: false }], remind: true } },
         { kind: 'grid', name: '我的工作', config: { filters: [{ field: '負責人', op: 'isMe' }, { field: '狀態', op: 'isNot', value: '完成' }], sorts: [{ field: '截止日', desc: false }] } },
@@ -748,10 +750,10 @@ const crm: Template = {
 
 const cards: Template = {
   id: 'cards', pic: 'form', name: '名片管理', group: '客戶與聯絡人',
-  about: '收到的名片不再躺在抽屜裡，記得是在哪裡認識的、上次聊了什麼。',
-  gives: ['打幾個字就找到人', '同一家公司的人排在一起', '該再聯絡的人會提醒'],
+  about: '收到的名片不再躺在抽屜裡：原圖留著，也記得在哪裡認識的、上次聊了什麼。',
+  gives: ['打幾個字或看名片圖就找到人', '同一家公司的人排在一起', '該再聯絡的人會提醒'],
   words: '聯絡人 通訊錄 人脈 電話 公司 Email 廠商窗口',
-  limits: '要自己打字或從 Excel 貼上，還不能拍照讀名片。',
+  limits: 'tabloom 自己不會讀名片上的字：把照片交給有連到這裡的 AI 助理，它讀好放進來，你看過才寫入。沒有 AI 助理就自己打字，或從 Excel 貼上。',
   tables: [
     {
       name: '往來公司', note: '名片上的公司，每家一筆。',
@@ -763,17 +765,20 @@ const cards: Template = {
     {
       name: '名片', note: '每張名片一筆。',
       fields: [
-        { name: '姓名', kind: 'text' }, { name: '公司', kind: 'link', from: '往來公司' }, { name: '職稱', kind: 'text' }, { name: '手機', kind: 'text' }, { name: 'Email', kind: 'text' },
-        { name: '標籤', kind: 'multi', options: ['決策者', '技術', '採購', '展覽認識'] }, { name: '在哪裡認識', kind: 'text' }, { name: '交換日期', kind: 'date' }, { name: '備註', kind: 'longtext' },
+        { name: '姓名', kind: 'text' }, { name: '公司', kind: 'link', from: '往來公司' }, { name: '部門', kind: 'text' }, { name: '職稱', kind: 'text' }, { name: '手機', kind: 'text' }, { name: '電話', kind: 'text' }, { name: 'Email', kind: 'text' },
+        { name: '名片圖', kind: 'image' }, { name: '背面', kind: 'image' }, { name: '其他資訊', kind: 'longtext', note: '名片上印了、但沒有自己一欄的，例如傳真、LINE。' },
+        { name: '標籤', kind: 'multi', options: ['決策者', '技術', '採購', '展覽認識'] }, { name: '在哪裡認識', kind: 'text' }, { name: '取得日期', kind: 'date' }, { name: '備註', kind: 'longtext' },
       ],
       rows: [
-        ['王小明', to('山海精機'), '業務經理', '0900-000-101', 'ming@shanhai.example', '採購\n決策者', '年度展覽', day(-30), '喜歡先看樣品。'], ['李小華', to('山海精機'), '工程師', '0900-000-102', 'hua@shanhai.example', '技術', '工廠參觀', day(-28), null],
-        ['陳大文', to('日日選物'), '店長', '0900-000-103', 'wen@daily.example', '決策者', '客戶介紹', day(-14), null], ['林雅婷', to('青田學苑'), '課程主任', '0900-000-104', 'ting@qingtian.example', '決策者\n展覽認識', '年度展覽', day(-5), '下個月有新課程。'], ['張志偉', to('青田學苑'), '講師', '0900-000-105', 'wei@qingtian.example', '技術\n展覽認識', '年度展覽', day(-5), null],
+        ['王小明', to('山海精機'), '業務部', '業務經理', '0900-000-101', '02-5550-1201', 'ming@shanhai.example', photo('card-ming'), null, '分機 216', '採購\n決策者', '年度展覽', day(-30), '喜歡先看樣品。'], ['李小華', to('山海精機'), '技術部', '工程師', '0900-000-102', null, 'hua@shanhai.example', photo('card-hua'), null, null, '技術', '工廠參觀', day(-28), null],
+        ['陳大文', to('日日選物'), null, '店長', '0900-000-103', null, 'wen@daily.example', photo('card-wen'), null, null, '決策者', '客戶介紹', day(-14), null], ['林雅婷', to('青田學苑'), null, '課程主任', '0900-000-104', null, 'ting@qingtian.example', photo('card-ting'), null, null, '決策者\n展覽認識', '年度展覽', day(-5), '下個月有新課程。'], ['張志偉', to('青田學苑'), null, '講師', '0900-000-105', null, 'wei@qingtian.example', photo('card-wei'), null, null, '技術\n展覽認識', '年度展覽', day(-5), null],
       ],
       views: [
+        { kind: 'gallery', name: '看名片找人', config: { by: '名片圖', first: true } },
+        { kind: 'grid', name: '這個月新增', config: { filters: [{ field: '取得日期', op: 'during', value: '這個月' }], sorts: [{ field: '取得日期', desc: true }] } },
         { kind: 'grid', name: '依公司', config: { group: '公司' } },
-        { kind: 'calendar', name: '什麼時候認識的', config: { by: '交換日期' } },
-        { kind: 'form', name: '新增一張名片', config: { form: { intro: '收到名片時先記下來。', fields: ['姓名', '公司', '職稱', '手機', 'Email', '在哪裡認識', '交換日期'], required: ['姓名'] } } },
+        { kind: 'calendar', name: '什麼時候認識的', config: { by: '取得日期' } },
+        { kind: 'form', name: '新增一張名片', config: { form: { intro: '收到名片時先記下來。', fields: ['名片圖', '姓名', '公司', '部門', '職稱', '手機', '電話', 'Email', '在哪裡認識', '取得日期'], required: ['姓名'] } } },
       ],
     },
     {
@@ -783,7 +788,7 @@ const cards: Template = {
       views: [
         { kind: 'grid', name: '該聯絡了', config: { filters: [{ field: '下次聯絡', op: 'within', value: '3' }, { field: '已經聯絡', op: 'isFalse' }], sorts: [{ field: '下次聯絡', desc: false }], remind: true } },
         { kind: 'calendar', name: '聯絡日曆', config: { by: '下次聯絡' } },
-        { kind: 'overview', name: '人脈報告', config: { tiles: [{ table: '名片', title: '名片', unit: '張' }, { table: '往來公司', title: '公司', unit: '家' }, { table: '往來紀錄', view: '該聯絡了', title: '該聯絡了', unit: '位' }, { table: '往來紀錄', view: '該聯絡了', list: true, title: '該聯絡的人' }] } },
+        { kind: 'overview', name: '人脈報告', config: { tiles: [{ table: '名片', title: '名片', unit: '張' }, { table: '名片', view: '這個月新增', title: '這個月新增', unit: '張' }, { table: '往來公司', title: '公司', unit: '家' }, { table: '往來紀錄', view: '該聯絡了', title: '該聯絡了', unit: '位' }, { table: '往來紀錄', view: '該聯絡了', list: true, title: '該聯絡的人' }] } },
       ],
     },
   ],
@@ -882,22 +887,22 @@ const stock: Template = {
 const finder: Template = {
   id: 'finder', pic: 'chat', name: '找窗口與表單', group: '窗口與協作',
   about: '這件事該找誰、要填哪張表單、要準備什麼，新人也查得到。',
-  gives: ['用平常的說法就找得到窗口和表單', '窗口請假時看得到代理人', '找不到的留下問題，補上之後大家都查得到'],
+  gives: ['用平常的說法就找得到窗口和表單', '窗口請假時，馬上看到今天找哪位代理人', '找不到的留下問題，補上之後大家都查得到'],
   words: '負責人 部門 分機 代理人 申請單 常見問題 問答 FAQ 流程 名冊 誰負責 新人',
   tables: [
     {
       name: '窗口名冊', note: '每位窗口一筆。換人時只要改這裡，「常見事情」會跟著變。',
       fields: [
         { name: '窗口', kind: 'text' }, { name: '單位', kind: 'select', options: ['行政', '人事', '資訊', '採購', '業務支援'] }, { name: '負責什麼', kind: 'text' },
-        { name: '代理人', kind: 'link', from: '窗口名冊', note: '窗口請假時找這一位。' }, { name: '分機', kind: 'text' }, { name: 'Email', kind: 'text' },
+        { name: '代理人', kind: 'link', from: '窗口名冊', note: '窗口請假時找這一位。' }, { name: '今天不在', kind: 'checkbox', note: '請假、出差時打勾，回來再拿掉。' }, { name: '分機', kind: 'text' }, { name: 'Email', kind: 'text' },
       ],
       rows: [
-        ['王小明', '行政', '門禁、座位、郵件包裹', to('李小華'), '0101', 'ming@office.example'], ['李小華', '行政', '會議室、訪客、公務車', to('王小明'), '0102', 'hua@office.example'],
-        ['陳大文', '資訊', '電腦、帳號、軟體安裝', to('張志偉'), '0201', 'wen@office.example'], ['張志偉', '資訊', '網路與檔案權限', to('陳大文'), '0202', 'wei@office.example'],
-        ['林雅婷', '人事', '請假、在職證明、教育訓練', null, '0301', 'ting@office.example'], ['黃美玲', '採購', '詢價、下單、廠商資料', null, '0401', 'ling@office.example'],
+        ['王小明', '行政', '門禁、座位、郵件包裹', to('李小華'), false, '0101', 'ming@office.example'], ['李小華', '行政', '會議室、訪客、公務車', to('王小明'), true, '0102', 'hua@office.example'],
+        ['陳大文', '資訊', '電腦、帳號、軟體安裝', to('張志偉'), false, '0201', 'wen@office.example'], ['張志偉', '資訊', '網路與檔案權限', to('陳大文'), false, '0202', 'wei@office.example'],
+        ['林雅婷', '人事', '請假、在職證明、教育訓練', null, false, '0301', 'ting@office.example'], ['黃美玲', '採購', '詢價、下單、廠商資料', null, false, '0401', 'ling@office.example'],
       ],
       rules: [{ kind: 'unique', fields: ['窗口'] }],
-      views: [{ kind: 'kanban', name: '依單位', config: { by: '單位' } }, { kind: 'grid', name: '還沒有代理人', config: { filters: [{ field: '代理人', op: 'empty' }] } }],
+      views: [{ kind: 'kanban', name: '依單位', config: { by: '單位' } }, { kind: 'grid', name: '今天不在的窗口', config: { filters: [{ field: '今天不在', op: 'isTrue' }] } }, { kind: 'grid', name: '還沒有代理人', config: { filters: [{ field: '代理人', op: 'empty' }] } }],
     },
     {
       name: '常見事情', note: '大家常問的每一件事一筆：找誰、填哪張表單、準備什麼。',
@@ -919,9 +924,11 @@ const finder: Template = {
         ['借投影機要填什麼', null, null, null, null, null, null, null],
       ],
       rules: [{ kind: 'unique', fields: ['想做什麼'] }],
-      order: ['想做什麼', '大家也會這樣說', '類別', '找誰', '分機', '代理人', '要填的表單', '要準備什麼', '大約幾天', '下次確認'],
+      order: ['想做什麼', '大家也會這樣說', '類別', '找誰', '今天不在', '代理人', '分機', '要填的表單', '要準備什麼', '大約幾天', '下次確認'],
+      marks: [{ field: '今天不在', op: 'isTrue', color: ORANGE, row: true }],
       views: [
-        { kind: 'grid', name: '依類別', config: { group: '類別', order: ['想做什麼', '大家也會這樣說', '類別', '找誰', '分機', '代理人', '要填的表單'], filters: [{ field: '找誰', op: 'notEmpty' }] } },
+        { kind: 'grid', name: '依類別', config: { group: '類別', order: ['想做什麼', '找誰', '今天不在', '代理人', '分機', '要填的表單', '大家也會這樣說', '類別'], filters: [{ field: '找誰', op: 'notEmpty' }] } },
+        { kind: 'grid', name: '今天要找代理人的事', config: { filters: [{ field: '今天不在', op: 'isTrue' }], order: ['想做什麼', '代理人', '找誰', '今天不在', '要填的表單'] } },
         { kind: 'grid', name: '還沒有答案', config: { filters: [{ field: '找誰', op: 'empty' }] } },
         { kind: 'grid', name: '該確認還對不對', config: { filters: [{ field: '下次確認', op: 'within', value: '7' }], sorts: [{ field: '下次確認', desc: false }], remind: true } },
         { kind: 'calendar', name: '確認日曆', config: { by: '下次確認' } },
@@ -932,12 +939,13 @@ const finder: Template = {
       ],
       tries: [
         { kind: '欄位與計算', what: '用平常的說法找', pic: 'chat', how: '在上方搜尋「識別證」，會找到「門禁卡不見了」。' },
+        { kind: '欄位與計算', what: '窗口請假就看到代理人', pic: 'link', view: '依類別', how: '到「窗口名冊」勾選「今天不在」，他負責的事會變成橘色，照「代理人」去找。' },
         { kind: '畫面', what: '收集沒有答案的問題', pic: 'form', view: '還沒有答案', how: '補上「找誰」，這一題就從這裡消失。' },
       ],
     },
   ],
   computed: [
-    { table: '常見事情', link: '找誰', lookup: ['分機', '代理人'] },
+    { table: '常見事情', link: '找誰', lookup: ['今天不在', '代理人', '分機'] },
     { table: '窗口名冊', name: '負責幾件事', rollup: { table: '常見事情', link: '找誰' } },
   ],
 }
@@ -998,10 +1006,66 @@ const meetings: Template = {
   ],
 }
 
+const chase: Template = {
+  id: 'chase', pic: 'remind', name: '收件與回填催辦', group: '窗口與協作',
+  about: '問題或資料發給好幾個人，誰還沒回、空了幾天，一眼就看到。',
+  gives: ['超過 3 天沒回的自動挑出來提醒', '每個人打開就看到自己要回的', '每件事回了幾份、還差幾份自動算'],
+  words: '回填 催繳 催辦 收件 回覆 處置 問題清單 調查 追蹤 逾期 未回 回收 彙整 issue',
+  tables: [
+    {
+      name: '要收的事', note: '發出去要大家回覆的每一件事一筆，例如一次盤點、一批問題。',
+      fields: [{ name: '事項', kind: 'text' }, { name: '類別', kind: 'select', options: ['問題處置', '資料更新', '意見調查'] }, { name: '發起人', kind: 'person' }, { name: '截止日', kind: 'date' }, { name: '說明', kind: 'longtext' }],
+      rows: [
+        ['第一批試產問題', '問題處置', 'me', day(2), '每一題寫出原因和怎麼處理。'], ['辦公設備年度盤點', '資料更新', 'me', day(6), '確認數量和放在哪裡，不對的直接改。'], ['春季課程想上什麼', '意見調查', null, day(15), '寫一到三個主題就好。'],
+      ],
+      rules: [{ kind: 'unique', fields: ['事項'] }],
+      order: ['事項', '類別', '要回幾份', '已經回了', '還差幾份', '截止日', '發起人', '說明'],
+      views: [{ kind: 'calendar', name: '截止日曆', config: { by: '截止日', timeline: { color: '類別' } } }],
+    },
+    {
+      name: '回填清單', note: '一個人要回的一件事一筆；填好「回覆內容」和「回覆日」就算回了。',
+      fields: [
+        { name: '編號', kind: 'text' }, { name: '要回什麼', kind: 'text' }, { name: '事項', kind: 'link', from: '要收的事' }, { name: '單位', kind: 'select', options: ['研發', '品保', '生產', '行政'] }, { name: '負責人', kind: 'person' },
+        { name: '狀態', kind: 'select', options: ['還沒回', '需要協助', '已回覆'], look: { colors: { 還沒回: YELLOW, 需要協助: RED, 已回覆: GREEN } } },
+        { name: '發出日', kind: 'date' }, { name: '回覆內容', kind: 'longtext', note: '原因、處置或更新後的內容。' }, { name: '回覆日', kind: 'date' }, { name: '交辦的人', kind: 'person' },
+      ],
+      rows: [
+        ['R-001', '外殼接縫不平', to('第一批試產問題'), '研發', 'me', '還沒回', day(-6), null, null, 'me'], ['R-002', '螺絲鎖不緊', to('第一批試產問題'), '生產', null, '已回覆', day(-6), '扭力設定偏低，已經調高並重鎖。', day(-4), 'me'],
+        ['R-003', '標籤貼歪', to('第一批試產問題'), '品保', null, '還沒回', day(-5), null, null, 'me'], ['R-004', '開機太慢', to('第一批試產問題'), '研發', 'me', '還沒回', day(-1), null, null, 'me'],
+        ['R-005', '二樓會議室設備', to('辦公設備年度盤點'), '行政', 'me', '已回覆', day(-8), '投影機 2 台、白板 1 面，位置正確。', day(-7), 'me'], ['R-006', '實驗室設備', to('辦公設備年度盤點'), '研發', null, '需要協助', day(-8), null, null, 'me'],
+        ['R-007', '倉庫設備', to('辦公設備年度盤點'), '生產', null, '還沒回', day(-2), null, null, 'me'], ['R-008', '品保想上的課', to('春季課程想上什麼'), '品保', null, '還沒回', day(0), null, null, null],
+      ],
+      rules: [{ kind: 'unique', fields: ['編號'] }],
+      order: ['編號', '要回什麼', '事項', '單位', '負責人', '狀態', '等了幾天', '最晚哪天回', '回覆內容', '回覆日', '發出日', '交辦的人'],
+      marks: [{ field: '最晚哪天回', op: 'past', and: [{ field: '狀態', op: 'isNot', value: '已回覆' }], color: RED, row: false }],
+      automations: [{ name: '需要協助就通知交辦的人', config: { match: 'all', filters: [{ field: '狀態', op: 'is', value: '需要協助' }], notify: { fields: ['交辦的人'], people: [] } } }],
+      views: [
+        { kind: 'grid', name: '超過 3 天沒回', config: { order: ['編號', '要回什麼', '負責人', '等了幾天', '狀態', '單位', '事項'], filters: [{ field: '最晚哪天回', op: 'past' }, { field: '狀態', op: 'isNot', value: '已回覆' }], sorts: [{ field: '等了幾天', desc: true }], remind: true } },
+        { kind: 'grid', name: '我要回的', config: { filters: [{ field: '負責人', op: 'isMe' }, { field: '狀態', op: 'isNot', value: '已回覆' }], sorts: [{ field: '發出日', desc: false }] } },
+        { kind: 'kanban', name: '回覆看板', config: { by: '狀態' } },
+        { kind: 'grid', name: '依事項', config: { group: '事項' } },
+        { kind: 'chart', name: '哪個單位還沒回', config: { by: '單位', chart: { shape: 'bar', split: '狀態' } } },
+        { kind: 'form', name: '新增一件要回的', config: { form: { intro: '要請同事回覆的事，一件填一次。', fields: ['編號', '要回什麼', '事項', '單位', '負責人', '發出日'], required: ['編號', '要回什麼', '事項', '發出日'] } } },
+        { kind: 'overview', name: '催辦報告', config: { note: '先看誰等最久。', tiles: [
+          { table: '回填清單', view: '超過 3 天沒回', title: '超過 3 天沒回', unit: '件' }, { table: '回填清單', view: '我要回的', title: '我要回的', unit: '件' },
+          { table: '回填清單', view: '哪個單位還沒回' }, { table: '回填清單', view: '超過 3 天沒回', list: true, title: '等最久的' }] } },
+      ],
+      tries: [{ kind: '提醒與把關', what: '挑出太久沒回的', pic: 'remind', view: '超過 3 天沒回', how: '把一件改成「已回覆」，它就從這裡消失，「要收的事」也少差一份。' }],
+    },
+  ],
+  computed: [
+    { table: '要收的事', name: '要回幾份', rollup: { table: '回填清單', link: '事項' } },
+    { table: '要收的事', name: '已經回了', rollup: { table: '回填清單', link: '事項', only: { field: '狀態', value: '已回覆' } } },
+    { table: '要收的事', name: '還差幾份', formula: { first: '要回幾份', steps: [{ op: '-', field: '已經回了' }] } },
+    { table: '回填清單', name: '最晚哪天回', formula: { first: '發出日', steps: [{ op: '+', number: '3' }] } },
+    { table: '回填清單', name: '等了幾天', formula: { first: '發出日', steps: [{ op: 'to', field: '回覆日', untilToday: '' }] }, look: { unit: '天' } },
+  ],
+}
+
 const events: Template = {
   id: 'events', pic: 'form', name: '活動籌備與報名', group: '窗口與協作',
   about: '籌備工作、報名、座位和報到都在同一個地方，還剩幾個名額自動算。',
-  gives: ['大家填表單報名，還剩幾個名額自動算', '拖曳名字就能排座位', '當天點一下就完成報到'],
+  gives: ['大家填表單報名，還剩幾個名額自動算', '每個人看得到自己報了哪幾場，要改自己改', '拖曳名字就能排座位', '當天點一下就完成報到'],
   words: '聚餐 尾牙 家庭日 課程 訓練 講座 簽到 報到 座位 桌次 名單 籌辦 檢查表 餐點',
   limits: '名額滿了仍然可以報名，要自己關掉表單或通知對方。',
   tables: [
@@ -1033,16 +1097,17 @@ const events: Template = {
       name: '報名名單', note: '一個人報名一場活動一筆，同一場不能重複報名。',
       fields: [
         { name: '姓名', kind: 'text' }, { name: '活動', kind: 'link', from: '活動清單' }, { name: '單位', kind: 'text' }, { name: '共幾人', kind: 'number', note: '包含自己。' },
-        { name: '餐點', kind: 'select', options: ['葷食', '素食', '不用餐'] }, { name: '桌次', kind: 'select', options: ['第一桌', '第二桌', '第三桌'] }, { name: '報名日', kind: 'date' }, { name: '已報到', kind: 'checkbox' },
+        { name: '餐點', kind: 'select', options: ['葷食', '素食', '不用餐'] }, { name: '本人', kind: 'person', note: '報名的同事；填了才會出現在他的「我的報名」。' }, { name: '桌次', kind: 'select', options: ['第一桌', '第二桌', '第三桌'] }, { name: '報名日', kind: 'date' }, { name: '已報到', kind: 'checkbox' },
       ],
       rows: [
-        ['王小明', to('部門聚餐'), '業務', 1, '葷食', '第一桌', day(-4), false], ['李小華', to('部門聚餐'), '業務', 2, '素食', '第一桌', day(-4), false], ['陳大文', to('部門聚餐'), '研發', 1, '葷食', '第二桌', day(-3), false],
-        ['林雅婷', to('部門聚餐'), '行政', 3, '葷食', '第二桌', day(-2), false], ['張志偉', to('部門聚餐'), '研發', 1, '素食', null, day(-1), false],
-        ['黃美玲', to('新人訓練'), '採購', 1, '葷食', null, day(-2), false], ['吳家豪', to('新人訓練'), '研發', 1, '不用餐', null, day(-1), false],
+        ['王小明', to('部門聚餐'), '業務', 1, '葷食', 'me', '第一桌', day(-4), false], ['李小華', to('部門聚餐'), '業務', 2, '素食', null, '第一桌', day(-4), false], ['陳大文', to('部門聚餐'), '研發', 1, '葷食', null, '第二桌', day(-3), false],
+        ['林雅婷', to('部門聚餐'), '行政', 3, '葷食', null, '第二桌', day(-2), false], ['張志偉', to('部門聚餐'), '研發', 1, '素食', null, null, day(-1), false],
+        ['黃美玲', to('新人訓練'), '採購', 1, '葷食', null, null, day(-2), false], ['吳家豪', to('新人訓練'), '研發', 1, '不用餐', null, null, day(-1), false],
       ],
       rules: [{ kind: 'unique', fields: ['活動', '姓名'] }],
       views: [
         { kind: 'form', name: '我要報名', config: { form: { intro: '選好活動、填上名字就完成報名。', fields: ['活動', '姓名', '單位', '共幾人', '餐點'], required: ['活動', '姓名', '共幾人'] } } },
+        { kind: 'grid', name: '我的報名', config: { filters: [{ field: '本人', op: 'isMe' }] } },
         { kind: 'kanban', name: '排座位', config: { by: '桌次' } },
         { kind: 'grid', name: '還沒報到', config: { filters: [{ field: '已報到', op: 'isFalse' }], group: '活動' } },
         { kind: 'chart', name: '餐點要幾份', config: { by: '餐點', chart: { shape: 'bar', split: '活動', total: { op: 'sum', field: '共幾人' } } } },
@@ -1181,7 +1246,7 @@ const structure: Template = {
   computed: [{ table: '料件', name: '用在幾種上層', rollup: { table: '用料表', link: '用料' } }],
 }
 
-export const TEMPLATES: Template[] = [equipment, stock, rooms, finder, meetings, events, projects, budget, quotes, crm, cards, contacts, releases, specs, structure, production]
+export const TEMPLATES: Template[] = [equipment, stock, rooms, finder, meetings, chase, events, projects, budget, quotes, crm, cards, contacts, releases, specs, structure, production]
 export const TEMPLATE_GROUPS = [...new Set(TEMPLATES.map((t) => t.group))]
 
 export interface TryAt extends Try { template: Template; table: TemplateTable }

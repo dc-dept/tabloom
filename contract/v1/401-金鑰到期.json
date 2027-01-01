@@ -1,0 +1,12 @@
+{
+  "about": "和金鑰不對一樣處理",
+  "key": "expired",
+  "request": {
+    "method": "GET",
+    "path": "/tables"
+  },
+  "status": 401,
+  "body": {
+    "error": "這把金鑰已經到期。請負責的人在 tabloom 的「系統對接」延長，程式不用改。"
+  }
+}

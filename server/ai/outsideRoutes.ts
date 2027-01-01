@@ -1,7 +1,7 @@
 // 給 AI 助理、程式與其他系統用的 API（/api/v1 與 MCP）。只認金鑰或平台給的身分，不認登入。
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import type pg from 'pg'
-import { type Proposal, type EditableKind, type Me, type Table, type Suspect, canCorrect } from '../../shared/types.ts'
+import { emptyConfig, type Proposal, type EditableKind, type Me, type Table, type Suspect, canCorrect } from '../../shared/types.ts'
 import { similarTables } from '../../shared/table/similar.ts'
 import { readAdvice, todoList, type AdviceInput } from './advice.ts'
 import { addMatch, findKeys, grantOf, isProgramToken, MAX_ROWS, ProblemsError, putRows, readBatch, type Sent, type UsedProgram } from './programs.ts'
@@ -53,7 +53,7 @@ export const outsideRoutes = (ctx: Context) => {
   const {
   pool, url, platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
   projections, prefs, suspects, advice, missing, measures, skills, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
-  automate, changed, propose, sharing, setStage, linkTo, canCreate, newTable, makes, originals, pictures, files,
+  automate, changed, propose, sharing, setStage, stager, linkTo, canCreate, newTable, makes, originals, pictures, files,
   } = ctx, connect = connecting(ctx)
   /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
   const used = new Map<string, { minute: number; count: number }>()
@@ -224,7 +224,7 @@ export const outsideRoutes = (ctx: Context) => {
     if (odd.length) throw new UserError(`key 寫的 ${odd.map((k) => `「${k}」`).join('、')} 不在 fields 裡。`)
     for (const f of fields) if (f.kind === 'link' || f.kind === 'links') {
       if (!f.linkTable) throw new UserError(`「${f.name}」要寫 linkTable，說明連到哪一張表。`)
-      f.linkTable = grantOf(p, f.linkTable).table
+      if (f.linkTable !== name.trim()) f.linkTable = grantOf(p, f.linkTable).table
     }
     if (!await canCreate(target, cat, access)) throw new UserError('開金鑰的人不能在這個資料庫建表，所以程式也不能。', 403)
     const like = evenIfSimilar || cat.tables.some((t) => t.name === name.trim()) ? [] : similarTables({ name, fields: fields.map((f) => f.name) }, cat.tables)
@@ -345,9 +345,20 @@ export const outsideRoutes = (ctx: Context) => {
     return { state: 'waiting', message: `還沒有救回。請把 link 給本人，他打開會看到這 ${found.length} 筆，按「對」才會救回，當時一起刪掉的也會跟著回來。不需要再送一次。`, link: linkTo(database, name, { change: memberKeys.sealAsk(key, { about: 'restore', table: name, rows: found.map((f) => f.kept!.id) }) }) }
   })
 
+  /** 自己的草稿（例如名片）：負責的人就能給已經在用的同事看，不必是管理者。和「草稿」視窗邀請的是同一份名單。 */
+  const shareOwn = async ({ database, me, ...key }: UsedKey, table: string, people: string[], access: 'view' | 'edit', until?: string) => {
+    if (until !== undefined) throw new UserError('草稿的分享不能設期限。請先問本人：不設期限可不可以，之後隨時能收回。')
+    const { stage } = await stager({ params: { db: database, table }, me }), to = [...new Set(people.map((p) => p.trim().toLowerCase()))]
+    const found = to.map((email) => ({ email, at: stage.people.find((p) => !p.group && p.name.toLowerCase() === email) })), lost = found.filter((f) => !f.at).map((f) => f.email)
+    if (lost.length) throw new UserError(`${lost.join('、')}還沒有在用這個資料庫，要先請管理者 ${stage.owner} 邀請，之後才能把「${table}」分享給他；email 打錯的話請問本人。`, 409)
+    return { state: 'waiting', message: `還沒有分享。請把 link 給本人，他打開看過再按才會分享，只分享「${table}」，仍然是草稿，其他同事看不到。${access === 'view' ? '能不能改是跟著對方在這個資料庫的權限：原本只能看的就只能看，原本可以改的也能改這張，請告訴本人。' : ''}不需要再送一次。`,
+      link: linkTo(database, table, { change: memberKeys.sealAsk({ ...key, database, me }, { about: 'guests', table, people: found.map((f) => ({ user: f.at!.user, email: f.email })) }) }) }
+  }
+
   /** AI 想分享給同事：填好邀請的畫面，由本人看過再按。已經在用的人看得到什麼不從這裡改，免得少看到原本有的。 */
   const shareFor = async (key: UsedKey, read: Caller['read'], { people, access, tables, until }: ShareInput) => read(async ({ cat }) => {
-    const { database, me } = key
+    const { database, me } = key, own = tables?.length === 1 ? find(cat, tables[0]!) : null
+    if (own?.draft && !own.draft.of && own.can.alter) return shareOwn(key, own.name, people, access, until)
     const to = [...new Set(people.map((p) => p.trim().toLowerCase()))], wrong = to.filter((p) => !isEmail(p)), [one, ...more] = [...new Set(tables)]
     if (wrong.length) throw new UserError(`${wrong.map((w) => `「${w}」`).join('、')}不是 email。請先問對話的人是哪一位。`)
     if (to.includes(me.email)) throw new UserError('不能分享給本人。')
@@ -434,13 +445,15 @@ export const outsideRoutes = (ctx: Context) => {
       for (const f of firstInput) {
         const at = cat.table(f.table)
         rows.checkOpen(at)
-        if (at === table || first.some((x) => x.table === at)) throw new UserError(`「${at.name}」只能寫一次；同一張表的寫在一起。`)
+        if (at === table || first.some((x) => x.table === at)) throw new UserError(`「${at.name}」只能寫一次；同一張表的都寫在 rows，彼此要連的，連結欄位直接寫對方的名稱。`)
         const from = await fromFiles.place(at, { database, user: me.id }, f.rows, file), list = await readItems(tx, cat, at, 'insert', from.input, from.from, first), had = await taken(tx, cat, at, list)
         if (had) throw new UserError(`「${at.name}」裡已經有「${had}」，不用再新增；從 first 拿掉，rows 直接寫它的名稱就會連過去。`, 409)
         first.push({ oid: String(await tableOid(tx, cat, at.name)), table: at, items: list })
       }
       if (first.length && [table, ...first.map((f) => f.table)].some(rows.holdsAdd)) throw new UserError('其中有表的新增要先經過同意，不能一起送。請拿掉 first，先新增被連到的那一筆，請本人按「對」，同意後再送其他的。', 409)
       const items = await readItems(tx, cat, table, action, placed.input, placed.from, first, original)
+      for (const [at, its] of [...first.map((f) => [f.table, f.items] as const), [table, items] as const]) for (const i of its) { const why = rows.notMine(at, i.values); if (why) throw new UserError(why, 403) }
+      if (items.some((i) => i.peers) && rows.holdsAdd(table)) throw new UserError(`「${table.name}」的新增要先經過同意，同意後才連得起來。請先不要寫彼此的連結，同意後再用 update_rows 補上。`, 409)
       const spare = first.find((f, to) => f.items.some((_, at) => ![...items, ...first.flatMap((x) => x.items)].some((i) => Object.values(i.links ?? {}).some((l) => l.to === to && l.at === at))))
       if (spare) throw new UserError(`first 的「${spare.table.name}」有一筆沒有被連到。rows 的連結欄位要寫它的名稱；沒有關係的請另外送。`)
       return { oid: String(await tableOid(tx, cat, table.name)), items, gated: action === 'insert' ? rows.holdsAdd(table) : !!table.gate?.holds && items.some((i) => Object.keys(i.values).some((f) => table.gate!.fields.includes(f))), twins: (await repeated(tx, cat, table, items)).size, odd: await suspicious(tx, cat, table, items), first }
@@ -477,7 +490,7 @@ export const outsideRoutes = (ctx: Context) => {
     for (const f of fields) {
       const links = f.kind === 'link' || f.kind === 'links'
       if (links && !f.linkTable) throw new UserError(`「${f.name}」要寫 linkTable，說明連到哪一張表。`)
-      if (links) cat.table(f.linkTable!)
+      if (links && f.linkTable !== name.trim()) cat.table(f.linkTable!)
     }
     // 只比這把金鑰看得到的表；看不到的連提都不提。
     const like = evenIfSimilar ? [] : similarTables({ name, fields: fields.map((f) => f.name) }, cat.tables)
@@ -487,9 +500,13 @@ export const outsideRoutes = (ctx: Context) => {
     const id = await memberKeys.reserveTable(key)
     try {
       const made = await newTable({ params: { db: database }, me, body: { name, draft: true, fields: fields.map(({ name, kind, options, linkTable }) => ({ name, kind: kind as EditableKind,
-        ...((kind === 'select' || kind === 'multi') && { options: options ?? [] }), ...((kind === 'link' || kind === 'links') && { linkTable }) })) } })
+        ...((kind === 'select' || kind === 'multi') && { options: options ?? [] }), ...((kind === 'link' || kind === 'links') && { linkTable }) })) } }, async (_, now, table) => {
+        // 有圖的表，打開就能看圖找，不必本人自己再加一個畫面。
+        const picture = table.fields.find((f) => f.kind === 'image')
+        if (picture) await now.meta.createView(table.name, 'gallery', '圖庫', { ...emptyConfig(), by: picture.name })
+      })
       await memberKeys.created(key, id, String(await tableOid(target, cat, made.name)))
-      return { table: made.name, link: linkTo(database, made.name), message: `已經建立「${made.name}」，先是草稿，其他同事還看不到。要給大家用，請本人在 tabloom 按「變成正式」；要刪除也請本人處理。` }
+      return { table: made.name, link: linkTo(database, made.name), message: `已經建立「${made.name}」，先是草稿，只有本人和資料庫的管理者看得到。要給某幾位同事看，用 share_with；要給大家用，請本人在 tabloom 按「變成正式」；要刪除也請本人處理。` }
     } catch (e) {
       await memberKeys.forget(id)
       const known = explainError(e)

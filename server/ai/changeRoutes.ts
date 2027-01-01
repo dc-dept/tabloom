@@ -45,6 +45,10 @@ export const changeRoutes = (context: Context) => {
     const table = cat.table(asked.table)
     if (asked.about === 'see') { await sharing.people(req, table.name); return asked }
     if (asked.about === 'fields' && !ownsTable(table)) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403)
+    if (asked.about === 'guests') {
+      if (!table.draft || !ownsTable(table)) throw new UserError(`「${table.name}」已經不是你的草稿了。要改誰看得到，請到「邀請同事、設定權限」。`, 409)
+      return asked
+    }
     if (asked.about !== 'fields' && !table.can.delete) throw new UserError('你不能刪除或救回這張表的資料。', 403)
     return asked
   })
@@ -65,7 +69,7 @@ export const changeRoutes = (context: Context) => {
     for (const t of [table, ...before.map((f) => f.table)]) rows.checkOpen(t)
     if (!payload || !('items' in payload)) throw new UserError('這次的修改已經處理過了。', 409)
     const skip = new Set(req.body?.skip), edited = new Map(req.body?.edit?.map((e) => [e.row, e.values]))
-    if (before.length && (skip.size || payload.items.some((item, i) => Object.keys(edited.get(i) ?? {}).some((n) => item.links?.[n])))) throw new UserError(TOGETHER, 409)
+    if ((before.length || payload.items.some((i) => i.peers)) && (skip.size || payload.items.some((item, i) => Object.keys(edited.get(i) ?? {}).some((n) => item.links?.[n] ?? item.peers?.[n])))) throw new UserError(TOGETHER, 409)
     const items = payload.items.flatMap((item, i) => (skip.has(i) ? [] : [{ ...item, values: { ...item.values, ...edited.get(i) } }]))
     const left = payload.items.filter((_, i) => skip.has(i))
     if (!items.length) throw new UserError('請至少勾一筆，或選「全部不要」。')
@@ -105,7 +109,7 @@ export const changeRoutes = (context: Context) => {
     }
     const { change, payload } = await proposal(req)
     if (!payload || !('items' in payload)) throw new UserError('這次的修改已經處理過了。', 409)
-    if (payload.first) throw new UserError(TOGETHER, 409)
+    if (payload.first || payload.items.some((i) => i.peers)) throw new UserError(TOGETHER, 409)
     const rest = payload.items.filter((_, i) => !only.has(i))
     await memberKeys.move(owner(req), change.id, 'waiting', 'refused')
     try {
