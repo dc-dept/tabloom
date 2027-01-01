@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { Access, AccessKey, AppAccount, AppConnection, Database, GroupShare, Member, MemberLimit, Members, RowLimit, Shared } from '../../shared/types.ts'
 import { NEVER } from '../../shared/types.ts'
 import { Budget } from '../budget.ts'
-import { createPool, prepare, quote, restructure, transaction, type Db } from '../db.ts'
+import { alwaysAsked, createPool, prepare, quote, restructure, transaction, type Db } from '../db.ts'
 import { syncGates, TEAM } from '../access/gates.ts'
 import { explainConnectError, UserError } from '../errors.ts'
 import { settle } from '../access/drafts.ts'
@@ -95,7 +95,10 @@ export const BEST = `best as (select distinct on (s.database_id, p.user_id) s.da
 const keepDuties = (where: string) => `insert into tabloom.checks (database_id, table_name, every, user_id) select g.database_id, g.table_name, ${NEVER}, g.user_id from tabloom.managers g where ${where}
   on conflict (database_id, table_name) do update set user_id = excluded.user_id where checks.user_id is null returning 1`
 
-interface MemberRow extends Omit<Database, 'owner'> { owner: boolean; password_encrypted: Buffer | null; /** 透過群組進來的，用群組的帳號。 */ grouped: boolean }
+interface MemberRow extends Omit<Database, 'owner'> { owner: boolean; password_encrypted: Buffer | null; /** 透過群組進來的，用群組的帳號。 */ grouped: boolean; /** 群組設了「每個人只看自己的」：這個人是誰。 */ me: string | null }
+
+/** 這個群組有哪張表是每個人只看自己的：同一個帳號，每個人看到的不一樣。 */
+export const EACH = (s: string) => `coalesce(jsonb_path_exists(${s}.limits, '$.*.filters[*] ? (@.op == "isMe")'), false)`
 
 // 人員異動或期限到了，下一個請求就要擋下，所以每次都重新判斷，不靠事後的清理。
 const FROM = `
@@ -106,7 +109,7 @@ const FROM = `
 const SELECT = `
   select d.id::text, d.name, d.host, d.port, d.database, d.schema_name as schema, d.ssl,
          d.owner_id = m.user_id as owner, (select email from tabloom.users where id = d.owner_id) as manager, coalesce(s.username, m.username) as username, coalesce(s.access, m.access) as access,
-         coalesce(s.password_encrypted, m.password_encrypted) as password_encrypted, s.id is not null as grouped, to_json(least(m.until, m.asked_at + interval '${GRACE} days')) #>> '{}' as until,
+         coalesce(s.password_encrypted, m.password_encrypted) as password_encrypted, s.id is not null as grouped, case when ${EACH('s')} then (select lower(email) from tabloom.users where id = m.user_id) end as me, to_json(least(m.until, m.asked_at + interval '${GRACE} days')) #>> '{}' as until,
          (select count(*)::int from (${WAITING}) w where w.database_id = d.id and d.owner_id = m.user_id) as asking, d.state,
          exists (select from tabloom.orders o where o.database_id = d.id) as given${FROM}`
 
@@ -121,6 +124,8 @@ const CARRIED = ['fields', 'views', 'images', 'files', 'uploads', 'table_groups'
 
 /** 停用時另外開的唯讀連線。 */
 const READ = '/read'
+/** 群組裡某一位的連線。 */
+const EACH_OF = '/each/'
 
 export const newToken = () => `tabloom_${randomBytes(32).toString('base64url')}`
 export const hashToken = (token: string) => createHash('sha256').update(token).digest()
@@ -133,7 +138,7 @@ const inUse = (row: MemberRow, what = '開放給其他程式') => { if (row.stat
 
 const noDrafts = (cat: Catalog, tables: string[]) => { const draft = tables.find((t) => cat.tables.find((x) => x.name === t)?.draft); if (draft) throw new UserError(`「${draft}」還是草稿，變成正式之後才能開放給金鑰。`, 409) }
 
-const publicFields = ({ password_encrypted: _, grouped: _g, until, ...d }: MemberRow): Database => ({ ...d, ...(until && { until }) })
+const publicFields = ({ password_encrypted: _, grouped: _g, me: _m, until, ...d }: MemberRow): Database => ({ ...d, ...(until && { until }) })
 
 /** 使用者的資料庫連線：誰能用哪個資料庫、用什麼帳號連。 */
 export class Databases {
@@ -176,19 +181,20 @@ export class Databases {
     }
   }
 
-  #open(target: Target, credentials: Credentials, budget?: Budget, readOnly = false, max = 4) {
+  #open(target: Target, credentials: Credentials, budget?: Budget, readOnly = false, max = 4, me: string | null = null) {
     const { host, port, database, ssl } = target
-    return createPool({
+    const pool = createPool({
       host, port, database, user: credentials.username, password: credentials.password, max,
       // 看一看再按下一步時不必重新連線；別人需要時會先關掉閒置的。
       idleTimeoutMillis: 120_000,
       ...(budget && { onConnect: async (c: pg.ClientBase) => {
-        const { direct, allowed } = await prepare(c, readOnly)
+        const { direct, allowed } = await prepare(c, readOnly, me)
         budget.max = direct ? shareOf(allowed) : Math.min(shareOf(allowed), MAX_CONNECTIONS)
       } }),
       ssl: ssl === 'disable' ? false : { rejectUnauthorized: ssl === 'verify' },
       application_name: 'tabloom',
     }, budget)
+    return me === null ? pool : alwaysAsked(pool)
   }
 
   /** full 是配發給別人的：要能建立表格與同事的帳號，不然建表和權限都做不到。 */
@@ -292,18 +298,21 @@ export class Databases {
   /** 現在能用這個資料庫的人，依資料庫帳號分組；沒有用公司帳號登入過的認不出來，不列，只在 open 說有這種人。 */
   async readers(id: string): Promise<{ readers: Readership[]; company: Company }> {
     const named = 'u.oidc_issuer is not null and u.oidc_subject is not null', person = `json_build_object('issuer', u.oidc_issuer, 'sub', u.oidc_subject)`
-    const { rows: [r] } = await this.#db.query<{ readers: Readership[] | null; company: Company }>(
-      `with x as (select m.user_id, coalesce(s.username, m.username) as role${FROM} and d.id = $1),
+    const { rows: [r] } = await this.#db.query<{ readers: Readership[] | null; own: Readership[] | null; company: Company }>(
+      // 每個人只看自己的時（each），同一個帳號看到的不一樣，所以一個人一份，整個群組另外一份。
+      `with x as (select m.user_id, coalesce(s.username, m.username) as role, case when ${EACH('s')} then m.user_id end as each${FROM} and d.id = $1),
             given as (select s.username as role, g.claim is not distinct from '*' as everyone, g.claim <> '*' as open from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1),
-            r as (select x.role, min(x.user_id) filter (where ${named})::text as "user", coalesce(json_agg(${person} order by u.oidc_issuer, u.oidc_subject) filter (where ${named}), '[]') as people, bool_or(not (${named})) as open
-                    from x join tabloom.users u on u.id = x.user_id and u.active where x.role is not null group by x.role)
-       select (select json_agg(json_build_object('role', role, 'user', coalesce(r."user", ''), 'people', coalesce(r.people, '[]'), 'everyone', coalesce(given.everyone, false), 'open', coalesce(given.open, false) or coalesce(r.open, false))) from r full join given using (role)) as readers,
+            r as (select x.role, x.each, min(x.user_id) filter (where ${named})::text as "user", coalesce(json_agg(${person} order by u.oidc_issuer, u.oidc_subject) filter (where ${named}), '[]') as people, bool_or(not (${named})) as open
+                    from x join tabloom.users u on u.id = x.user_id and u.active where x.role is not null group by x.role, x.each)
+       select (select json_agg(json_build_object('role', role, 'user', coalesce(r."user", ''), 'people', coalesce(r.people, '[]'), 'everyone', coalesce(given.everyone, false), 'open', coalesce(given.open, false) or coalesce(r.open, false) or exists (select from r e where e.role = coalesce(r.role, given.role) and e.each is not null and e.open)))
+                 from (select * from r where each is null) r full join given using (role)) as readers,
+               (select json_agg(json_build_object('role', role, 'user', "user", 'people', people, 'everyone', false, 'open', false)) from r where each is not null and "user" is not null) as own,
               case when exists (select from given where everyone) then (select json_build_object('known', coalesce(json_agg(${person}) filter (where ${named}), '[]'),
                 -- 換過登入服務時，同一個人的新編號還不知道。
                 'vague', count(distinct u.oidc_issuer) > 1 or coalesce(bool_or(not (${named}) and (not u.active or (not exists (select from x where x.user_id = u.id and x.role is not null)
                   and (exists (select from tabloom.blocked b where b.database_id = $1 and b.user_id = u.id) or exists (select from tabloom.members m where m.database_id = $1 and m.user_id = u.id))))), false)) from tabloom.users u)
               else '{"known":[],"vague":false}'::json end as company`, [id])
-    return { readers: r!.readers ?? [], company: r!.company }
+    return { readers: [...r!.readers ?? [], ...r!.own ?? []], company: r!.company }
   }
 
   /** 管理者的連線。看得到全部，所以呼叫的人不能把內容交給別人。 */
@@ -362,18 +371,18 @@ export class Databases {
 
   #pool(row: MemberRow, userId: string, readOnly = false) {
     if (row.username === null || !row.password_encrypted) throw new UserError('請先設定你在這個資料庫的帳號與密碼。', 409)
-    // 整個群組共用一組連線，人多所以多開幾條。
+    // 整個群組共用一組連線，人多所以多開幾條；每個人只看自己的時，連線上寫著是誰，所以各用各的。
     const who = row.grouped ? row.username : userId
-    return this.#connect(`${row.id}/${who}${readOnly ? READ : ''}`, row, () => ({ username: row.username!, password: this.#decrypt(row.password_encrypted!, row.id, who) }), readOnly, row.grouped ? 10 : undefined)
+    return this.#connect(`${row.id}/${who}${row.me === null ? '' : `${EACH_OF}${userId}`}${readOnly ? READ : ''}`, row, () => ({ username: row.username!, password: this.#decrypt(row.password_encrypted!, row.id, who) }), readOnly, row.grouped && row.me === null ? 10 : undefined, row.me)
   }
 
   /** 沿用或建立一組連線；同一台伺服器的連線合計有上限。 */
-  #connect(key: string, target: Target, credentials: () => Credentials, readOnly = false, max?: number) {
+  #connect(key: string, target: Target, credentials: () => Credentials, readOnly = false, max?: number, me: string | null = null) {
     let entry = this.#pools.get(key)
     if (!entry) {
       const server = `${target.host}:${target.port}`
       if (!this.#budgets.has(server)) this.#budgets.set(server, new Budget(MAX_CONNECTIONS))
-      entry = { pool: this.#open(target, credentials(), this.#budgets.get(server), readOnly, max), usedAt: 0 }
+      entry = { pool: this.#open(target, credentials(), this.#budgets.get(server), readOnly, max, me), usedAt: 0 }
       this.#pools.set(key, entry)
     }
     entry.usedAt = Date.now()
@@ -1662,7 +1671,7 @@ export class Databases {
   }
 
   #forget(name: string) {
-    for (const key of [name, name + READ]) {
+    for (const key of [name, name + READ, ...[...this.#pools.keys()].filter((k) => k.startsWith(name + EACH_OF))]) {
       const entry = this.#pools.get(key)
       this.#pools.delete(key)
       entry?.pool.end().catch(() => {})

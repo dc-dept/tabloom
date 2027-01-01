@@ -3,7 +3,7 @@ import { groupBy } from '../../shared/table/spread.ts'
 import { canMask } from '../../shared/access/mask.ts'
 import { formulaDepends, isBorrowed, type Access, type ColumnLimit, type Field, type Filter, type RowLimit, type Table } from '../../shared/types.ts'
 import { CELLS_PREFIX, ROWS_PREFIX as PREFIX, type Catalog } from '../table/catalog.ts'
-import { quote, type Db } from '../db.ts'
+import { ME, quote, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
 import { ACCOUNT, followFilters, GROUP, KEY } from '../table/meta.ts'
 import { filterSql } from '../row/rows.ts'
@@ -21,20 +21,24 @@ export interface Managed { user: string; username: string; email: string; access
 
 const EVERYONE = 'tabloom_everyone'
 
+/** 群組共用一個帳號：「是他本人」不寫死是誰，由連線上說的是誰決定（db.ts 的 ME）。沒有說時比不到任何一筆。email 不會有這個字元。 */
+const ANYONE = '\0me'
+
 /** 規則裡不能用參數，改用跳脫過的文字。 */
 class Literals extends Params {
   override add(value: unknown) {
+    if (value === ANYONE) return `lower(nullif(current_setting('${ME}', true), ''))`
     return pg.escapeLiteral(String(value))
   }
 }
 
-/** 用來判斷看不看得到的 SQL；表格在裡面用自己的名稱。 */
-export function conditionOf(cat: Catalog, table: Table, { match, filters }: RowLimit, email: string) {
+/** 用來判斷看不看得到的 SQL；表格在裡面用自己的名稱。email 是 null 時是一整個群組。 */
+export function conditionOf(cat: Catalog, table: Table, { match, filters }: RowLimit, email: string | null) {
   const parts = filters.map((f) => {
     const field = cat.field(table, f.field)
     if (isBorrowed(field) || field.via) throw new UserError(`「${f.field}」的內容存在別張表，不能用來限制看得到的資料。`)
     if (f.op === 'within' || f.op === 'past' || f.op === 'during' || f.op === 'notDuring') throw new UserError('「幾天內到期」、「已經過了」與「這個月」這類條件每天都會變，不能用來限制看得到的資料。')
-    const sql = filterSql(cat, table, f, new Literals(), { email }, quote(table.name))
+    const sql = filterSql(cat, table, f, new Literals(), { email: email ?? ANYONE }, quote(table.name))
     if (sql === null) throw new UserError(`「${f.field}」的條件還沒填完。`)
     return `(${sql})`
   })
@@ -45,8 +49,9 @@ export function conditionOf(cat: Catalog, table: Table, { match, filters }: RowL
 export const detached = (cat: Catalog, limits: { name: string }[], tables: string[]) => tables.flatMap((detail) =>
   cat.cellsIn(detail).filter((c) => !tables.includes(c.table.name) && limits.some((l) => l.name === c.table.name)).map((c) => ({ detail, main: c.table.name })))
 
-/** 還沒儲存前先看會剩下幾筆。 */
-export async function previewLimit(db: Db, cat: Catalog, table: Table, limit: RowLimit, email: string) {
+/** 還沒儲存前先看會剩下幾筆。一整個群組時（email 是 null），「是他本人」算有填人的，也就是每個人的加起來。 */
+export async function previewLimit(db: Db, cat: Catalog, table: Table, asked: RowLimit, email: string | null) {
+  const limit: RowLimit = email === null ? { ...asked, filters: asked.filters.map((f) => (f.op === 'isMe' ? { field: f.field, op: 'notEmpty' } : f)) } : asked
   const { rows: [r] } = await db.query<{ total: string; visible: string }>(
     `select count(*) as total, count(*) filter (where ${limit.filters.length ? conditionOf(cat, table, limit, email) : 'true'}) as visible from ${cat.ref(table)}`)
   return { total: Number(r!.total), visible: Number(r!.visible) }
@@ -77,7 +82,6 @@ export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, 
   await tx.query(`drop policy if exists ${policy} on ${ref}`)
   if ((limit.hidden || limit.filters.length || closed.length) && await cat.meta.manages(member.user, table.name)) throw new UserError(`「${table.name}」由對方管理，他一定看得到全部。要限制的話，請先把他的權限改成「可以看」。`, 409)
   if (member.user.startsWith(KEY) && limit.filters.some((f) => f.op === 'isMe')) throw new UserError('金鑰不屬於任何人，所以不能用「是他本人」決定看得到哪些資料。')
-  if (member.user.startsWith(GROUP) && limit.filters.some((f) => f.op === 'isMe')) throw new UserError('整個群組看到的都一樣，所以不能用「是他本人」決定看得到哪些資料。要每個人只看自己的，請個別邀請。')
   for (const name of closed) checkClosable(cat, table, name, limit)
   // 只限制明細的幾筆時，寬表上那幾格看起來會和空白一樣，對方填了才發現存不進去。
   const [cell] = limit.filters.length ? cat.cellsIn(table.name) : []
@@ -113,7 +117,7 @@ export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, 
   }
 
   if (!now!.on) await openToEveryone(tx, ref)
-  await tx.query(`create policy ${policy} on ${ref} as restrictive to ${role} using (${conditionOf(cat, table, limit, member.email)})`)
+  await tx.query(`create policy ${policy} on ${ref} as restrictive to ${role} using (${conditionOf(cat, table, limit, member.user.startsWith(GROUP) ? null : member.email)})`)
   await limitPairings(tx, cat, table, member)
   await limitDetails(tx, cat, table, member)
   await tryAs(tx, role, ref, table.name)

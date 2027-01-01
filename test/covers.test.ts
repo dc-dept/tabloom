@@ -12,13 +12,27 @@ const cautions = (r: { sources: { cautions: string[] }[] }) => r.sources[0]!.cau
 
 test('開始記以前、中間整個月沒有記的，都說出來；都有記的不多說', async () => {
   expect(cautions(await during('出車', '日期', '2026-01-01', '2027-01-01'))).toEqual(['「日期」從 2026-04-08 才開始有紀錄，更早的沒有記，不是 0', '2026 年 9 月整個月都沒有紀錄，可能是沒有記，不能當成 0'])
-  expect(cautions(await during('出車', '日期', '2026-10-01', '2027-01-01'))).toEqual([])
+  expect(cautions(await during('出車', '日期', '2026-10-01', '2026-12-01'))).toEqual([])
   expect(cautions(await bank.tool('query_table', { table: '出車', groupBy: { field: '日期', every: 'month' } }))).toEqual([expect.stringContaining('2026 年 9 月')])
+})
+
+test('問最近這一段、紀錄卻停在幾天前時，說停在哪一天；問的期間很長或已經過去的不提', async () => {
+  const stops = ['「日期」最新一筆是 2026-12-18，之後到 2026-12-28 沒有紀錄，可能是還沒有記']
+  expect(cautions(await during('出車', '日期', '2026-11-29', '2026-12-29'))).toEqual(stops)
+  expect(cautions(await bank.tool('query_table', { table: '出車', filters: [{ field: '日期', op: 'gte', value: '2026-12-01' }] }))).toEqual(stops)
+  expect(cautions(await during('出車', '日期', '2026-10-01', '2027-01-01'))).toEqual(stops)
+  expect(cautions(await during('出車', '日期', '2026-07-01', '2027-01-01'))).not.toContain(stops[0])
+  expect(cautions(await during('出車', '日期', '2026-11-01', '2026-12-01'))).toEqual([])
+  expect(cautions(await during('出車', '日期', '2026-12-01', '2026-12-20'))).toEqual([])
 })
 
 test('整段都沒有記時不說成 0；別的條件沒有符合的照舊', async () => {
   const march = await during('出車', '日期', '2026-03-01', '2026-04-01')
   expect([march.total, march.nothing.say]).toEqual([0, expect.stringContaining('沒有記，不能說成 0')])
+  // 上週整個在最新一筆之後；下週還沒到，不說成沒有記。
+  const week = await during('出車', '日期', '2026-12-21', '2026-12-28')
+  expect([week.total, week.nothing.say, cautions(week)]).toEqual([0, expect.stringContaining('沒有記，不能說成 0'), [expect.stringContaining('最新一筆是 2026-12-18')]])
+  expect(cautions(await during('出車', '日期', '2027-01-04', '2027-01-11'))).toEqual([])
   const none = await bank.tool('query_table', { table: '出車', filters: [{ field: '日期', op: 'gte', value: '2026-10-01' }, { field: '公里', op: 'gt', value: '9999' }] })
   expect(none.nothing.say).toContain('每一筆都查過')
 })

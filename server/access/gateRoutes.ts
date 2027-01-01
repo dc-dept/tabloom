@@ -119,11 +119,11 @@ export const gateRoutes = ({
     })
 
   /** 透過群組進來的人同意時，代他寫入。proposals.take 已經確認過是他本人、也真的能同意。 */
-  const standIn = async (db: string, user: string, target: pg.Pool, cat: Catalog, table: Table): Promise<Agreed> => {
+  const standIn = async (db: string, { id: user, email }: { id: string; email: string }, target: pg.Pool, cat: Catalog, table: Table): Promise<Agreed> => {
     // 更新 tabloom 之前放上的觸發程序，還不認得這種同意。
     await databases.managersChanged(db)
     const manager = await databases.manager(db), role = await databases.username(db, user), root = cat.cellsIn(table.name)[0]?.table ?? table
-    const agreed = role === null ? null : await agreedBy(manager.pool, cat, role, db, String(await tableOid(target, cat, root)))
+    const agreed = role === null ? null : await agreedBy(manager.pool, cat, role, email.toLowerCase(), db, String(await tableOid(target, cat, root)))
     if (!agreed) throw new UserError('這個資料庫的管理者帳號不能代你寫入，所以這一件要請管理者同意。', 409)
     return agreed
   }
@@ -134,7 +134,7 @@ export const gateRoutes = ({
   const carryOut = async (req: DbRequest, target: pg.Pool, cat: Catalog, access: Access | null, asked: Asked, seen?: Record<string, CellValue>) => {
     const { db } = req.params as DatabaseParams
     const at = { params: { db, table: asked.table }, me: req.me }, table = cat.table(asked.table), via = `${req.me!.email}${AGREED}`
-    const agreed = table.gate?.holds ? await standIn(db, req.me!.id, target, cat, table) : null
+    const agreed = table.gate?.holds ? await standIn(db, req.me!, target, cat, table) : null
     if (agreed) passed(cat, table.name)
     const by = { database: db, user: asked.user ?? req.me!.id }
     if (asked.action === 'add') return writeLogged(at, async (tx, cat, table, log) => {

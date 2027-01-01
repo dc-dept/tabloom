@@ -7,7 +7,8 @@ import { quote, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
 
 export interface Person { issuer: string; sub: string }
-/** 一個資料庫帳號與現在用它的人；群組的人共用一個。user 是其中一位，用來開他的連線。 */
+/** 一個資料庫帳號與現在用它的人；群組的人共用一個。user 是其中一位，用來開他的連線。
+ * 群組設了每個人只看自己的時，一個人一份，另外有一份 people 是空的代表整個群組：只有每一筆都看得到的表才算它，「全公司」也只寫在那一份。 */
 export interface Readership {
   role: string; user: string; people: Person[]
   /** 分享給「全公司」的那一個帳號。 */
@@ -90,7 +91,7 @@ export async function audienceOf(db: Db, cat: Catalog, { readers, company }: { r
   for (const t of cat.tables) for (const m of t.masked ?? []) needs.get(t.name)!.set(m.name, [{ table: t.name, columns: [m.name], whole: false }])
   const extra = new Map((asked?.fields ?? []).filter((f) => f.kind !== 'masked').map((f) => [f.name, needsOf(cat, asked!.table, f)]))
   const names = [...new Set([...cat.tables.map((t) => t.name), ...[...needs.values(), extra].flatMap((fields) => [...fields.values()].flatMap((n) => (n ?? []).map((x) => x.table)))])].sort()
-  const order = [...readers].sort((a, b) => (a.role < b.role ? -1 : 1)), facts = new Map((await factsOf(db, cat.schema, order.map((r) => r.role), names)).map((f) => [JSON.stringify([f.role, f.table]), f]))
+  const order = [...readers].sort((a, b) => (a.role < b.role || (a.role === b.role && Number(a.user) < Number(b.user)) ? -1 : 1)), facts = new Map((await factsOf(db, cat.schema, order.map((r) => r.role), names)).map((f) => [JSON.stringify([f.role, f.table]), f]))
   const fact = (r: Readership, table: string) => facts.get(JSON.stringify([r.role, table]))
   const reads = (r: Readership, table: string, columns: string[]) => { const at = fact(r, table); return !!at && columns.every((c) => at.columns === null || at.columns.includes(c)) }
   /** 只看得到某幾筆。明細跟著寬表的那一條規則不算。 */
@@ -105,7 +106,7 @@ export async function audienceOf(db: Db, cat: Catalog, { readers, company }: { r
   const known = sorted(byKey(company.known)), ids = new Map<string, string>()
   const idOf = (keys: unknown) => createHash('sha256').update(JSON.stringify(keys)).digest('base64url').slice(0, 22)
   const listOf = (who: Readership[]) => {
-    const roles = JSON.stringify(who.map((r) => r.role)), made = ids.get(roles)
+    const roles = JSON.stringify(who.map((r) => [r.role, r.user])), made = ids.get(roles)
     if (made !== undefined) return made
     const on = byKey(who.flatMap((r) => r.people)), people = sorted(on)
     // 還沒登入過的人之後可能算在別的帳號裡。那些帳號也都看得到時，才寫得出「全公司」；不然只列認得的人。
