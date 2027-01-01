@@ -43,7 +43,7 @@ export function TableMenu({ parts }: { parts: TableParts }) {
           </MenuPart>
           <MenuPart text="誰能看、誰能改">
             {whoSees && <MenuItem text="誰看得到" hint="整張表，或其中一欄，不給某些人看" onClick={() => { setMenu(false); if (table.draft) setModal({ type: 'stage' }); else whoSees() }} />}
-            {gateable && <MenuItem text="修改要先經過同意" hint={table.gate ? '改哪些要先同意、由誰同意' : '改重要的內容時，負責人同意後才會生效'} onClick={() => { setMenu(false); setModal({ type: 'gate' }) }} />}
+            {gateable && <MenuItem text="這張表有多重要" hint={table.gate ? '現在是重要：負責人同意後才會改' : '現在是一般：直接改，改完通知負責人'} onClick={() => { setMenu(false); setModal({ type: 'gate' }) }} />}
             {table.can.alter && !table.draft?.of && <MenuItem text={table.draft ? '變成正式，給大家用' : '草稿或正式'} hint={table.draft ? '現在是草稿，只有你、邀請的人和管理者看得到' : '現在是正式；要大改時可以先改回草稿'} onClick={() => { setMenu(false); setModal({ type: 'stage' }) }} />}
             {keeper && <MenuItem text="負責人與定期確認" hint="有問題要問誰、多久確認一次內容" onClick={() => { setMenu(false); setModal({ type: 'check' }) }} />}
             {keeper && <MenuItem text="大家在用你的資料" hint="每張表最近大概有多少人看、來自哪些部門" onClick={() => { setMenu(false); setModal({ type: 'readers' }) }} />}

@@ -19,12 +19,12 @@ export function watchText({ table, row, label, news, sign, columns = [] }: Watch
   if (sign) return { text: `「${table}」貼了告示：${sign.text}`, title: `${sign.by ? `${sign.by.split('@')[0]} 貼的` : '貼了告示'}${all ? `；另外${all}` : ''}` }
   // 只改了一欄時直接說清楚，不必點開。
   if (columns.length === 1 && !news.tooMany && !count(news)) return { text: `${who(columns[0]!.by)} ${columnText(columns[0]!, table)}`, whole: true }
-  const people = [...new Set([...columns.flatMap((c) => c.by), ...news.people])], title = people.length ? `${who(people)} 改了「${table}」` : undefined
+  const people = [...new Set([...columns.flatMap((c) => c.by), ...news.people])], by = people.length ? who(people) : undefined, title = by && `${by} 改了「${table}」`
   const text = row === null ? `「${table}」${all}`
     : news.removed ? `你在「${table}」訂閱的一筆刪除了`
     : news.added ? `「${label ?? table}」救回來了`
     : `「${label ?? table}」${news.fields.length ? `改了${news.fields.slice(0, 2).map((f) => `「${f.field}」`).join('')}${news.fields.length > 2 ? `等 ${news.fields.length} 欄` : ''}` : '有變動'}`
-  return { text, ...(title && { title }) }
+  return { text, ...(by && { title, by }) }
 }
 
 /** 按了通知之後，看改了什麼。 */

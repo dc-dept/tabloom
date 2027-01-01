@@ -446,12 +446,12 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   for (const g of await meta.gates()) {
     const table = tables.get(g.table), { fields, add, del } = g.config
     if (!table) continue
-    const listed = g.approvers.some((a) => meta.isMe(a.user)), holds = !listed && (g.held === null || g.held.users.some(meta.isMe)), who = g.approvers.map((a) => a.email)
+    const listed = g.approvers.some((a) => meta.isMe(a.user)), holds = !listed && (g.held === null || g.held.users.some(meta.isMe)), who = g.approvers.map((a) => a.email), lead = g.approvers.some((a) => a.keeper && meta.isMe(a.user))
     const gated = table.fields.filter((f) => canGate(f) && (fields === 'all' || fields.includes(f.name))), apart = gated.filter((f) => f.via || f.cell)
     const some = fields === 'all' || fields.length > 0
     const approve = (t: Table) => listed && t.can.update && !limits.has(t.name) && !t.partial
     // 分開存的內容分不出是新的一筆還是改到原本的，所以新增也要同意。刪除與編號的道理見 gates.ts。
-    table.gate = { fields: [...new Set([...(some && table.primaryKey ? [table.primaryKey] : []), ...gated.map((f) => f.name)])], add: add || apart.length > 0, del: del || some, holds, approve: approve(table), who }
+    table.gate = { fields: [...new Set([...(some && table.primaryKey ? [table.primaryKey] : []), ...gated.map((f) => f.name)])], add: add || apart.length > 0, del: del || some, holds, approve: approve(table), ...(lead && { lead }), who }
     for (const name of new Set(apart.flatMap((f) => f.cell?.table ?? []))) {
       const detail = tables.get(name)
       if (detail) detail.gate = { fields: detail.fields.filter(canGate).map((f) => f.name), add: true, del: true, holds, approve: approve(detail), who }

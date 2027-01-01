@@ -55,7 +55,7 @@ beforeAll(async () => {
 }, 60_000)
 beforeEach(async () => {
   mail.mails.length = 0; mail.refused.clear()
-  await pool.query(`delete from tabloom.watches; delete from tabloom.history; delete from tabloom.trash; delete from ${SCHEMA}."設備"`)
+  await pool.query(`delete from tabloom.watches; delete from tabloom.prefs; delete from tabloom.checks; delete from tabloom.history; delete from tabloom.trash; delete from ${SCHEMA}."設備"`)
   rows = {}
   for (const [品名, 部門] of [['筆電', '業務'], ['投影機', '業務'], ['伺服器', '資訊']]) rows[品名!] = (await ok('POST', at('tables', '設備', 'rows'), { values: { 品名, 部門, 狀態: '在庫', 價格: '100' } })).id
   await settle()
@@ -328,4 +328,82 @@ test('停用的帳號、離開的人不寄；沒有郵件伺服器時不能選�
   await ok('PATCH', at('members', ids.amy!), { access: 'view' })
   await pool.query('delete from tabloom.members where user_id = $1 and database_id = $2', [ids.amy, db]).then(() => made.watches.purge())
   expect((await pool.query('select from tabloom.watches where user_id = $1', [ids.amy])).rowCount).toBe(0)
+})
+
+const drop = async (who = owner) => ok('DELETE', at('watches', (await list(who)).watches.find((w) => w.row === null)!.id), undefined, who)
+test('負責人不用訂閱就會通知：改很多次合成一則，自己改的不算，預設不寄信', async () => {
+  await set('筆電', { 狀態: '維修' })
+  expect((await list(owner)).watches).toEqual([])
+  await set('筆電', { 狀態: '借出' }, bob); await set('投影機', { 狀態: '借出' }, bob); await set('投影機', { 狀態: '維修' }, bob)
+  expect((await list(owner)).watches).toMatchObject([{ table: '設備', row: null, mail: 'no' }])
+  expect(await news(owner)).toMatchObject([{ table: '設備', row: null, news: { changed: 2, people: ['bob@example.com'] } }])
+  // 已經在這裡說了，就不再列在「別人改了什麼」。
+  expect((await ok('GET', at('news'))).tables).toEqual([])
+  await tick(minutes(11))
+  expect(mail.mails).toEqual([])
+})
+
+test('負責人關掉之後，別人再改也不通知；自己再打開才恢復', async () => {
+  await set('筆電', { 狀態: '借出' }, bob)
+  await drop()
+  await set('筆電', { 狀態: '維修' }, bob)
+  expect(await news(owner)).toEqual([])
+  expect((await list(owner)).watches).toEqual([])
+  await watch(null, owner)
+  await set('筆電', { 狀態: '在庫' }, bob)
+  expect(await news(owner)).toHaveLength(1)
+})
+
+test('換人負責之後改成通知新的那一位；原本那位自己訂的留著', async () => {
+  await ok('PUT', at('members', ids.bob!, 'limits', '設備'), { match: 'all', filters: [], columns: {} })
+  await set('筆電', { 狀態: '借出' }, bob)
+  await pool.query(`insert into tabloom.checks (database_id, table_name, user_id, every) values ($1, '設備', $2, 90) on conflict (database_id, table_name) do update set user_id = excluded.user_id`, [db, ids.bob])
+  const who = async () => (await pool.query(`select u.email from tabloom.watches w join tabloom.users u on u.id = w.user_id order by 1`)).rows.map((r) => r.email.split('@')[0])
+  await set('投影機', { 狀態: '借出' })
+  expect(await who()).toEqual(['bob'])
+  await watch(null, owner)
+  await set('投影機', { 狀態: '在庫' })
+  expect(await who()).toEqual(['bob', 'owner'])
+})
+
+test('等同意的修改：寄信給可以同意的人，合成一封，不寫內容；沒處理的三天後再提醒一次', async () => {
+  const remind = (when: Date) => made.remindAsked(when, [0])
+  await ok('PUT', at('tables', '設備', 'gate'), { fields: 'all', add: true, del: true, only: null, people: [] })
+  await remind(minutes(0))
+  await set('筆電', { 狀態: '機密狀態' }, bob); await set('投影機', { 狀態: '借出' }, bob)
+  await remind(minutes(5))
+  expect(mail.mails).toEqual([])
+  mail.refused.add('owner@example.com')
+  await remind(minutes(11))
+  mail.refused.clear()
+  await remind(minutes(30))
+  expect(mail.mails).toEqual([])
+  await remind(minutes(72)); await remind(minutes(73)); await remind(minutes(200))
+  expect(letters().map((l) => l.to)).toEqual(['owner@example.com'])
+  expect(letters()[0]!.text).toMatch(/bob 送出 2 件/)
+  expect(letters()[0]!.text).toContain('?todo=1')
+  expect(letters()[0]!.text).not.toMatch(/機密狀態|筆電/)
+  await remind(minutes(72 + 3 * 24 * 60))
+  expect(mail.mails).toHaveLength(2)
+  // 代理人也會收到。
+  await signUp('cat@example.com')
+  await ok('POST', at('members'), { email: 'cat@example.com', access: 'edit' })
+  const { rows: [cat] } = await pool.query(`select id::text from tabloom.users where email = 'cat@example.com'`)
+  await ok('PUT', at('tables', '設備', 'gate'), { fields: 'all', add: true, del: true, only: null, people: [cat.id] })
+  await remind(minutes(74 + 3 * 24 * 60))
+  expect(letters().slice(2).map((l) => l.to)).toEqual(['cat@example.com'])
+  await ok('DELETE', at('members', cat.id))
+  // 處理掉就不再提醒。
+  await pool.query('delete from tabloom.proposals')
+  await remind(minutes(30 * 24 * 60))
+  expect(mail.mails).toHaveLength(3)
+  await ok('PUT', at('tables', '設備', 'gate'), { fields: [], add: false, del: false, only: null, people: [] })
+})
+
+test('不是改資料的事也走同一條通知：回報寄到了誰，離開的、寄不出去的不算', async () => {
+  const say = { title: '算法要換新', lines: [], more: '', link: { text: '去看', url: 'http://localhost:3000/#1' } }
+  mail.refused.add('bob@example.com')
+  expect(await made.tellPeople(db, [ids['owner']!, ids['bob']!, '999999'], say, [0])).toEqual([ids['owner']])
+  expect(letters().map((l) => l.to)).toEqual(['owner@example.com'])
+  expect(await plain.tellPeople(db, [ids['owner']!], say, [0])).toEqual([])
 })

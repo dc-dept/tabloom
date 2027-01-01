@@ -513,10 +513,10 @@ export interface Mention { id: string; table: string; row: string; label: string
 /** 哪些修改要負責人同意。only 是 null 表示每個人改都要，否則只有這些人；people 是管理者與建立這張表的人以外，可以同意的人。 */
 export interface GateConfig { fields: 'all' | string[]; add: boolean; del: boolean; only: string[] | null; people: string[] }
 /** 對目前這個人來說：holds 表示他改的要先經過同意，approve 表示他可以同意別人改的。who 是可以同意的人。 */
-export interface Gate { fields: string[]; add: boolean; del: boolean; holds: boolean; approve: boolean; who: string[] }
+export interface Gate { fields: string[]; add: boolean; del: boolean; holds: boolean; approve: boolean; /** 我是負責人或管理者，可以改這些設定。 */ lead?: true; who: string[] }
 /** why 是不能同意的原因；always 是一定可以同意的人。 */
 export interface GateMember { id: string; email: string; always: boolean; why: string | null }
-export interface GateSetup { config: GateConfig | null; members: GateMember[]; /** 給其他程式用、能修改的帳號有幾個。 */ accounts: number }
+export interface GateSetup { config: GateConfig | null; members: GateMember[]; /** 給其他程式用、能修改的帳號有幾個。 */ accounts: number; /** 管理者；負責人不能改成只有某幾位要先同意。 */ whole: boolean }
 /** 送出、等負責人同意的修改。不是我送的、我也不能同意的，只看得到是哪幾格，不列出內容（open 是 false）。 */
 export interface Awaiting {
   id: string; /** 對方再改內容就會不同；決定時要附上看到的是哪一版。 */ version: string; table: string; action: 'edit' | 'add' | 'del'
@@ -1469,7 +1469,7 @@ export interface News { since: string; at: string; tables: { table: string; edit
 export interface WeekTable {
   table: string
   added: number; names: { row: string; name: string | null }[]
-  changed: number; fields: { field: string; rows: number }[]; edits: (FieldEdit & { row: string; name: string | null; at: string; by: string })[]
+  changed: number; fields: { field: string; rows: number }[]; edits: (FieldEdit & { row: string; name: string | null; at: string; by: string; /** 透過什麼改的；自己動手改的沒有。 */ via?: string })[]
   removed: number; people: string[]
   /** 改得太多，沒有整理。 */
   tooMany?: true

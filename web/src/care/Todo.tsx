@@ -217,7 +217,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
         )}
         {notices.length > 0 && (
           <section aria-label="通知"><h2>通知</h2>
-            <ul className="todo-news">{notices.map((d) => <Fragment key={d.key}><li><Line text={<span title={d.title}>{d.text}</span>} action="看看" onClick={d.open} /></li>{tools(d)}</Fragment>)}</ul>
+            <ul className="todo-news">{notices.map((d) => <Fragment key={d.key}><li><Line text={<span title={d.title}>{d.text}{d.by && <span className="hint">　{d.by}</span>}</span>} action={d.mute ? '看改了什麼' : '看看'} onClick={d.open} more={d.mute && <button className="link" onClick={() => { d.mute!(); setLast({ text: '不再通知了。要恢復：打開那張表，按「更多 ⋯」選「別人改了通知我」', undo: null }) }}>這張表不用通知我</button>} /></li>{tools(d)}</Fragment>)}</ul>
           </section>
         )}
         {ready && found.length > 0 && ( // 全部看完才列出來，免得正要按時往下移。
@@ -260,7 +260,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
 
 const WEIGHT: Suspect['kind'][] = ['tug', 'cleared', 'zeros', 'order', 'number', 'date', 'repeat', 'spelling', 'shape', 'missing', 'blank']
 
-const Line = ({ text, action, onClick }: { text: ReactNode; action: string; onClick: () => void }) => <div className="todo-card todo-line" data-open onClick={(e) => { if (!(e.target as Element).closest('a, button')) onClick() }}><span>{text}</span><button onClick={onClick}>{action}</button></div>
+const Line = ({ text, action, onClick, more }: { text: ReactNode; action: string; onClick: () => void; /** 接在按鈕旁邊的另一個選擇。 */ more?: ReactNode }) => <div className="todo-card todo-line" data-open onClick={(e) => { if (!(e.target as Element).closest('a, button')) onClick() }}><span>{text}</span>{more ? <span className="line-more"><button onClick={onClick}>{action}</button>{more}</span> : <button onClick={onClick}>{action}</button>}</div>
 
 function DueCard({ db, reminder, table, view, field, rows, total, onOpen, onApply }: Due & { db: string; onOpen: (r: { table: string; view?: string }) => void; onApply: Apply }) {
   const [doing, setDoing] = useState<Row | null>(null)
