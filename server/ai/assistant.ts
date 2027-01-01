@@ -27,7 +27,7 @@ const MAX_WAITING = 20
 const WAITING_DAYS = 7
 const UNDO_DAYS = 30
 
-export interface UsedKey { id: string; name: string; database: string; me: Me; /** null 是本人看得到的全部。 */ tables: ReadonlySet<string> | null; write: boolean; create: boolean }
+export interface UsedKey { id: string; name: string; database: string; me: Me; /** null 是本人看得到的全部。 */ tables: ReadonlySet<string> | null; write: boolean; create: boolean; /** 從平台來的，沒有金鑰；要不要用看本人的開關（aiAccess.ts）。 */ platform?: true }
 
 /** 一筆新增或修改；id 只有修改時才有，expect 是送出當時的內容，doubt 是 AI 說哪裡不確定，source 是它抄下的原文。 */
 export interface Item { id?: string; doubt?: string; source?: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }
@@ -137,7 +137,7 @@ export class MemberKeys {
       if (n!.waiting >= MAX_WAITING) throw new UserError(`已經有 ${MAX_WAITING} 件修改在等本人確認，請先請他到 tabloom 處理。`, 409)
       const { rows: [r] } = await tx.query<{ id: string }>(
         `insert into tabloom.key_changes (database_id, user_id, key_id, key_name, table_oid, action, rows, state, payload) values ($1, $2, $3, $4, $5, $6, $7, 'waiting', $8) returning id::text`,
-        [key.database, key.me.id, key.id, key.name, table, action, items.length, this.#seal({ items, ...basis }, { database: key.database, user: key.me.id })])
+        [key.database, key.me.id, key.platform ? null : key.id, key.name, table, action, items.length, this.#seal({ items, ...basis }, { database: key.database, user: key.me.id })])
       return r!.id
     })
   }
@@ -149,13 +149,19 @@ export class MemberKeys {
       const { rows: [n] } = await tx.query<{ n: number }>(`select count(*)::int as n from tabloom.key_changes where database_id = $1 and user_id = $2 and action = 'create' and at > now() - interval '1 hour'`, [key.database, key.me.id])
       if (n!.n >= NEW_TABLES) throw new UserError(`一小時內最多建立 ${NEW_TABLES} 張新表，請稍後再試，或請本人在 tabloom 建立。`, 429)
       const { rows: [r] } = await tx.query<{ id: string }>(
-        `insert into tabloom.key_changes (database_id, user_id, key_id, key_name, table_oid, action, rows, state) values ($1, $2, $3, $4, 0, 'create', 0, 'done') returning id::text`, [key.database, key.me.id, key.id, key.name])
+        `insert into tabloom.key_changes (database_id, user_id, key_id, key_name, table_oid, action, rows, state) values ($1, $2, $3, $4, 0, 'create', 0, 'done') returning id::text`, [key.database, key.me.id, key.platform ? null : key.id, key.name])
       return r!.id
     })
   }
 
   async #lock(tx: Db, key: UsedKey, needs: 'can_write' | 'can_create') {
     await tx.query('select from tabloom.members where database_id = $1 and user_id = $2 for no key update', [key.database, key.me.id])
+    if (key.platform) {
+      // 送來的途中本人關掉了，就不再收。
+      const { rowCount } = await tx.query(`select from tabloom.users where id = $1 and active and display ->> 'ai' = 'same' for share`, [key.me.id])
+      if (!rowCount) throw new UserError('平台的 AI 現在是關著的，所以沒有送出。', 403)
+      return
+    }
     const { rowCount } = await tx.query(`select from tabloom.member_keys where id = $1 and ${needs} for update`, [key.id])
     if (!rowCount) throw new UserError('這把金鑰已經停用，或不能再做這件事。', 403)
   }
@@ -163,7 +169,7 @@ export class MemberKeys {
   /** 新表建好後，這把金鑰也看得到它。 */
   async created(key: UsedKey, change: string, table: string) {
     await this.#db.query('update tabloom.key_changes set table_oid = $2 where id = $1', [change, table])
-    await this.#db.query('update tabloom.member_keys set tables = array_append(tables, $2::bigint) where id = $1', [key.id, table])
+    if (!key.platform) await this.#db.query('update tabloom.member_keys set tables = array_append(tables, $2::bigint) where id = $1', [key.id, table])
   }
 
   /** 本人只同意了其中幾筆，剩下的留著等他決定，不會不見。 */
@@ -171,6 +177,11 @@ export class MemberKeys {
     const { rows: [left] } = await this.#db.query<{ id: string }>(`insert into tabloom.key_changes (database_id, user_id, key_id, key_name, table_oid, action, rows, state, payload, at)
       select database_id, user_id, key_id, key_name, table_oid, action, $2, 'waiting', $3, at from tabloom.key_changes where id = $1 returning id::text`, [id, items.length, this.#seal({ items, letter, sources }, owner)])
     return left!.id
+  }
+
+  /** 本人關掉平台的 AI 時，它送來還沒確認的也不再等。 */
+  async dropPlatform(user: string) {
+    await this.#db.query(`delete from tabloom.key_changes where user_id = $1 and key_id is null and state = 'waiting'`, [user])
   }
 
   async forget(id: string) {
@@ -198,20 +209,20 @@ export class MemberKeys {
   }
 
   /** 有沒有還能用的金鑰、有沒有等確認的，以及 AI 直接做完的最後一件；還沒寫完的不算。 */
-  async pulse({ database, user }: Owner) {
-    const { rows: [r] } = await this.#db.query<{ active: boolean; waiting: boolean; latest: string; advised: string | null }>(
-      `select exists (select from tabloom.member_keys where database_id = $1 and user_id = $2 and expires_at > now()) as active, coalesce(bool_or(state = 'waiting'), false) as waiting,
+  async pulse({ database, user }: Owner, /** 平台的 AI 不必有金鑰；沒有關掉就要一直問。 */ platform = false) {
+    const { rows: [r] } = await this.#db.query<{ active: boolean; used: boolean; waiting: boolean; latest: string; advised: string | null }>(
+      `select exists (select from tabloom.member_keys where database_id = $1 and user_id = $2 and expires_at > now()) or ($3 and exists (select from tabloom.users where id = $2 and display ->> 'ai' is distinct from 'off')) as active, coalesce(bool_or(state <> 'refused'), false) as used, coalesce(bool_or(state = 'waiting'), false) as waiting,
               (select max(id)::text from tabloom.advice where database_id = $1 and user_id = $2) as advised,
               coalesce(max(id) filter (where state = 'done' and not confirmed and (payload is not null or (action = 'create' and table_oid <> 0))), 0)::text as latest
-         from tabloom.key_changes where database_id = $1 and user_id = $2`, [database, user])
+         from tabloom.key_changes where database_id = $1 and user_id = $2`, [database, user, platform])
     return r!
   }
 
   /** 同一把金鑰前後半小時內送來的，連同 id 這一次：用到原文的哪幾句。一封信常常分成修改和新增兩次送。 */
-  async around({ database, user }: Owner, key: { id: string } | { change: string }): Promise<{ letter?: string; sources: string[] }> {
+  async around({ database, user }: Owner, key: { id: string | null } | { change: string }): Promise<{ letter?: string; sources: string[] }> {
     const { rows } = await this.#db.query<{ id: string; payload: Buffer }>(
       `select k.id::text, k.payload from tabloom.key_changes k, (select $3::bigint as key_id, now() as at where $4::bigint is null union all select key_id, at from tabloom.key_changes where id = $4) x
-        where k.database_id = $1 and k.user_id = $2 and k.key_id = x.key_id and k.payload is not null and k.at between x.at - interval '30 minutes' and x.at + interval '30 minutes'`,
+        where k.database_id = $1 and k.user_id = $2 and k.key_id is not distinct from x.key_id and k.payload is not null and k.at between x.at - interval '30 minutes' and x.at + interval '30 minutes'`,
       [database, user, 'id' in key ? key.id : null, 'change' in key ? key.change : null])
     const all = rows.map((r) => ({ id: r.id, payload: JSON.parse(this.#secrets.decrypt(r.payload, `${database}/${user}`)) as Payload }))
     const own = 'change' in key ? all.find((r) => r.id === key.change)?.payload : undefined
@@ -240,8 +251,8 @@ export class MemberKeys {
   }
 
   /** 沒有做成時放回原本的狀態與內容。 */
-  async putBack(owner: Owner, id: string, state: 'waiting' | 'done', payload: Payload) {
-    await this.#db.query(`update tabloom.key_changes set state = $2, confirmed = confirmed and $2 = 'done', payload = $3 where id = $1`, [id, state, this.#seal(payload, owner)])
+  async putBack(owner: Owner, id: string, state: 'waiting' | 'done', payload: Payload, rows?: number) {
+    await this.#db.query(`update tabloom.key_changes set state = $2, confirmed = confirmed and $2 = 'done', payload = $3, rows = coalesce($4, rows) where id = $1`, [id, state, this.#seal(payload, owner), rows ?? null])
   }
 }
 
@@ -413,19 +424,54 @@ export async function suspicious(db: Db, cat: Catalog, table: Table, items: Item
   return found
 }
 
+/** 有好幾筆同名時，多寫一項分得出來的內容，例如「地點：三樓」；都一樣就寫編號。 */
+async function tellApart(db: Db, cat: Catalog, table: Table, rows: Row[], changing: ReadonlySet<string>): Promise<ReadonlyMap<string, string>> {
+  const label = table.fields.find((f) => f.name === table.labelField), found = new Map<string, string>()
+  if (!label || isBorrowed(label) || !table.primaryKey || !rows.length) return found
+  const nameOf = (r: Row) => String(r.values[label.name] ?? ''), names = [...new Set(rows.map(nameOf))]
+  const { rows: same } = await db.query<{ id: string }>(`select id from (select ${quote(table.primaryKey)}::text as id, ${quote(label.name)}::text as name, row_number() over (partition by ${quote(label.name)} order by ${quote(table.primaryKey)}) as n from ${cat.ref(table)} where ${quote(label.name)}::text = any($1)) x where n <= 20`, [names])
+  const all = await getRows(db, cat, table, [...new Set([...same.map((r) => r.id), ...rows.map((r) => r.id!)])])
+  const said = (r: Row, f: Field) => r.labels[f.name] ?? r.values[f.name] ?? null
+  const fields = table.fields.filter((f) => f !== label && !f.primaryKey && !f.formula && !changing.has(f.name) && ['text', 'select', 'link', 'date', 'person'].includes(f.kind))
+  for (const r of rows) {
+    const twins = all.filter((x) => x.id !== r.id && nameOf(x) === nameOf(r))
+    if (!twins.length) continue
+    const by = fields.find((f) => said(r, f) !== null && twins.every((t) => said(t, f) !== said(r, f)))
+    found.set(r.id!, by ? `${by.name}：${String(said(r, by))}` : `#${r.id}`)
+  }
+  return found
+}
+
 /** 給本人看的內容：每一筆會變成什麼樣子。改之前的內容現查，所以他後來看不到的不會出現。 */
 export async function preview(db: Db, cat: Catalog, table: Table, items: Item[], change: KeyChange): Promise<KeyPreview> {
   const now = new Map((await getRows(db, cat, table, items.flatMap((i) => i.id ?? []))).map((r) => [r.id, r]))
   const seen = (name: string) => table.fields.some((f) => f.name === name)
   const [twins, odd] = await Promise.all([repeated(db, cat, table, items), suspicious(db, cat, table, items)])
-  const coded = codeField(table)
+  const coded = codeField(table), apart = coded ? null : await tellApart(db, cat, table, [...now.values()], new Set(items.flatMap((i) => Object.keys(i.values))))
   const rows = items.map((item) => {
     const { id, values, expect } = item
     const row = id === undefined ? undefined : now.get(id)
     const label = row && table.labelField ? row.labels[table.labelField] ?? row.values[table.labelField] : null
-    const code = row && coded && row.values[coded.name]
+    const code = row && (coded ? row.values[coded.name] : apart!.get(row.id!))
     const edits: FieldEdit[] = Object.keys(values).filter(seen).map((field) => ({ field, before: row?.values[field] ?? null, after: values[field] ?? null, labels: {} }))
-    return { name: id === undefined ? null : label === null || label === undefined ? `#${id}` : String(label), ...(code && { code: String(code) }), stale: id !== undefined && (!row || Object.keys(expect ?? {}).some((n) => (row.values[n] ?? null) !== expect![n])), ...(twins.has(item) ? { repeat: true } : odd.has(item) && { check: odd.get(item)! }), ...(item.doubt && { doubt: item.doubt }), ...(item.source && { source: item.source }), edits }
+    return { ...(row && { id: row.id! }), name: id === undefined ? null : label === null || label === undefined ? `#${id}` : String(label), ...(code && { code: String(code) }), stale: id !== undefined && (!row || Object.keys(expect ?? {}).some((n) => (row.values[n] ?? null) !== expect![n])), ...(twins.has(item) ? { repeat: true } : odd.has(item) && { check: odd.get(item)! }), ...(item.doubt && { doubt: item.doubt }), ...(item.source && { source: item.source }), edits }
+  })
+  await nameLinks(db, cat, table, rows.flatMap((r) => r.edits))
+  const used = new Set(rows.flatMap((r) => r.edits.map((e) => e.field)))
+  return { change, fields: table.fields.map((f) => f.name).filter((n) => used.has(n)), rows }
+}
+
+/** 已經寫入的那一次：現在和改回去以前各是什麼。看不到或已經刪除的不列。 */
+export async function previewDone(db: Db, cat: Catalog, table: Table, undo: Change, change: KeyChange): Promise<KeyPreview> {
+  const edited = undo.update ?? [], added = undo.remove ?? [], back = new Map(edited.map((u) => [u.id, u]))
+  const now = new Map((await getRows(db, cat, table, [...back.keys(), ...added])).map((r) => [r.id!, r]))
+  const coded = codeField(table), apart = coded ? null : await tellApart(db, cat, table, [...now.values()], new Set(edited.flatMap((u) => Object.keys(u.values)))), own = table.fields.filter((f) => !f.readonly && !isBorrowed(f))
+  const rows = [...back.keys(), ...added].flatMap((id) => {
+    const row = now.get(id), was = back.get(id)
+    if (!row) return []
+    const label = table.labelField ? row.labels[table.labelField] ?? row.values[table.labelField] : null, code = coded ? row.values[coded.name] : apart!.get(id)
+    const edits: FieldEdit[] = own.filter((f) => (was ? f.name in was.values : row.values[f.name] !== null && row.values[f.name] !== false)).map((f) => ({ field: f.name, before: was?.values[f.name] ?? null, after: was ? was.expect?.[f.name] ?? null : row.values[f.name] ?? null, labels: {} }))
+    return [{ id, name: label === null || label === undefined ? `#${id}` : String(label), ...(code && { code: String(code) }), stale: !!was && edits.some((e) => (row.values[e.field] ?? null) !== e.after), edits }]
   })
   await nameLinks(db, cat, table, rows.flatMap((r) => r.edits))
   const used = new Set(rows.flatMap((r) => r.edits.map((e) => e.field)))

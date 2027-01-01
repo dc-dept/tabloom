@@ -184,25 +184,38 @@ test('平台的 AI 只能用本人勾選過的表格與動作', async () => {
   expect((await send('GET', '/api/v1/tables', undefined, { 'x-person': 'amy' })).statusCode).toBe(200)
   expect((await send('GET', '/api/v1/tables')).statusCode).toBe(401)
 
-  // 以前勾選過能改能建表的，現在也只能查詢與告訴維護的人；勾選時也不會存起來。
-  await pool.query('update tabloom.member_keys set can_write = true, can_create = true')
+  // 沒有勾選的不能做；平台不帶使用者來看時，列出全部的工具。
   const names = async (headers = {}) => (await rpc('tools/list', {}, headers)).json().result.tools.map((t: { name: string }) => t.name)
   const can = ['list_tables', 'query_table', 'get_row', 'list_changes', 'check_answer', 'tell_keeper']
-  expect([await names(), await names({ 'x-person': 'amy' })]).toEqual([can, can])
+  const more = ['add_rows', 'update_rows', 'create_table', 'list_doubts', 'suggest_fixes']
+  expect([(await names()).toSorted(), await names({ 'x-person': 'amy' })]).toEqual([[...can, ...more].toSorted(), can])
   const count = async () => (await pool.query(`select (select count(*)::int from ${SCHEMA}.open) as rows, (select count(*)::int from tabloom.key_changes) as changes`)).rows[0]
   const was = await count()
   for (const [name, args] of [['add_rows', { table: 'open', rows: [{ values: [{ field: 'name', value: '不行' }] }] }], ['update_rows', { table: 'open', rows: [{ id: '1', values: [{ field: 'name', value: '不行' }] }] }],
     ['create_table', { name: '新表', fields: [{ name: 'x', kind: 'text' }] }], ['list_doubts', {}], ['suggest_fixes', { table: 'open', suggestions: [{ item: 'x', do: 'ask', basis: 'x' }] }]] as const) {
-    expect((await ask('amy', name, args)).structuredContent, name).toMatchObject({ code: 'apps.tabloom.NOT_ALLOWED', userMessage: expect.stringContaining('只能查詢') })
+    expect((await ask('amy', name, args)).structuredContent, name).toMatchObject({ code: 'apps.tabloom.NOT_ALLOWED', userMessage: expect.stringContaining('本人還沒有開放') })
   }
   for (const [method, path, body] of [['POST', '/tables/open/rows', { rows: [{ values: [{ field: 'name', value: 'x' }] }] }], ['PATCH', '/tables/open/rows', { rows: [{ id: '1', values: [{ field: 'name', value: 'x' }] }] }], ['POST', '/tables', { name: '新表', fields: [{ name: 'x', kind: 'text' }] }]] as const) {
     expect((await send(method, `/api/v1${path}`, body, { 'x-person': 'amy' })).statusCode, path).toBe(403)
   }
   expect(await count()).toEqual(was)
-  expect(Object.keys((await send('GET', '/api/v1/openapi.json?can=write,create')).json().paths['/tables'])).toEqual(['get'])
+  expect(Object.keys((await send('GET', '/api/v1/openapi.json?can=write,create')).json().paths['/tables'])).toEqual(['get', 'post'])
   expect((await ask('amy', 'tell_keeper', { about: 'wrong', table: 'open', id: '1', changes: [{ field: 'name', value: '對的' }] })).isError).toBeUndefined()
   expect((await send('GET', `/api/databases/${id}/reports`, undefined, me)).json()).toMatchObject([{ table: 'open', row: '1', ai: true }])
   expect((await pool.query(`select name from ${SCHEMA}.open where id = 1`)).rows[0].name).toBe('看得到')
+
+  // 本人勾選以後可以送出修改，但要他按「對」才會寫入；沒有平台身分的網頁登入才能按。
+  await send('POST', `/api/databases/${id}/my-keys`, { name: '助理', tables: ['open'], write: true, create: false, days: 30 }, me)
+  expect(await names({ 'x-person': 'amy' })).toContain('update_rows')
+  const sent = (await ask('amy', 'update_rows', { table: 'open', rows: [{ id: '1', values: [{ field: 'name', value: '改好' }] }] })).structuredContent
+  const nameNow = async () => (await pool.query(`select name from ${SCHEMA}.open where id = 1`)).rows[0].name
+  expect([sent.state, await nameNow()]).toEqual(['waiting', '看得到'])
+  const change = `/api/databases/${id}/ai-changes/${/ai=(\d+)/.exec(sent.link)![1]}/accept`
+  expect((await send('POST', change, {}, { 'x-person': 'amy' })).statusCode).toBe(401)
+  expect((await send('POST', change, {}, me)).json().done).toBe(1)
+  expect(await nameNow()).toBe('改好')
+  expect((await ask('amy', 'update_rows', { table: 'closed', rows: [{ id: '1', values: [{ field: 'name', value: '改好' }] }] })).isError).toBe(true)
+  expect((await ask('amy', 'create_table', { name: '新表', fields: [{ name: 'x', kind: 'text' }] })).structuredContent.code).toBe('apps.tabloom.NOT_ALLOWED')
 
   // 失效、別的登入服務發的、不是真人、沒用過 tabloom 的，都不行。
   people.set('gone', { active: false, preferred_username: 'amy' })

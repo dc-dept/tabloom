@@ -16,7 +16,7 @@ import { isPgError, UserError } from '../errors.ts'
 import { listChanges } from './changed.ts'
 import type { Entry } from '../row/history.ts'
 import { convert } from '../import/import.ts'
-import { mcp, NO_HISTORY, NOBODY, NOT_ALLOWED, READ_ONLY, type RpcBody } from './mcp.ts'
+import { mcp, NO_HISTORY, NOBODY, NOT_ALLOWED, NOT_OPENED, type RpcBody } from './mcp.ts'
 import * as rows from '../row/rows.ts'
 import { explainViolation } from '../table/rules.ts'
 import * as schemaOps from '../table/schema.ts'
@@ -73,7 +73,7 @@ export const outsideRoutes = ({
     if (!key) throw new UserError(`請先打開 tabloom，在「讓我的 AI 幫忙」選擇 AI 可以用哪些表格：${home}`, 403)
     countCalls(`me/${key.id}`, reply)
     registrar.opened(key.database, me.id, '/api/v1')
-    const mine = personal(key, true)
+    const mine = personal(key)
     // 工具可以寫是哪一個資料庫；寫了別的要說查不到，不能拿這一個的回答。
     return { ...mine, ...(platform!.sameAccess && { spans: true as const, at: async (_input: unknown, database?: string) => {
       if (database !== undefined && database !== key.database && !(await databases.list(me.id)).some((d) => d.id === key.database && d.name === database)) throw new UserError(`你以前只開放了一個資料庫的幾張表給 AI，沒有「${database}」。要和你看到的一樣，請到 tabloom 的「讓我的 AI 幫忙」改。`, 404)
@@ -82,13 +82,13 @@ export const outsideRoutes = ({
   }
   /** 和本人一樣：每一次都用本人在那個資料庫的帳號重新讀，不另外記下範圍。封存與還沒設定帳號的，本人也打不開。 */
   const asPerson = async (me: Me) => everywhere((await databases.list(me.id)).filter((d) => d.state !== 'archived' && d.username !== null),
-    (database) => personal({ id: `person/${me.id}`, name: '平台的 AI', database, me: { id: me.id, email: me.email, admin: false, display: PLAIN }, tables: null, write: false, create: false }, true),
+    (database) => personal({ id: `person/${me.id}`, name: platform!.expert ?? '平台的 AI', database, me: { id: me.id, email: me.email, admin: false, display: PLAIN }, tables: null, write: true, create: true, platform: true }),
     (database) => registrar.opened(database, me.id, '/api/v1'))
   /** 平台不帶使用者來看有哪些功能；真的要用時才說明為什麼不能用。 */
   const stranger = (reason: UserError): Caller => {
     const no = async (): Promise<never> => { throw reason }
     // 知道是誰、只是還沒開放，不算出錯：問有哪些表格時告訴他怎麼開放。
-    return { can: { write: false, create: false, history: true, tell: true }, readOnly: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), sort: no, read: no, save: no, create: no, doubts: no, advise: no, changes: no, tell: no }
+    return { can: { write: true, create: true, history: true, tell: true }, platform: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), sort: no, read: no, save: no, create: no, doubts: no, advise: no, changes: no, tell: no }
   }
   /** AI 與其他系統查過的表，也算有人用。 */
   const counted = (cat: Catalog, db: string, user: string | null) => { cat.used = (table) => idle.opened(db, table, user); return cat }
@@ -226,8 +226,7 @@ export const outsideRoutes = ({
   }
 
   /** 用本人的資料庫帳號，所以權限變小時馬上跟著變；再減去沒有選的表格與沒有勾選的事。 */
-  const personal = (given: UsedKey, /** 平台的 AI 只能查詢與告訴維護的人，不管以前勾選過什麼。 */ readOnly = false): Caller => {
-    const key = readOnly ? { ...given, write: false, create: false } : given
+  const personal = (key: UsedKey): Caller => {
     const { database, me } = key
     const meta = metaOf(pool, database, me.id)
     const read: Caller['read'] = async (run) => {
@@ -243,8 +242,8 @@ export const outsideRoutes = ({
       if (hasRefs(input)) await read(({ db, cat }) => checkRefs({ settings: pool, db, cat, history, database, user: me.id }, input))
       return run()
     }
-    const refused = async (): Promise<never> => { throw new UserError(readOnly ? READ_ONLY : NOT_ALLOWED, 403) }
-    return { can: { write: key.write, create: key.create, history: true, tell: true }, ...(readOnly && { readOnly: true as const }), personal: true, user: me.id, read, tell: (input) => tellFor(key, input),
+    const refused = async (): Promise<never> => { throw new UserError(platform ? NOT_OPENED : NOT_ALLOWED, 403) }
+    return { can: { write: key.write, create: key.create, history: true, tell: true }, ...(platform && { platform: true as const }), personal: true, user: me.id, read, tell: (input) => tellFor(key, input),
       changes: (name, q) => read(async (reader) => {
         const found = await listChanges(reader, name, q, history, trash, { database, user: me.id, every: await databases.owner(database) === me.id }, me.email)
         await reader.used?.([reader.cat.table(name)])
@@ -343,7 +342,7 @@ export const outsideRoutes = ({
     })
     if (!items.length) return { state: 'done', message: '內容已經是這樣，沒有要改的。', rows: [] }
     const sources = input.flatMap((i) => i.source ?? [])
-    const missed = original ? unusedLines(original, [...(await memberKeys.around({ database, user: me.id }, { id: key.id })).sources, ...sources]) : []
+    const missed = original ? unusedLines(original, [...(await memberKeys.around({ database, user: me.id }, { id: key.platform ? null : key.id })).sources, ...sources]) : []
     const rest = missed.length ? `原文裡這幾句還沒有對應到任何一筆：${missed.slice(0, 20).map((m) => `「${m}」`).join('、')}。漏掉的請補送，本來就不用改或沒辦法改的，請告訴本人。` : ''
     const id = await memberKeys.reserve(key, oid, action, items, { letter: original, sources })
     // 先前送的已經寫入時，讓 AI 知道這次是重複的。
@@ -388,7 +387,7 @@ export const outsideRoutes = ({
     return c.at ? c.at(input, typeof database === 'string' ? database : undefined) : c
   }
   app.get<{ Querystring: { can?: string } }>('/api/v1/openapi.json', { config: open, schema: { querystring: object({ can: { type: 'string', pattern: '^(program|(write|create|history)(,(write|create|history)){0,2})$' } }) } },
-    async (req) => { const can = req.query.can?.split(',') ?? []; if (can.includes('program')) return programApi(url); const person = !!platform || can.includes('history'); return openApi(url, { write: !platform && can.includes('write'), create: !platform && can.includes('create'), history: person, tell: person }, platform?.userTokenHeader, platform?.sameAccess) })
+    async (req) => { const can = req.query.can?.split(',') ?? []; if (can.includes('program')) return programApi(url); const person = !!platform || can.includes('history'); return openApi(url, { write: !!platform || can.includes('write'), create: !!platform || can.includes('create'), history: person, tell: person }, platform?.userTokenHeader, platform?.sameAccess) })
   app.get('/api/v1/tables', { config: open }, async (req, reply) => { const c = await caller(req, reply); return c.list ? c.list() : c.read((r) => listTables(r)) })
   /** 程式用的金鑰才有的。 */
   const program = async (req: FastifyRequest, reply: FastifyReply) => {
@@ -405,7 +404,7 @@ export const outsideRoutes = ({
   app.put<{ Params: { table: string }; Body: { draft: false } }>('/api/v1/tables/:table/stage', { config: open, schema: { body: object({ draft: { const: false } }, ['draft']) } },
     async (req, reply) => (await program(req, reply)).publish(req.params.table))
   app.post<{ Body: TableInput }>('/api/v1/tables', { config: open, schema: { body: programTable } }, async (req, reply) => {
-    const c = await caller(req, reply)
+    const c = await callerAt(req, reply, {})
     if (!c.program && (req.body.key || req.body.description !== undefined)) throw new UserError('key 與 description 要用程式用的金鑰才能寫。', 400)
     return c.create(req.body)
   })
