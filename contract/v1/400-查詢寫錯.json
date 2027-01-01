@@ -1,0 +1,20 @@
+{
+  "about": "條件的值和欄位類型不合",
+  "request": {
+    "method": "POST",
+    "path": "/tables/設備/query",
+    "body": {
+      "filters": [
+        {
+          "field": "數量",
+          "op": "gt",
+          "value": "很多"
+        }
+      ]
+    }
+  },
+  "status": 400,
+  "body": {
+    "error": "「數量」要和數字比，「很多」不是數字。"
+  }
+}

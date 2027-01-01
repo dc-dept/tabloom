@@ -47,7 +47,7 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
           return (
             <li key={row.id}>
               <button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}>
-                {by && !!row.values[by.name] && <At table={table.name} row={row.id}><Picture key={String(row.values[by.name])} value={by.kind === 'image' ? String(row.values[by.name] ?? '') : linkOf(by, row.values[by.name]) ?? ''} title={title} now={!!paper} /></At>}
+                {by && !!row.values[by.name] && <At table={table.name} row={row.id}><Picture key={String(row.values[by.name])} value={by.kind === 'image' ? String(row.values[by.name] ?? '') : linkOf(by, row.values[by.name]) ?? ''} title={title} now={!!paper} whole={PRINTED.test(by.name)} /></At>}
                 {mixed && !row.values[by.name] && <span className="photo" data-vacant>還沒有照片</span>}
                 <strong>{title}</strong>
                 {by && !mixed && !row.values[by.name] && <span className="hint no-photo">還沒有照片</span>}
@@ -67,9 +67,11 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
   )
 }
 
-function Picture({ value, title, now }: { value: string; title: string; /** 列印時馬上讀，不等捲到。 */ now: boolean }) {
+/** 上面印著字的圖，裁掉邊就讀不到了。 */
+const PRINTED = /名片|背面|證件|證書|收據|發票|單據|截圖/
+function Picture({ value, title, now, whole }: { value: string; title: string; /** 整張看得到，不裁掉邊。 */ whole: boolean; /** 列印時馬上讀，不等捲到。 */ now: boolean }) {
   return (
-    <span className="photo" data-none={!value || undefined}>
+    <span className="photo" data-none={!value || undefined} data-whole={whole || undefined}>
       {isPictureValue(value) ? <Photo value={value} now={now} /> : <span className="no-picture" data-none={!value || undefined}>{value ? [...title][0] : '還沒有照片'}</span>}
     </span>
   )

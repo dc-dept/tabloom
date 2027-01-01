@@ -1,0 +1,11 @@
+{
+  "about": "沒有這一筆",
+  "request": {
+    "method": "GET",
+    "path": "/tables/設備/rows/99"
+  },
+  "status": 404,
+  "body": {
+    "error": "在「設備」查不到 id 是「99」的資料：可能寫錯、已經刪除，或沒有開放給你看。"
+  }
+}

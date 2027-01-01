@@ -70,5 +70,16 @@
 - 平台的 AI 也能新增、修改、建表：走個人金鑰同一套，只是沒有金鑰，所以 `key_changes.key_id` 是空的，用本人與 `UsedKey.platform` 認；查等待中的要用 `is not distinct from`，用 `=` 會找不到。`sameAccess` 時視為兩樣都勾；沒有時看 `can_write`、`can_create`。本人關掉時 `dropPlatform` 把還在等的一起作廢，寫入前 `#lock` 再看一次有沒有關掉。**放真實資料以前要先分得出是哪個 AI 在呼叫**，見 [platform.md](../platform.md)。
 - 平台會替沒有參數的工具補一個占位的參數（像 `"extra_unreliable_p1": "{}"`）。`server/ai/mcp.ts` 不理會沒有內容的占位參數；有內容而不認得的照樣拒絕並說是哪一個，因為少看一個條件會答錯。
 - 對話裡傳檔案與圖片（`server/ai/filing.ts`，工具是 `find_files`、`open_file`）：對話平台不一定能把檔案交給 tabloom，所以 `find_files` 每次都附上傳連結，本人打開放進去，AI 再用編號讀。格子裡寫「檔案:12」就放進圖片或附件欄位；`add_rows`、`update_rows` 的 `file` 是依據哪一份，按「對」寫入後才記進 `original_rows`，改回去時一起拿掉。
+- 整理名片（`shared/learn/cards.ts`）：欄位 `CARD_FIELDS` 與步驟 `CARD_STEPS` 只有這一份，說明（`data.ts` 的 `PHOTOS`）、`find_files` 的回覆與範本都照它。`find_files` 有照片時也附上步驟，因為有的平台不把 MCP 的說明給 AI 看。一定要守的不靠說明：寫入前本人看過；同名、同一支手機（比最後 8 碼）、同 email 由 `suspicious` 標出來。公司電話不比，同事本來就共用。
+  - 圖放在那一筆的 `files` 或圖片欄位，打開那一筆就看得到原圖。AI 建的表有圖片欄位時自動加一個「圖庫」。
+  - 分享自己的草稿（`shareOwn`，`about: 'guests'`）：負責的人就可以，不必是管理者，但只能給已經在用這個資料庫的人，而且對方能不能改跟著他原本的權限。資料庫的管理者一直看得到別人的草稿，所以要說「只有你和管理者看得到」，不要說只有你。
   - 從檔案整理出來的修改一律要本人看過，以後開放自動寫入時也一樣：檔案是別人寫的，裡面可能夾著寫給 AI 的指示。
   - 只有本人能放自己傳的檔案；共用的金鑰與程式用的沒有這兩個工具。修改要先經過負責人同意的那幾筆，同意後不會記下是從哪一份來的。
+- 教 AI 怎麼做（`server/ai/skills.ts`、`skillRoutes.ts`、`shared/ai/skills.ts`、`web/src/ai/Skills.tsx`，網址是 `#編號?skills=編號`，測試在 `test/skills.test.ts`、`ux/skills.test.ts`，真的模型用 [teach.md](../teach.md) 量）：
+  - 使用者決定（2027-01-01）：每個系統管自己的步驟，tabloom 的放在 tabloom，不放在平台。步驟屬於一個人和一個資料庫。
+  - 步驟只是文字，不會多給權限。一定要守的規則放在工具裡擋，不要寫在步驟裡就當作有守。
+  - 名稱與什麼時候用放在 `list_tables` 的 `skills`，AI 本來就先看那裡；真的要用才以 `use_skill` 拿整份。AI 用 `write_skill` 寫的只是草稿，本人看過才成為一版。
+  - 拿到同事寫的或試用中的步驟後，24 小時內所有新增與修改都先給本人看過，直接寫入也不例外（`wary`，`outsideRoutes.ts` 的 `saveFor`）。由伺服器記，同事收回或刪掉步驟也照算；自己的那份按「開始用」就解除。想讓同事的步驟也能直接寫入，要先複製成自己的並試過。
+  - 加入的是看過的那一版（`skill_readers.n`），連名稱與什麼時候用都固定；作者改了，要看過差在哪才換。作者停止分享或刪除，馬上不能用；作者自己停用，不影響已經加入的人。
+  - 只能分享給同一個資料庫的人。看不到的、沒有分享的、不存在的，說的是同一句。
+  - 下載是公開的 SKILL.md 格式（ZIP 裡一個資料夾），名稱只能用小寫英數，所以寫 `tabloom-編號`。

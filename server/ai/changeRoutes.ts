@@ -45,6 +45,10 @@ export const changeRoutes = (context: Context) => {
     const table = cat.table(asked.table)
     if (asked.about === 'see') { await sharing.people(req, table.name); return asked }
     if (asked.about === 'fields' && !ownsTable(table)) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403)
+    if (asked.about === 'guests') {
+      if (!table.draft || !ownsTable(table)) throw new UserError(`「${table.name}」已經不是你的草稿了。要改誰看得到，請到「邀請同事、設定權限」。`, 409)
+      return asked
+    }
     if (asked.about !== 'fields' && !table.can.delete) throw new UserError('你不能刪除或救回這張表的資料。', 403)
     return asked
   })

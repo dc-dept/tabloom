@@ -1,0 +1,18 @@
+{
+  "about": "沒有資料可以算：value 是 null，不是 0；cannot 說原因",
+  "request": {
+    "method": "POST",
+    "path": "/measures/work",
+    "body": {
+      "name": "平均工時",
+      "from": "2030-01-01",
+      "to": "2030-01-31"
+    }
+  },
+  "status": 200,
+  "body": {
+    "value": null,
+    "version": 1,
+    "cannot": "沒有符合的資料"
+  }
+}

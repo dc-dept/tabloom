@@ -1,0 +1,163 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { afterAll, beforeAll, expect, test } from 'vitest'
+import { dropRole } from '../server/access/roles.ts'
+import { createApp } from '../server/app.ts'
+import { createPool } from '../server/db.ts'
+
+// 和其他系統的介面約定（docs/contract.md）：實際呼叫 /api/v1，和 contract/v1/ 的範例比。內容都是虛構的。
+// 這裡對不上，就是改到了別的系統正在用的東西：先看約定的「要改的時候」，不要直接改範例。
+const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
+const pool = createPool({ connectionString: TEST_URL })
+const SCHEMA = 'tabloom_contract_test', HOME = 'https://tabloom.example.com'
+const { hostname, port, pathname, username, password } = new URL(TEST_URL)
+const DIR = new URL('../contract/v1/', import.meta.url)
+
+interface Example { about: string; key?: 'wrong' | 'busy' | 'expired' | 'part'; request: { method: 'GET' | 'POST'; path: string; body?: object }; status: number; headers?: Record<string, string>; body: unknown }
+const examples = Object.fromEntries(readdirSync(DIR).filter((f) => f.endsWith('.json')).map((f) => [f.slice(0, -5), JSON.parse(readFileSync(new URL(f, DIR), 'utf8')) as Example]))
+
+let made: Awaited<ReturnType<typeof createApp>>, db = '', cookie = '', until = ''
+/** 各種金鑰；沒有寫的用 main。 */
+const keys = { main: '', wrong: 'tabloom_wrong', busy: '', expired: '', part: '' }
+const at = (...parts: string[]) => ['/api/databases', db, ...parts.map(encodeURIComponent)].join('/')
+async function ok<T = any>(method: 'POST' | 'PUT' | 'GET', url: string, payload?: object): Promise<T> {
+  const res = await made.app.inject({ method, url, payload, headers: { host: 'tabloom.example.com', cookie } })
+  expect([res.statusCode, res.statusCode === 200 ? '' : res.body]).toEqual([200, ''])
+  return res.json()
+}
+const v1 = async (path: string, body?: object, key = keys.main, app = made.app, method: 'GET' | 'POST' = body ? 'POST' : 'GET') => {
+  const res = await app.inject({ method, url: `/api/v1${path.split('/').map((p) => encodeURIComponent(decodeURIComponent(p))).join('/')}`, payload: body, headers: { host: 'tabloom.example.com', authorization: `Bearer ${key}` } })
+  return { status: res.statusCode, headers: res.headers, body: res.json() }
+}
+
+beforeAll(async () => {
+  await pool.query(`drop schema if exists tabloom cascade; drop schema if exists ${SCHEMA} cascade; create schema ${SCHEMA}; set search_path to ${SCHEMA};
+    create table "地點" (id bigint generated always as identity primary key, "名稱" text not null);
+    create table "設備" (id bigint generated always as identity primary key, "名稱" text not null, "數量" numeric, "校驗日" date, "在用" boolean, "序號" numeric, "地點" bigint references "地點", "保管人" text, "採購價" numeric, "備註" text);
+    create table "規格" (id bigint generated always as identity primary key, "型號" text, "最小" numeric, "典型" numeric, "最大" numeric, "規格上限" numeric);
+    create table "料件" (id int generated always as identity primary key, "品名" text not null, "料號" text, "單位" text);
+    create table "用料表" (id int generated always as identity primary key, "上層" int references "料件" on delete cascade, "用料" int references "料件" on delete cascade, "用量" numeric);
+    create table "工時紀錄" (id bigint generated always as identity primary key, "名稱" text, "小組" text, "工時" numeric, "日期" date);
+    create table "很多筆" (id int primary key, "名稱" text);
+    create table "沒有主鍵" ("名稱" text);
+    create table "沒有開放" (id int primary key, "名稱" text);
+    insert into "地點" ("名稱") values ('一號實驗室'), ('二號實驗室');
+    insert into "設備" ("名稱", "數量", "校驗日", "在用", "序號", "地點", "保管人", "採購價", "備註") values
+      ('示波器', 2, '2027-03-01', true, 1001, 1, '林小安', 120000, null),
+      ('恆溫箱', 1.5, null, false, 12345678901234567890, 2, '陳大文', 88000, '門把鬆了'),
+      ('電源供應器', null, null, null, null, null, null, null, null);
+    insert into "規格" ("型號", "最小", "典型", "最大", "規格上限") values ('A-100', 3.6, 4.2, 5.3, 5);
+    insert into "料件" ("品名", "料號", "單位") values ('檯燈', 'L-1', '個'), ('燈頭', 'L-2', '個'), ('燈座', 'L-3', '個'), ('螺絲', 'L-4', '個'), ('展示架', 'L-5', '個'), ('層板', 'L-6', '片');
+    insert into "用料表" ("上層", "用料", "用量") values (1, 2, 1), (1, 3, 1), (2, 4, 2), (3, 4, 4), (5, 6, null);
+    insert into "工時紀錄" ("名稱", "小組", "工時", "日期") values ('甲', '北組', 6.5, '2026-12-01'), ('乙', '南組', 3, '2026-12-31'), ('丙', '北組', 1, '2026-11-30');
+    insert into "很多筆" select i, '第 ' || i || ' 筆' from generate_series(1, 501) i;
+    insert into "沒有主鍵" values ('只能看'); insert into "沒有開放" values (1, '不能看到');
+    reset search_path`)
+  made = await createApp({ pool, secret: 'x'.repeat(32), url: HOME })
+  cookie = `tabloom_session=${(await made.auth.acceptInvite(await made.auth.invite('owner@example.com', true), 'correct horse battery')).token}`
+  db = (await ok('POST', '/api/databases', { name: '測試', host: hostname, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password })).id
+  for (const f of [{ name: '狀態', kind: 'select', options: ['可借', '維修中'] }, { name: '標籤', kind: 'multi', options: ['共用', '需預約'] }, { name: '可搬到', kind: 'links', linkTable: '地點' }]) await ok('POST', at('tables', '設備', 'fields'), f)
+  await ok('POST', at('tables', '設備', 'changes'), { update: [{ id: '1', values: { 狀態: '可借', 標籤: '共用\n需預約', 可搬到: '1\n2' } }, { id: '2', values: { 狀態: '維修中', 標籤: '共用', 可搬到: '1' } }] })
+  await ok('PUT', at('tables', '設備', 'notes'), { table: '實驗室共用的設備', fields: { 數量: '單位是台' } })
+  const clock = { today: new Intl.DateTimeFormat('sv').format(), timeZone: 'UTC' }
+  until = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10)
+  await ok('PUT', at('tables', '設備', 'sign'), { text: '盤點中', until, clock })
+  await ok('PUT', at('tables', '規格', 'sets'), { sets: [{ id: 'a', name: '功耗範圍', parts: [{ field: '最小' }, { field: '典型', before: ' / ' }, { field: '最大', before: ' / ' }] }] })
+  await ok('PUT', at('tables', '規格', 'marks'), { marks: [{ field: '最大', op: 'gt', than: { field: '規格上限' }, color: 1, row: false, says: '超過規格' }] })
+  const hours = { table: '工時紀錄', total: 'sum', field: '工時', match: 'all', filters: [], date: '日期' }, count = { table: '工時紀錄', total: 'count', match: 'all', filters: [], date: '日期' }
+  await ok('POST', at('measures'), { name: '有效工時', recipe: { first: hours }, unit: '小時', note: '不含請假', also: ['實際工時'] })
+  await ok('POST', at('measures'), { name: '平均工時', recipe: { first: hours, then: { op: 'over', piece: count } }, unit: '小時', note: '', also: [] })
+  const open = (name: string, tables: string[], limits = {}) => ok<{ token: string }>('POST', at('keys'), { name, tables, ...(Object.keys(limits).length && { limits }) })
+  keys.main = (await open('報表', ['地點', '設備', '規格', '料件', '用料表', '工時紀錄', '很多筆', '沒有主鍵'], { 設備: { match: 'all', filters: [], columns: { 保管人: 'mask', 採購價: 'hide' } } })).token
+  keys.busy = (await open('太頻繁', ['地點'])).token
+  keys.expired = (await open('到期的', ['地點'])).token
+  await pool.query(`update tabloom.keys set expires_at = now() - interval '1 minute' where name = '到期的'`)
+  keys.part = (await open('只看北組', ['工時紀錄'], { 工時紀錄: { match: 'all', filters: [{ field: '小組', op: 'is', value: '北組' }] } })).token
+})
+afterAll(async () => {
+  for (const r of (await pool.query<{ username: string }>('select username from tabloom.keys').catch(() => ({ rows: [] }))).rows) await dropRole(pool, r.username, true)
+  await made?.app.close()
+  await pool.query(`drop schema if exists ${SCHEMA} cascade`)
+  await pool.end()
+})
+
+/** 沒有設定、沒有發生時就不該出現的。回應裡有、範例沒有，也算不一樣。 */
+const ONLY_WHEN = ['nextOffset', 'notices', 'sets', 'rules', 'options', 'alsoCalled', 'cannot', 'partial', 'groups', 'groupCount', 'mustSay']
+/** 給人看的說明：約定只保證有，文字會改。 */
+const WORDS = ['error', 'how', 'when', 'cannot', 'partial', 'mustSay']
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const said = (v: unknown) => (Array.isArray(v) ? v.length > 0 && v.every((x) => typeof x === 'string' && x) : typeof v === 'string' && !!v)
+/** 只留下約定保證的：範例有寫的、不該出現卻出現的，以及一筆裡的每一欄。多出來的別的內容，對方本來就要能略過。 */
+function kept(example: unknown, actual: unknown, key = ''): unknown {
+  if (WORDS.includes(key) && said(example) && said(actual)) return example
+  if (Array.isArray(example) && Array.isArray(actual)) return actual.map((v, i) => kept(example[Math.min(i, example.length - 1)], v))
+  if (!isObject(example) || !isObject(actual)) return actual
+  return Object.fromEntries(Object.entries(actual).filter(([k]) => key === 'values' || k in example || ONLY_WHEN.includes(k)).map(([k, v]) => [k, kept(example[k], v, k)]))
+}
+/** 每次執行都不同的換成範例的寫法：資料庫編號、告示的最後一天。 */
+const steady = (body: unknown) => JSON.parse(JSON.stringify(body).replaceAll(`${HOME}/#${db}`, `${HOME}/#3`).replaceAll(until, '2027-01-31')) as unknown
+
+async function call(e: Example, app = made.app) {
+  const res = await v1(e.request.path, e.request.body, keys[e.key ?? 'main'], app, e.request.method), body = steady(res.body)
+  expect({ status: res.status, headers: Object.fromEntries(Object.keys(e.headers ?? {}).map((h) => [h, res.headers[h]])), body: kept(e.body, body) }).toEqual({ status: e.status, headers: e.headers ?? {}, body: e.body })
+}
+
+const LATER = ['409-資料庫封存', '429-太頻繁', '503-資料庫連不上']
+test.each(Object.keys(examples).filter((n) => !LATER.includes(n)))('範例和實際的回應一樣：%s', async (name) => { await call(examples[name]!) })
+
+test('太頻繁：一把金鑰每分鐘 300 次，超過就說多久以後再來；別的金鑰不受影響', { timeout: 60_000 }, async () => {
+  let allowed = 0
+  // 剛好跨過整分鐘時會重新算，所以多給一輪。
+  for (; allowed < 601; allowed++) if ((await v1('/measures', undefined, keys.busy)).status === 429) break
+  expect(allowed).toBeGreaterThanOrEqual(300)
+  await call(examples['429-太頻繁']!)
+  await call(examples['地點的清單']!)
+})
+
+test('一張表讀得完整：沒寫 limit 給 20 筆；照 nextOffset 讀到沒有為止，筆數等於 total，沒有重複', async () => {
+  const path = '/tables/很多筆/query'
+  expect((await v1(path, {})).body.rows).toHaveLength(20)
+  const ids: string[] = []
+  let offset: number | undefined = 0, total = -1, pages = 0
+  while (offset !== undefined && pages++ < 5) {
+    const { body } = await v1(path, { limit: 500, offset })
+    ids.push(...body.rows.map((r: { id: string }) => r.id)); total = body.total; offset = body.nextOffset
+  }
+  expect([pages, total, ids.length, new Set(ids).size]).toEqual([2, 501, 501, 501])
+})
+
+test('當場查拿到的是那一刻的內容：剛改完，讀一筆、查詢與算法馬上是新的', async () => {
+  const now = async () => [(await v1('/tables/工時紀錄/rows/1')).body.values.工時, (await v1('/tables/工時紀錄/query', { filters: [{ field: '名稱', op: 'is', value: '甲' }] })).body.rows[0].values.工時, (await v1('/measures/work', { name: '有效工時' })).body.value]
+  const set = (工時: string) => ok('POST', at('tables', '工時紀錄', 'changes'), { update: [{ id: '1', values: { 工時 } }] })
+  expect(await now()).toEqual([6.5, 6.5, 10.5])
+  await set('8')
+  expect(await now()).toEqual([8, 8, 12])
+  await set('6.5')
+  expect(await now()).toEqual([6.5, 6.5, 10.5])
+})
+
+test('點回原始資料的連結照約定寫的格式，表名有斜線與空白也一樣', async () => {
+  const name = '舊/新 對照'
+  await pool.query(`create table ${SCHEMA}."${name}" (id text primary key, "名稱" text); insert into ${SCHEMA}."${name}" values ('A 1/2', '甲')`)
+  const { token } = await ok<{ token: string }>('POST', at('keys'), { name: '連結', tables: [name] })
+  const { body } = await v1(`/tables/${encodeURIComponent(name)}/query`, {}, token)
+  expect(body.rows[0].link).toBe(`${HOME}/#${[db, name].map(encodeURIComponent).join('/')}?row=${encodeURIComponent('A 1/2')}`)
+})
+
+test('資料庫封存後，其他系統也查不到；拿回來就恢復', async () => {
+  // 平常要先停用滿 30 天才能封存，這裡只看對外的回應。
+  const set = (state: string) => pool.query('update tabloom.databases set state = $1', [state])
+  await set('archived')
+  await call(examples['409-資料庫封存']!)
+  await set('active')
+  await call(examples['地點的清單']!)
+})
+
+test('tabloom 連不到資料庫時回 5xx，不會回空的清單', async () => {
+  await pool.query('update tabloom.databases set port = 1')
+  // 重新啟動一個，才不會用到已經連好的。
+  const other = await createApp({ pool, secret: 'x'.repeat(32), url: HOME })
+  try { await call(examples['503-資料庫連不上']!, other.app) } finally {
+    await other.app.close()
+    await pool.query('update tabloom.databases set port = $1', [Number(port)])
+  }
+})
