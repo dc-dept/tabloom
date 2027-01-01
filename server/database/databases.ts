@@ -1,3 +1,4 @@
+import type { EveryoneShared } from '../../shared/database/registry.ts'
 import type { Company, Readership } from '../access/audience.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type { Credentials, Target } from '../../shared/database/api.ts'
@@ -1376,6 +1377,23 @@ export class Databases {
       `select s.id::text, g.name, g.claim, s.username, s.access from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1 and s.id::text = $2`, [id, shareId])
     if (!s) throw new UserError('找不到這個群組，可能已經停止分享。', 404)
     return s
+  }
+
+  /**
+   * 預設公開：新的資料庫建立時就分享給「全公司」（只能看）。只在還沒有任何表的時候做：
+   * 新建的表有草稿這一關，原本就有的表沒有，不能讓它們一接上就被全公司看到。
+   * none 是還沒有「全公司」這個群組；tables 是裡面已經有表，先不分享；failed 是帳號建不出來。
+   */
+  async shareEveryone(id: string, ownerId: string): Promise<EveryoneShared> {
+    const { rows: [group] } = await this.#db.query<{ id: string }>(`select id::text from tabloom.groups where claim = '*'`)
+    if (!group) return 'none'
+    const { pool, schema } = await this.#admin(id, ownerId)
+    const { rows: [t] } = await pool.query<{ n: number }>(`select count(*)::int as n from information_schema.tables where table_schema = $1 and table_type = 'BASE TABLE'`, [schema])
+    if (t!.n) return 'tables'
+    try { await this.addShare(id, ownerId, group.id, 'view', []); return 'shared' } catch (e) {
+      if (!(e instanceof UserError)) throw e
+      return 'failed'
+    }
   }
 
   /** 存好之後群組裡的人才進得來，所以 hidden 的表格從頭到尾都沒有人看到。 */

@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import type { MyOrder, Order, OrderInput } from '../../shared/database/registry.ts'
+import type { MyOrder, Order, OrderInput, Secrecy } from '../../shared/database/registry.ts'
 import { transaction } from '../db.ts'
 import { UserError } from '../errors.ts'
 
@@ -52,10 +52,10 @@ export class Orders {
   }
 
   /** 處理時鎖住這一件，兩位管理員同時按也只會建立一個；中途停掉的話，鎖會自己放開，還是等待中。 */
-  async approve(id: string, by: string, make: (order: { id: string; name: string; user: string; email: string }) => Promise<{ id: string }>) {
+  async approve(id: string, by: string, make: (order: { id: string; name: string; user: string; email: string; secrecy: Secrecy | null }) => Promise<{ id: string }>) {
     await transaction(this.#db, async (tx) => {
-      const { rows: [o] } = await tx.query<{ id: string; name: string; user: string; email: string }>(
-        `select o.id::text, o.name, o.user_id::text as user, u.email from tabloom.orders o join tabloom.users u on u.id = o.user_id and u.active
+      const { rows: [o] } = await tx.query<{ id: string; name: string; user: string; email: string; secrecy: Secrecy | null }>(
+        `select o.id::text, o.name, o.user_id::text as user, u.email, o.secrecy from tabloom.orders o join tabloom.users u on u.id = o.user_id and u.active
           where o.id = $1 and o.state = 'waiting' for update of o skip locked`, [id])
       if (!o) throw new UserError(GONE, 409)
       // 建立資料庫可能超過平常交易的時限。

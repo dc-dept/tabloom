@@ -1,5 +1,8 @@
 import type { IncomingHttpHeaders } from 'node:http'
-import { guideFor, LISTS, spanning, TOOLS, toolsFor, type Caller } from './data.ts'
+import { promptOf, promptsOf } from './choosing.ts'
+import { guideFor, LISTS, spanning, TOOLS, toolsFor, type Caller, type Tool } from './data.ts'
+import { asking, ASKS, withAsk, type Form, type Seal } from './eliciting.ts'
+import { draws, DRAWN, page, PAGE, TIMELINE, UI, type Seen } from './inChat.ts'
 import type { UserError } from '../errors.ts'
 import type { Shown } from './filing.ts'
 
@@ -42,14 +45,19 @@ export const NOT_SORTER = '只有在 tabloom 的「大家的意見」打開「�
 /** 要另外開放，但只是看的。 */
 const READS = new Set<string>(['history', 'files'])
 
-type Reply = { status: number; body?: object }
+type Reply = { status: number; body?: object; headers?: Record<string, string> }
 /** 檢查參數，不符合時回傳原因。 */
 type Check = (schema: object, input: unknown) => string | null
 
 const serverInfo = { name: 'tabloom', title: 'tabloom', version: '1' }
-const capabilities = { tools: {} }
+/** 較早的版本只在打招呼時說畫不畫得出來，之後靠這個代號記得；裡面沒有別的內容，也不必存。 */
+const SESSION = 'ui'
+/** 有教過步驟的人才有選單；畫得出來的才說有畫面。 */
+const capabilitiesOf = (caller: Caller, drawn: boolean) => ({ tools: {}, ...(caller.can.skills && { prompts: {} }), ...(drawn && { resources: {}, extensions: { [UI]: {} } }) })
+/** 表單只有寫明支援，或照舊寫法沒有細分的才能用。 */
+const canFill = (capabilities: unknown) => { const e = (capabilities as { elicitation?: object } | undefined)?.elicitation; return !!e && ('form' in e || !Object.keys(e).length) }
 /** 清單只有在 tabloom 更新時才會變；個人金鑰的還會跟著勾選的內容變，所以不能共用，也不能留太久。 */
-const cachedFor = ({ personal }: Caller) => (personal ? { ttlMs: 60_000, cacheScope: 'private' } : { ttlMs: 3_600_000, cacheScope: 'public' })
+const cachedFor = ({ personal }: Caller, /** 清單照對方的軟體做得到什麼而不同，也不能共用。 */ apart = false) => (personal || apart ? { ttlMs: 60_000, cacheScope: 'private' } : { ttlMs: 3_600_000, cacheScope: 'public' })
 
 /** 不能直接放進標頭的名稱會用 base64 包起來。 */
 function headerText(raw: string | string[] | undefined) {
@@ -63,7 +71,7 @@ const BLANK = new Set(['""', '"{}"', '"[]"', 'null', '{}', '[]'])
 const withoutBlanks = (args: unknown, { properties = {} }: { properties?: object }) => (typeof args !== 'object' || args === null || Array.isArray(args) ? args
   : Object.fromEntries(Object.entries(args).filter(([key, value]) => key in properties || !BLANK.has(JSON.stringify(value)))))
 
-export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: Caller, check: Check, explain: (e: unknown) => UserError | null, /** 平台要求的錯誤欄位。 */ failure?: (status: number, message: string, code?: string) => object): Promise<Reply> {
+export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: Caller, check: Check, explain: (e: unknown) => UserError | null, /** 平台要求的錯誤欄位。 */ failure?: (status: number, message: string, code?: string) => object, /** 反問的狀態怎麼加密；沒有就不反問。 */ sealFor?: (user: string) => Seal): Promise<Reply> {
   const { id, method, params = {} } = body && typeof body === 'object' && !Array.isArray(body) ? body : {} as RpcBody
   const fail = (status: number, code: number, message: string, data?: object, said?: string): Reply =>
     ({ status, body: { jsonrpc: '2.0', id: id ?? null, error: { code, message, ...((data || failure) && { data: { ...failure?.(status === 200 ? 400 : status, said ?? message, said && 'UNKNOWN_TOOL'), ...data } }) } } })
@@ -77,30 +85,58 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
     if (!MODERN.includes(header!)) return fail(400, -32022, 'Unsupported protocol version', { supported: [...MODERN, ...LEGACY], requested: header })
     if (declared === undefined) return fail(400, -32020, 'Header mismatch: MCP-Protocol-Version')
     if (headerText(headers['mcp-method']) !== method) return fail(400, -32020, 'Header mismatch: Mcp-Method')
-    if (method === 'tools/call' && headerText(headers['mcp-name']) !== params.name) return fail(400, -32020, 'Header mismatch: Mcp-Name')
+    if (((method === 'tools/call' || method === 'prompts/get') && headerText(headers['mcp-name']) !== params.name) || (method === 'resources/read' && headerText(headers['mcp-name']) !== params.uri)) return fail(400, -32020, 'Header mismatch: Mcp-Name')
   }
   // 通知不需要回覆。
   if (id === undefined) return { status: 202 }
 
-  const done = (result: object, extra: object = {}): Reply => ({ status: 200, body: { jsonrpc: '2.0', id, result: {
-    ...result, ...(modern && { ...extra, resultType: 'complete', _meta: { [`${META}serverInfo`]: serverInfo } }) } } })
+  const done = (result: { _meta?: object; [key: string]: unknown }, extra: object = {}): Reply => ({ status: 200, body: { jsonrpc: '2.0', id, result: {
+    ...result, ...(modern && { ...extra, resultType: 'complete', _meta: { ...result._meta, [`${META}serverInfo`]: serverInfo } }) } } })
+  // 對方沒有說做得到的，就和沒有這些功能時一模一樣。
+  const able = modern ? params._meta?.[`${META}clientCapabilities`] : method === 'initialize' ? params.capabilities : undefined
+  const drawn = modern || method === 'initialize' ? draws(able) : headers['mcp-session-id'] === SESSION, fills = modern && !!sealFor && canFill(able)
+  const capabilities = capabilitiesOf(caller, drawn)
+
+  const needs = ({ message, schema, state }: Form): Reply => ({ status: 200, body: { jsonrpc: '2.0', id, result: {
+    resultType: 'input_required', inputRequests: { fill: { method: 'elicitation/create', params: { mode: 'form', message, requestedSchema: schema } } }, requestState: state, _meta: { [`${META}serverInfo`]: serverInfo } } } })
+  const schemaOf = (tool: Pick<Tool, 'name' | 'apart'>, schema: object) => { const s = fills && ASKS.includes(tool.name) ? withAsk(schema) : schema; return caller.spans ? spanning(tool, s) : s }
 
   switch (method) {
     case 'initialize': {
       if (modern) break
       const wanted = params.protocolVersion
-      return done({ protocolVersion: LEGACY.find((v) => v === wanted) ?? LEGACY[0], capabilities, serverInfo, instructions: guideFor(caller.can) })
+      return { ...done({ protocolVersion: LEGACY.find((v) => v === wanted) ?? LEGACY[0], capabilities, serverInfo, instructions: guideFor(caller.can) }), ...(drawn && { headers: { 'mcp-session-id': SESSION } }) }
     }
     case 'ping':
       if (modern) break
       return done({})
     case 'server/discover':
       if (!modern) break
-      return done({ supportedVersions: [...MODERN, ...LEGACY], capabilities, instructions: guideFor(caller.can) }, cachedFor(caller))
+      return done({ supportedVersions: [...MODERN, ...LEGACY], capabilities, instructions: guideFor(caller.can) }, cachedFor(caller, drawn || fills))
     case 'tools/list':
-      return done({ tools: toolsFor(caller.can).map(({ run: _, accepts: __, apart: ___, needs, ...t }) => ({ ...t, ...(caller.spans && { inputSchema: spanning({ name: t.name, apart: ___ }, t.inputSchema) }), annotations: { readOnlyHint: !needs || READS.has(needs) || t.name === 'connect_guide' || t.name === 'use_skill', ...(needs && !READS.has(needs) && { destructiveHint: t.name === 'update_rows' }), openWorldHint: false } })) }, cachedFor(caller))
+      return done({ tools: [...toolsFor(caller.can), ...(drawn ? [TIMELINE] : [])].map(({ run: _, accepts: __, apart: ___, needs, ...t }) => ({ ...t, ...((caller.spans || (fills && ASKS.includes(t.name))) && { inputSchema: schemaOf({ name: t.name, apart: ___ }, t.inputSchema) }), ...(drawn && DRAWN.includes(t.name) && { _meta: { ui: { resourceUri: PAGE.uri } } }), annotations: { readOnlyHint: !needs || READS.has(needs) || t.name === 'connect_guide' || t.name === 'use_skill', ...(needs && !READS.has(needs) && { destructiveHint: t.name === 'update_rows' }), openWorldHint: false } })) }, cachedFor(caller, drawn || fills))
+    case 'prompts/list':
+      if (!caller.can.skills) break
+      // 剛教的、剛停用的，下次打開選單就要對。
+      return done({ prompts: await promptsOf(caller) }, { ttlMs: 0, cacheScope: 'private' })
+    case 'prompts/get': {
+      if (!caller.can.skills) break
+      try { return done(await promptOf(caller, params.name, params.arguments)) } catch (e) {
+        const known = explain(e)
+        return fail(modern ? known?.status ?? 500 : 200, known ? -32602 : -32603, known?.message ?? '伺服器發生錯誤，請稍後再試。')
+      }
+    }
+    case 'resources/list':
+      if (!drawn) break
+      return done({ resources: [PAGE] }, { ttlMs: 3_600_000, cacheScope: 'public' })
+    case 'resources/templates/list':
+      if (!drawn) break
+      return done({ resourceTemplates: [] }, { ttlMs: 3_600_000, cacheScope: 'public' })
+    case 'resources/read':
+      if (!drawn) break
+      return params.uri === PAGE.uri ? done(page(), { ttlMs: 3_600_000, cacheScope: 'public' }) : fail(modern ? 400 : 200, modern ? -32602 : -32002, `Resource not found: ${String(params.uri)}`)
     case 'tools/call': {
-      const tool = TOOLS.find((t) => t.name === params.name)
+      const tool = drawn && params.name === TIMELINE.name ? TIMELINE : TOOLS.find((t) => t.name === params.name)
       if (!tool) return fail(modern ? 400 : 200, -32602, `Unknown tool: ${String(params.name)}`, undefined, '沒有這個功能，請改用清單上的工具。')
       // 寫錯時說明原因，AI 會自己改正再試一次。
       const refuse = (message: string, status = 400) => {
@@ -108,15 +144,24 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
         return done({ content: [{ type: 'text', text: detail ? JSON.stringify(detail) : message }], ...(detail && { structuredContent: detail }), isError: true })
       }
       if (tool.needs && !caller.can[tool.needs]) return refuse(tool.needs === 'history' ? NO_HISTORY : tool.needs === 'tell' ? NOBODY : tool.needs === 'connect' ? NO_CONNECT : tool.needs === 'files' ? NO_FILES : tool.needs === 'skills' ? NO_SKILLS : tool.needs === 'sort' ? NOT_SORTER : caller.platform ? NOT_OPENED : NOT_ALLOWED, 403)
-      const accepts = tool.accepts ?? tool.inputSchema, schema = caller.spans ? spanning(tool, accepts) : accepts
+      const schema = schemaOf(tool, tool.accepts ?? tool.inputSchema)
       const args = withoutBlanks(params.arguments ?? {}, schema), wrong = check(schema, args)
       if (wrong) return refuse(`參數不正確：${wrong}`)
       try {
         const { database, ...rest } = args as { database?: string }, spans = caller.at && !LISTS.includes(tool.name) && !tool.apart
-        const result = await tool.run(spans ? await caller.at!(rest, database) : caller, (spans ? rest : args) as never)
-        // 圖片另外放，AI 才看得到圖，文字也不會夾著很長的編碼。
-        const { pictures, ...said } = result as object & Shown
-        return done({ content: [{ type: 'text', text: JSON.stringify(said) }, ...(pictures ?? []).map((p) => ({ type: 'image', ...p }))], structuredContent: said })
+        const c = spans ? await caller.at!(rest, database) : caller, input = spans ? rest : args
+        let result: object, filled: string[] = []
+        if (fills && c.user !== undefined && ASKS.includes(tool.name)) {
+          const asked = await asking(c, tool.name, input as never, args, sealFor!(c.user), { state: params.requestState, responses: params.inputResponses }, (i) => tool.run(c, i as never))
+          if ('stop' in asked) return refuse(asked.stop)
+          if ('ask' in asked) return needs(asked.ask)
+          ;({ result, filled } = asked)
+        } else result = await tool.run(c, input as never)
+        // 圖片另外放，AI 才看得到圖，文字也不會夾著很長的編碼；畫面要的只給畫面。
+        const { pictures, look, ...plain } = result as object & Shown & Seen, said = { ...plain, ...(filled.length && { filled, filledNote: '這幾項是本人剛在表單填的，不是你填的。' }), ...(tool === TIMELINE && database !== undefined && { database }) }
+        // 畫面只是多的，準備不出來時照樣給文字與連結。
+        const view = drawn && look ? await look().catch((e: unknown) => (explain(e) ?? console.error(e), null)) : null
+        return done({ content: [{ type: 'text', text: JSON.stringify(said) }, ...(pictures ?? []).map((p) => ({ type: 'image', ...p }))], structuredContent: said, ...(view && { _meta: { 'tabloom/view': { ...view, ...(database !== undefined && { database }) } } }) })
       } catch (e) {
         const known = explain(e)
         return refuse(known?.message ?? '伺服器發生錯誤，請稍後再試。', known?.status ?? 500)
