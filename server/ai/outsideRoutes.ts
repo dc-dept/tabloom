@@ -9,13 +9,14 @@ import { isMemberToken, repeated, unusedLines, suspicious, readItems, taken, typ
 import { PLAIN } from '../../shared/account/theme.ts'
 import { isEmail } from '../../shared/account/people.ts'
 import { writer } from './writing.ts'
+import { audienceOf, NO_LISTS } from '../access/audience.ts'
 import { importantTables, tablesKeptBy } from '../access/gates.ts'
 import { readAsks } from './asks.ts'
 import { aiState, everywhere, startAi } from './aiAccess.ts'
 import type { KeyKind } from './handouts.ts'
 import { applyChange } from '../row/changes.ts'
 import { Catalog, forMe } from '../table/catalog.ts'
-import { adviceInput, changesInput, fieldsInput, find, isDate, removeInput, rescueInput, shareInput, getRecord, listTables, measureInput, measureTell, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, TOOLS, type Caller, type ChangesInput, type DataQuery, type FieldInput, type FirstInput, type ShareInput, type TableInput, type Reader, type TellInput } from './data.ts'
+import { adviceInput, changesInput, fieldsInput, find, isDate, removeInput, rescueInput, shareInput, getRecord, listTables, measureInput, measureTell, openApi, programApi, queryInput, queryTable, withLists, programTable, rowsInput, tellInput, TOOLS, type Caller, type ChangesInput, type DataQuery, type FieldInput, type FirstInput, type ShareInput, type TableInput, type Reader, type TellInput } from './data.ts'
 import { transaction, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
 import { listChanges } from './changed.ts'
@@ -142,7 +143,7 @@ export const outsideRoutes = (ctx: Context) => {
     const read: Caller['read'] = async (run) => {
         const cat = counted(forMe(await Catalog.load(target, schema, metaOf(pool, database, '0', key)), '0'), database, null)
         // 金鑰不是某個人，所以不給同事的 email。
-        return handing(database, 'read', key)({ db: target, cat, link: rowLink(database), care: async (t) => ({ ...await careOf(pool, target, cat, t, { database, user: '0' }), who: null }) }, run)
+        return handing(database, 'read', key)({ db: target, cat, link: rowLink(database), care: async (t) => ({ ...await careOf(pool, target, cat, t, { database, user: '0' }), who: null }), audience: async (asked) => audienceOf(target, cat, await databases.readers(database), async (user) => (await databases.connect(database, user)).pool, asked) }, run)
       }
     return { can: { write: false, create: false, history: false, tell: false }, personal: false, measures: deskAt(database, null, read), read, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, reshape: refused, remove: refused, rescue: refused, share: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) } }
   }
@@ -517,7 +518,7 @@ export const outsideRoutes = (ctx: Context) => {
     if (!c.program && (req.body.key || req.body.description !== undefined)) throw new UserError('key 與 description 要用程式用的金鑰才能寫。', 400)
     return c.create(req.body)
   })
-  app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: queryInput(500, true) } },
+  app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: withLists(queryInput(500, true)) } },
     async (req, reply) => { const c = await callerAt(req, reply), table = c.names?.(req.params.table) ?? req.params.table; return c.read((r) => queryTable(r, table, req.body)) })
   app.post<{ Params: { table: string }; Body: ChangesInput }>('/api/v1/tables/:table/changes', { config: open, schema: { body: changesInput(500) } },
     async (req, reply) => (await callerAt(req, reply)).changes(req.params.table, req.body))
@@ -543,6 +544,11 @@ export const outsideRoutes = (ctx: Context) => {
   const filesOf = async (req: FastifyRequest, reply: FastifyReply) => { const c = await callerAt(req, reply, req.body); if (!c.files) throw new UserError(NO_FILES, 403); return c.files }
   app.post<{ Body: FindInput }>('/api/v1/files/find', { config: open, schema: { body: toolSchema('find_files') } }, async (req, reply) => (await filesOf(req, reply)).find(req.body))
   app.post<{ Body: OpenInput }>('/api/v1/files/open', { config: open, schema: { body: toolSchema('open_file') } }, async (req, reply) => (await filesOf(req, reply)).open(req.body))
+  app.get('/api/v1/access', { config: open }, async (req, reply) => (await callerAt(req, reply)).read(async (r) => {
+    if (!r.audience) throw NO_LISTS()
+    const { version, tables, lists } = await r.audience()
+    return { version, tables, lists }
+  }))
   app.get('/api/v1/measures', { config: open }, async (req, reply) => (await caller(req, reply)).measures!.list())
   app.post<{ Body: MeasureInput }>('/api/v1/measures/work', { config: open, schema: { body: measureInput(true) } }, async (req, reply) => (await callerAt(req, reply, req.body)).measures!.work(req.body))
   app.post<{ Body: MeasureTell }>('/api/v1/measures/suggest', { config: open, schema: { body: measureTell(true) } }, async (req, reply) => {

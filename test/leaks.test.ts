@@ -721,7 +721,7 @@ const claimsOn = (table: string, field: string, ids: string[]) => {
 /** 和資料庫無關的 API：誰能用。admin 是只有系統管理員，me 是登入的人，open 是還沒登入也能用，key 是只認金鑰，登入了也不能用（內容見 data.test.ts）。 */
 const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/version': ['open'],
-  'GET /api/v1/connect': ['key'], 'POST /api/v1/connect': ['key', { way: 'account', system: 'x', purpose: 'x' }],
+  'GET /api/v1/access': ['key'], 'GET /api/v1/connect': ['key'], 'POST /api/v1/connect': ['key', { way: 'account', system: 'x', purpose: 'x' }],
   'GET /api/me': ['open'], 'PUT /api/me/display': ['me', { mode: 'dark', size: 100, density: 'normal', theme: null }], 'PUT /api/me/toured': ['me', { chapter: null }], 'GET /api/me/ai': ['me'], 'PUT /api/me/ai': ['me', { on: false }], 'PUT /api/brand': ['admin', { name: '', color: null, logo: null }], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
   'GET /api/playground': ['admin'], 'POST /api/playground/reset': ['admin', { tables: [] }],
   'GET /api/backup': ['admin'], 'PUT /api/backup': ['admin'],
@@ -1177,6 +1177,36 @@ test('改回自己打字時，帶出來的欄位不會把藏起來的表格內�
   await ok('POST', url('tables', '場地', 'fields', '用在', 'disconnect'), undefined, cookie.lcreate)
 }, 60_000)
 
+test('給其他系統的名單：名單說看得到的每一格，都和那個人自己看到的一樣', async () => {
+  await build()
+  await pool.query(`update tabloom.users set oidc_issuer = 'https://sso.example.com', oidc_subject = split_part(email, '@', 1)`)
+  const open = ['訂單', '客戶', '薪資', '活動'], { token } = await ok('POST', url('keys'), { name: '報表', tables: open })
+  const query = async (key: string, table: string, body: object) => { const r = await app.inject({ method: 'POST', url: encodeURI(`/api/v1/tables/${table}/query`), headers: { host: 'localhost:3000', authorization: `Bearer ${key}` }, payload: { limit: 500, ...body } }); return { status: r.statusCode, body: r.json() } }
+  const wrong: string[] = []
+  let cells = 0
+  for (const who of Object.keys(MEMBERS)) {
+    // 每個人開一把自己的金鑰，包含他看得到的每一張表。
+    const mine = (await ok<DatabaseContents>('GET', url('tables'), undefined, cookie[who])).tables.map((t) => t.name).filter((t) => open.includes(t))
+    const own = (await ok('POST', url('my-keys'), { name: 'x', tables: mine, write: false, create: false, days: 30 }, cookie[who])).token
+    for (const table of open) {
+      const { status, body } = await query(token, table, { lists: true })
+      expect([status, body.error]).toEqual([200, undefined])
+      const on = (list: string) => body.access.lists[list].people.some((p: { sub: string }) => p.sub === who)
+      const theirs = new Map<string, Record<string, unknown>>(mine.includes(table) ? (await query(own, table, {})).body.rows.map((r: Row) => [r.id, r.values]) : [])
+      const sees = body.rows.filter((r: { list: string }) => on(r.list))
+      if (sees.map((r: Row) => r.id).sort().join() !== [...theirs.keys()].sort().join()) wrong.push(`${who} ${table} 的筆數`)
+      if (on(body.access.whole) && sees.length < body.rows.length) wrong.push(`${who} ${table} 不是整張`)
+      for (const r of sees) for (const [f, list] of Object.entries(body.access.fields as Record<string, string>)) {
+        if (!on(list)) continue
+        cells++
+        if (JSON.stringify(theirs.get(r.id)?.[f]) !== JSON.stringify(r.values[f])) wrong.push(`${who} ${table} ${r.id} ${f}：${JSON.stringify(theirs.get(r.id)?.[f])} ≠ ${JSON.stringify(r.values[f])}`)
+      }
+    }
+  }
+  expect(wrong).toEqual([])
+  expect(cells).toBeGreaterThan(300)
+}, 120_000)
+
 test('金鑰只讀得到選好的表格，也不能拿來做別的事', async () => {
   await build()
   const before = await guarded('stranger')
@@ -1204,13 +1234,14 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
     if (status >= 500 || status === 429 || secret.test(rest)) found.push(`${what} → ${status} ${rest.slice(0, 300)}`)
   }
   await look('列出表格', await ask('GET', '/api/v1/tables'), [])
+  await look('誰看得到', await ask('GET', '/api/v1/access'), [])
   // 「連結欄位.對方的欄位」：連過去的客戶與薪資都沒有開放。
   const across = ['客戶.名稱', '客戶.電話', '參與.電話', '薪等.名稱', '薪等.金額', '薪等.職稱', '薪級.金額']
   const names = [...new Set([...across, ...FIELDS, ...tables.flatMap((t) => t.fields.map((f) => f.name))])]
   for (const t of [...TABLES, '訂單的參與', '訂單的薪級', 'pg_authid', `${SCHEMA}.薪資`]) {
     // 回覆裡可以重複對方自己打的名稱。
     const typed = (q: object) => [t, ...[...names, ...TABLES].filter((n) => JSON.stringify(q).includes(n)), ...('search' in q ? [`找得到「${q.search}」`] : [])]
-    const queries: object[] = [{}, { search: '密P' }, { search: '甲' }, ...names.flatMap((f) => [{ filters: [{ field: f, op: 'notEmpty' }] }, { filters: [{ field: f, op: 'contains', value: '密' }] }, { sorts: [{ field: f }] }, { fields: [f] }, { filters: [{ field: f, op: 'is', value: '密 P5' }] }, { filters: [{ field: f, op: 'is', value: '密  客' }] },
+    const queries: object[] = [{}, { lists: true }, { search: '密P' }, { search: '甲' }, ...names.flatMap((f) => [{ filters: [{ field: f, op: 'notEmpty' }] }, { filters: [{ field: f, op: 'contains', value: '密' }] }, { sorts: [{ field: f }] }, { fields: [f] }, { filters: [{ field: f, op: 'is', value: '密 P5' }] }, { filters: [{ field: f, op: 'is', value: '密  客' }] },
       { totals: [{ field: f, op: 'filled' }, { field: f, op: 'empty' }] }, { totals: [{ field: f, op: 'max' }] }, { groupBy: { field: f } }, { groupBy: { field: f, every: 'month' }, totals: [{ field: '金額', op: 'max' }] }, { groupBy: { field: '部門' }, totals: [{ field: f, op: 'max' }] },
       { days: [{ name: '天數', from: f, to: '2026-12-31' }] }, { related: [{ table: '訂單', has: true, filters: [{ field: f, op: 'contains', value: '密' }] }] }, { related: [{ table: '訂單', link: f, has: false }] }]),
       ...TABLES.map((table) => ({ related: [{ table, has: false }] }))]

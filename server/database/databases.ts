@@ -1,3 +1,4 @@
+import type { Readership } from '../access/audience.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type { Credentials, Target } from '../../shared/database/api.ts'
 export type { Credentials, Target }
@@ -85,16 +86,17 @@ const keepDuties = (where: string) => `insert into tabloom.checks (database_id, 
 interface MemberRow extends Omit<Database, 'owner'> { owner: boolean; password_encrypted: Buffer | null; /** 透過群組進來的，用群組的帳號。 */ grouped: boolean }
 
 // 人員異動或期限到了，下一個請求就要擋下，所以每次都重新判斷，不靠事後的清理。
+const FROM = `
+    from tabloom.databases d join tabloom.members m on m.database_id = d.id left join tabloom.shares s on s.id = m.share_id
+   where case when s.id is null then d.owner_id = m.user_id or ((m.until is null or m.until > now()) and (m.asked_at is null or m.asked_at > ${OVERDUE}))
+              else exists (select from tabloom.group_people p where p.group_id = s.group_id and p.user_id = m.user_id)
+                and not exists (select from tabloom.blocked b where b.database_id = d.id and b.user_id = m.user_id) end`
 const SELECT = `
   select d.id::text, d.name, d.host, d.port, d.database, d.schema_name as schema, d.ssl,
          d.owner_id = m.user_id as owner, (select email from tabloom.users where id = d.owner_id) as manager, coalesce(s.username, m.username) as username, coalesce(s.access, m.access) as access,
          coalesce(s.password_encrypted, m.password_encrypted) as password_encrypted, s.id is not null as grouped, to_json(least(m.until, m.asked_at + interval '${GRACE} days')) #>> '{}' as until,
          (select count(*)::int from (${WAITING}) w where w.database_id = d.id and d.owner_id = m.user_id) as asking, d.state,
-         exists (select from tabloom.orders o where o.database_id = d.id) as given
-    from tabloom.databases d join tabloom.members m on m.database_id = d.id left join tabloom.shares s on s.id = m.share_id
-   where case when s.id is null then d.owner_id = m.user_id or ((m.until is null or m.until > now()) and (m.asked_at is null or m.asked_at > ${OVERDUE}))
-              else exists (select from tabloom.group_people p where p.group_id = s.group_id and p.user_id = m.user_id)
-                and not exists (select from tabloom.blocked b where b.database_id = d.id and b.user_id = m.user_id) end`
+         exists (select from tabloom.orders o where o.database_id = d.id) as given${FROM}`
 
 /** 測試區重建時，新的先在 NEXT 開頭的 schema 準備好；換下來的放在 BEFORE 開頭的，只留最近一次。 */
 const NEXT = 'tabloom_next_', BEFORE = 'tabloom_before_'
@@ -263,6 +265,14 @@ export class Databases {
   /** 能改的同事也能建立新表，但不擁有表格，由 tabloom 用管理者的帳號代為執行；其他人是 null。呼叫的人要自己檢查他能不能做。 */
   async asManager(id: string, userId: string) {
     return (await this.#get(id, userId)).access === 'edit' ? this.manager(id) : null
+  }
+
+  /** 現在能用這個資料庫的人，依資料庫帳號分組；沒有用公司帳號登入過的認不出來，不列。 */
+  async readers(id: string): Promise<Readership[]> {
+    return (await this.#db.query<Readership>(
+      `select x.role, min(x.user_id)::text as user, json_agg(json_build_object('issuer', u.oidc_issuer, 'sub', u.oidc_subject) order by u.oidc_issuer, u.oidc_subject) as people
+         from (select m.user_id, coalesce(s.username, m.username) as role${FROM} and d.id = $1) x join tabloom.users u on u.id = x.user_id
+        where x.role is not null and u.active and u.oidc_issuer is not null and u.oidc_subject is not null group by x.role`, [id])).rows
   }
 
   /** 管理者的連線。看得到全部，所以呼叫的人不能把內容交給別人。 */
