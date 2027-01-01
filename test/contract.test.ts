@@ -125,6 +125,16 @@ test('一張表讀得完整：沒寫 limit 給 20 筆；照 nextOffset 讀到沒
   expect([pages, total, ids.length, new Set(ids).size]).toEqual([2, 501, 501, 501])
 })
 
+test('當場查拿到的是那一刻的內容：剛改完，讀一筆、查詢與算法馬上是新的', async () => {
+  const now = async () => [(await v1('/tables/工時紀錄/rows/1')).body.values.工時, (await v1('/tables/工時紀錄/query', { filters: [{ field: '名稱', op: 'is', value: '甲' }] })).body.rows[0].values.工時, (await v1('/measures/work', { name: '有效工時' })).body.value]
+  const set = (工時: string) => ok('POST', at('tables', '工時紀錄', 'changes'), { update: [{ id: '1', values: { 工時 } }] })
+  expect(await now()).toEqual([6.5, 6.5, 10.5])
+  await set('8')
+  expect(await now()).toEqual([8, 8, 12])
+  await set('6.5')
+  expect(await now()).toEqual([6.5, 6.5, 10.5])
+})
+
 test('點回原始資料的連結照約定寫的格式，表名有斜線與空白也一樣', async () => {
   const name = '舊/新 對照', text = readFileSync(new URL('../docs/contract.md', import.meta.url), 'utf8')
   expect(text).toContain('<tabloom 的首頁>#<資料庫編號>/<表名>?row=<編號>')
