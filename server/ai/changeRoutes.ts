@@ -15,10 +15,11 @@ export const changeRoutes = ({ pool, platform, memberKeys, app, databases, CONFL
   /** 記下每一筆是從哪份原檔來的、抄的是哪一句；等負責人同意的還沒有那一筆，所以不記。 */
   const keepSource = async (who: { database: string; user: string }, oid: number, change: string, items: Item[], { undo }: { undo: Change }) => {
     const edited = new Set(undo.update?.map((u) => u.id)), added = items.filter((i) => i.id === undefined), made = undo.remove ?? []
+    // 依據是從第一份抄的；後面的是放進格子裡的圖片與附件（filing.ts 的 place）。
     const by = new Map<string, { id: string; quote?: string }[]>()
     for (const item of items) {
       const row = item.id === undefined ? made.length === added.length ? made[added.indexOf(item)] : undefined : edited.has(item.id) ? item.id : undefined
-      if (row !== undefined) for (const f of item.files ?? []) by.set(f, [...by.get(f) ?? [], { id: row, ...(item.source && { quote: item.source }) }])
+      if (row !== undefined) for (const [i, f] of (item.files ?? []).entries()) by.set(f, [...by.get(f) ?? [], { id: row, ...(!i && item.source && { quote: item.source }) }])
     }
     for (const [file, rows] of by) await originals.link(who, (await originals.mine(who, file)).id, oid, rows, change)
   }

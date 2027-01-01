@@ -189,6 +189,16 @@ async function build() {
   // 留言可能抄了別人看不到的欄位；就算提到了他，也不能讓他看到。
   for (const [row, text] of [[at.密C, '密留言：密備註 9876'], [at.A, '密留言：薪等是密P5，金額 7777，備註密三']] as const) await ok('POST', url('tables', '訂單', 'rows', row!, 'comments'), { text }, cookie.fedit)
   at.comment密 = (await pool.query('select max(id)::text as id from tabloom.comments')).rows[0].id
+  // 一份原檔同時放進了看得到與看不到的資料，一份只放進薪資，一份還沒放進任何地方：看不到全部的人，檔名與內容都不能讀到。
+  const keep = async (name: string, rows: [string, string][]) => {
+    const { id } = await ok<{ id: string }>('POST', url('originals'), { name, data: Buffer.from('密檔內容：薪資密P5，金額 7777').toString('base64') })
+    for (const [table, row] of rows) await pool.query("insert into tabloom.original_rows (original_id, database_id, table_oid, row_id, quote) values ($1, $2, format('%I.%I', $3::text, $4::text)::regclass::oid::bigint, $5, '密抄')", [id, db, SCHEMA, table, row])
+    return id
+  }
+  at.原檔 = await keep('密訂單.txt', [['訂單', at.A!], ['訂單', at.密C!]])
+  at.原檔薪資 = await keep('密薪資.txt', [['薪資', at.薪資!]])
+  at.原檔沒放 = await keep('密沒放.txt', [])
+  await vi.waitFor(async () => expect((await pool.query("select count(*)::int as n from tabloom.originals where read = 'waiting'")).rows[0].n).toBe(0), 10_000)
   // 每個人都訂閱了每一張表，連看不到的也是（例如訂閱之後才收回權限），而且從最早的修改開始都還沒看過。
   await ok('PUT', url('watches'), { table: '訂單', row: at.密C, ...zone })
   at.watch密 = (await pool.query('select max(id)::text as id from tabloom.watches')).rows[0].id
@@ -310,6 +320,7 @@ const FILTERS = [{ field: '名稱', op: 'contains', value: '密' }, { field: '�
 type Attempt = [params: string[], body?: object]
 const each = <T,>(items: T[], make: (item: T) => Attempt[]) => items.flatMap(make)
 const rowsOf = () => [at.A!, at.B!, at.密C!, at.密客!, at.薪資!, '1', '2', '3']
+const originalIds = () => [at.原檔!, at.原檔薪資!, at.原檔沒放!]
 /** 測試時的修改要算在上一週。 */
 const nextWeek = () => new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)
 const zone = { timeZone: 'Asia/Taipei' }
@@ -569,6 +580,13 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'DELETE /api/databases/:db/proposals/:id': () => [[[at.提案!]]],
   'POST /api/databases/:db/images': () => [[[], { data: Buffer.from('密').toString('base64') }]],
   'POST /api/databases/:db/files': () => [[[], { data: Buffer.from('密').toString('base64') }]],
+  'GET /api/databases/:db/originals': () => [[[]], ...TABLES.map((table): Attempt => [[], { table }])],
+  'POST /api/databases/:db/originals': () => [[[], { name: '自己的.txt', data: Buffer.from('自己的').toString('base64') }]],
+  'POST /api/databases/:db/originals/find': () => ['密', '薪資', '7777', '自己的'].map((search): Attempt => [[], { search }]),
+  'GET /api/databases/:db/originals/:id': () => originalIds().map((id): Attempt => [[id]]),
+  'GET /api/databases/:db/originals/:id/content': () => originalIds().map((id): Attempt => [[id]]),
+  'POST /api/databases/:db/originals/:id/clear': () => originalIds().map((id): Attempt => [[id]]),
+  'GET /api/databases/:db/tables/:table/rows/:id/originals': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t, row]]])),
   'GET /api/databases/:db/files/:hash': () => [[['a'.repeat(64)]]],
   'POST /api/databases/:db/images/read': () => [[[], { small: false, images: [{ hash: 'a'.repeat(64) }, ...TABLES.map((table) => ({ hash: 'a'.repeat(64), table, row: '1', past: true }))] }]],
   'POST /api/databases/:db/tables/:table/reports': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, note: '這筆有錯' }], [[t], { row, note: '', changes: [{ field: '薪等', value: 'x' }] }], [[t], { row, note: '', changes: [{ field: '備註', value: 'x' }] }]])),
@@ -872,7 +890,7 @@ test('fedit：看得到全部，能改資料、建立新表，但不能改別人
   const edit = await sweep('fedit', /密草|草案|草欄/)
   expect.soft(edit.found).toEqual([])
   // 能改的只有資料、大家共用的畫面與自動化，以及建立新表（tables、templates）；自動化用他自己的權限做，通知其他系統（test、retry）只有管理者能設定。
-  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'books', 'changes', 'check', 'comments', 'done', 'files', 'groups', 'import', 'layout', 'look', 'marks', 'missing', 'my-keys', 'paste', 'practice', 'programs', 'reports', 'rows', 'seen', 'sets', 'settle', 'sign', 'tables', 'templates', 'token', 'views', ':id'].toSorted())
+  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'books', 'changes', 'check', 'comments', 'done', 'files', 'groups', 'import', 'layout', 'look', 'marks', 'missing', 'my-keys', 'originals', 'paste', 'practice', 'programs', 'reports', 'rows', 'seen', 'sets', 'settle', 'sign', 'tables', 'templates', 'token', 'views', ':id'].toSorted())
   expect(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
 }, LONG)
 
