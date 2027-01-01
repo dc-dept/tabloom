@@ -1,5 +1,6 @@
 import { withoutRefs } from '../../shared/row/pictures.ts'
 import { seesAll, type Watch, type WatchList, type WatchMail, type WatchNews, type WeekTable } from '../../shared/types.ts'
+import { quietKey } from '../care/care.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { transaction, type Db } from '../db.ts'
 import type { Line, Message, Sender } from './deliver.ts'
@@ -15,7 +16,7 @@ import { read, tableNames } from '../row/pins.ts'
 import { localTime } from './teams.ts'
 import { DAYS, tableOid, type Owner } from '../row/trash.ts'
 
-// 每個人自己訂閱一張表或某一筆，別人改了就通知。
+// 每個人自己訂閱一張表或某一筆，別人改了就通知；負責人的表自動訂閱（care.ts 的 tellKeeper）。
 //
 // 修改的時候不必替每個人各記一份：訂閱只記「上次看到什麼時候」，之後的變化由修改紀錄算出來。
 // 所以一次改很多筆、同一格改很多次，都自然合成一則；看得到什麼也一律用收的人現在的權限決定。
@@ -94,16 +95,19 @@ export class Watches {
     await transaction(this.#db, async (tx) => {
       // 連按兩下時排隊，才不會訂閱兩次。
       await tx.query('select from tabloom.users where id = $1 for update', [owner.user])
-      const { rowCount } = await tx.query(`update tabloom.watches set mail = coalesce($5, mail), zone = $6, mailed_at = case when mail = 'no' then now() else mailed_at end
+      const { rowCount } = await tx.query(`update tabloom.watches set mail = coalesce($5, mail), zone = $6, auto = false, mailed_at = case when mail = 'no' then now() else mailed_at end
         where database_id = $1 and user_id = $2 and table_oid = $3 and row_id is not distinct from $4 and gone is null`, [...key, mail ?? null, zone])
+      if (row === null) await tx.query('delete from tabloom.prefs where database_id = $1 and user_id = $2 and key = $3', [owner.database, owner.user, quietKey(key[2] as number)])
       if (rowCount) return
-      const { rows: [n] } = await tx.query<{ n: number }>(`select count(*)::int as n from tabloom.watches w where database_id = $1 and user_id = $2 and ${LIVE}`, [owner.database, owner.user])
+      const { rows: [n] } = await tx.query<{ n: number }>(`select count(*)::int as n from tabloom.watches w where database_id = $1 and user_id = $2 and not auto and ${LIVE}`, [owner.database, owner.user])
       if (n!.n >= MOST) throw new UserError(`最多訂閱 ${MOST} 項，請先取消幾項。`)
       await tx.query(`insert into tabloom.watches (database_id, user_id, table_oid, row_id, mail, zone) values ($1, $2, $3, $4, $5, $6)`, [...key, mail ?? 'no', zone])
     })
   }
 
   async remove(owner: Owner, id: string) {
+    // 先記下不用通知，再拿掉；同時有人在改時才不會又加回來。
+    await this.#db.query(`insert into tabloom.prefs (database_id, user_id, key, value) select database_id, user_id, 'unwatch:' || table_oid, 'true' from tabloom.watches where id = $1 and database_id = $2 and user_id = $3 and row_id is null on conflict do nothing`, [id, owner.database, owner.user])
     const { rows: [r] } = await this.#db.query<{ oid: string; row: string | null }>('delete from tabloom.watches where id = $1 and database_id = $2 and user_id = $3 returning table_oid::text as oid, row_id as row', [id, owner.database, owner.user])
     if (!r) throw new UserError('這項訂閱已經取消了。', 404)
     // 另外訂閱的那幾筆改由自己通知；訂整張表時已經說過的不再說一次。

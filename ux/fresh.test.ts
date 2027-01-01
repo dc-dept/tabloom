@@ -216,10 +216,10 @@ test('原本的設定還沒讀到時不能先選，選好的才不會被蓋掉',
       window.fetch = async (...args) => { const response = await real(...args); if (String(args[0]).endsWith('/gate')) await new Promise((done) => setTimeout(done, 1500)); return response }
     })
     await page.getByLabel('表格選項').click()
-    await page.getByRole('button', { name: /^修改要先經過同意/ }).click()
-    await page.getByLabel('只有這幾欄').click()
+    await page.getByRole('button', { name: /^這張表有多重要/ }).click()
+    await page.getByRole('radio', { name: /^重要/ }).click()
     await page.waitForTimeout(2000)
-    expect(await page.getByLabel('只有這幾欄').isChecked()).toBe(true)
+    expect(await page.getByRole('radio', { name: /^重要/ }).isChecked()).toBe(true)
   } finally {
     await page.context().close()
     await world.close()

@@ -1454,7 +1454,7 @@ export interface News { since: string; at: string; tables: { table: string; edit
 export interface WeekTable {
   table: string
   added: number; names: { row: string; name: string | null }[]
-  changed: number; fields: { field: string; rows: number }[]; edits: (FieldEdit & { row: string; name: string | null; at: string; by: string })[]
+  changed: number; fields: { field: string; rows: number }[]; edits: (FieldEdit & { row: string; name: string | null; at: string; by: string; /** 透過什麼改的；自己動手改的沒有。 */ via?: string })[]
   removed: number; people: string[]
   /** 改得太多，沒有整理。 */
   tooMany?: true

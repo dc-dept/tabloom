@@ -2,6 +2,7 @@ import { SPOKEN_VIA } from '../../shared/ask/say.ts'
 import type pg from 'pg'
 import { periodRange, seesAll, splitMulti, type CellValue, type Clock, type FieldEdit, type FieldKind, type HistoryEntry, type News, type Row, type Table, type TableAdd, type TableEdit, type TableImport, type WeekTable } from '../../shared/types.ts'
 import type { Catalog } from '../table/catalog.ts'
+import { tellKeeper } from '../care/care.ts'
 import { bringBack, followRows } from '../notify/comments.ts'
 import { quote, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
@@ -195,6 +196,7 @@ export class RowHistory {
     await this.#fresh(this.#db, owner.database, table.name, kept.filter((k) => k.action === 'insert').map((k) => k.id))
     const timed = (action: Entry['action']) => kept.filter((k) => k.action === action).map((k) => ({ id: k.id, at: k.deletedAt ?? null }))
     await followRows(this.#db, owner.database, oid, { taken: timed('insert').map((k) => k.id), moved, gone: timed('delete'), back: timed('restore') })
+    if (kept.some((k) => k.action !== 'link')) await tellKeeper(this.#db, owner.database, table.name, oid, owner.user)
     const { rows } = await this.#db.query<{ id: string }>(
       `insert into tabloom.history (database_id, user_id, table_oid, via, row_id, action, payload)
        select $1, $2, $3, $7, * from unnest($4::text[], $5::text[], $6::bytea[]) returning id::text`,
@@ -257,6 +259,7 @@ export class RowHistory {
     await followRows(db, owner.database, oid, { taken: added })
     await this.#fresh(db, owner.database, table.name, added)
     const payload = this.#secrets.encrypt(JSON.stringify({ file, added: pack(added), edits: pack(edits) }), owner.database)
+    await tellKeeper(db, owner.database, table.name, oid, owner.user)
     const { rows } = await db.query<{ id: string }>(
       `insert into tabloom.history (database_id, user_id, table_oid, row_id, action, payload) values ($1, $2, $3, $4, $5, $6) returning id::text`,
       [owner.database, owner.user, oid, WHOLE, IMPORT, payload])
@@ -568,7 +571,7 @@ export class RowHistory {
     const named = new Map((await getRows(target, cat, table, [...shown, ...news].map((s) => s.row))).map((r) => [r.id, nameOf(table, r)]))
     return { ...none, added: added.length, names: news.map(({ row }) => ({ row, name: named.get(row) ?? null })), changed: changes.length, removed, people: [...people],
       fields: [...fields].map(([field, rows]) => ({ field, rows })).sort((a, b) => b.rows - a.rows),
-      edits: shown.flatMap((c) => c.cells.map(({ field, before, after, labels, at, by }) => ({ row: c.row, name: named.get(c.row) ?? null, field, before, after, labels, at, by }))) }
+      edits: shown.flatMap((c) => c.cells.map(({ field, before, after, labels, at, by, via }) => ({ row: c.row, name: named.get(c.row) ?? null, field, before, after, labels, at, by, ...(via && { via }) }))) }
   }
 
   /** 這段時間裡，能修改的表格各有什麼變化。 */
@@ -588,8 +591,9 @@ export class RowHistory {
   async news(target: Db, cat: Catalog, owner: Owner): Promise<News> {
     const { rows: [when] } = await this.#db.query<{ since: string; at: string }>(
       `select to_json(coalesce((select at from tabloom.seen where database_id = $1 and user_id = $2), now() - interval '7 days')) #>> '{}' as since, to_json(now()) #>> '{}' as at`, [owner.database, owner.user])
-    // 沒有人改過的表格不必逐張去查。
-    const { rows } = await this.#db.query<{ oid: string }>('select distinct table_oid::text as oid from tabloom.history where database_id = $1 and user_id <> $2 and at > $3', [owner.database, owner.user, when!.since])
+    // 沒有人改過的表格不必逐張去查；訂閱整張表的已經另外通知，同一件事不說兩次。
+    const { rows } = await this.#db.query<{ oid: string }>(`select distinct h.table_oid::text as oid from tabloom.history h where h.database_id = $1 and h.user_id <> $2 and h.at > $3
+      and not exists (select from tabloom.watches w where w.database_id = $1 and w.user_id = $2 and w.table_oid = h.table_oid and w.row_id is null)`, [owner.database, owner.user, when!.since])
     const changed = new Set(rows.map((r) => Number(r.oid)))
     const tables: News['tables'] = []
     if (changed.size) for (const table of cat.tables) {
