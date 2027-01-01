@@ -1,6 +1,7 @@
 // 每個人自己的一隻絨絨獸（程式裡一直叫 sprout）：整理資料、資料有人用、試新功能都會得到陽光，陽光可以換造型。
 // 每一種陽光都有一天的上限，而且同一筆資料、同一位同事一天只算一次，所以用程式重複送也不會比平常認真用的人多。
 
+import { MONTHS, WORLD } from './places.ts'
 import type { Spots } from './room.ts'
 
 export type Gain = 'care' | 'used' | 'look' | 'help' | 'try' | 'tour' | 'share'
@@ -64,10 +65,10 @@ export type Slot = 'hat' | 'face' | 'wear' | 'back' | 'pot' | 'friend' | 'scene'
 export const SLOTS: Record<Slot, string> = { hat: '頭上', face: '表情', wear: '身上', back: '背後', pot: '小窩', friend: '朋友', scene: '背景' }
 
 /** 圖鑑：一季一套，每週推出一款，集滿一套得到榮耀造型。推出後一直都能換。要加一套：這裡加一行、SKINS 用 one 寫每一款與推出日，再加一個 prize。 */
-export const SETS = { signs: '十二星座', years: '十二生肖' }
+export const SETS = { signs: '十二星座', years: '十二生肖', world: '世界的四季', summer: '台灣的夏天' }
 export type SetId = keyof typeof SETS
 /** 有 quest 的只能完成任務得到，不能換；有 since 的到了那一天才推出，之後一直都能換，錯過也不會拿不到。 */
-export interface Skin { id: string; slot: Slot; name: string; price: number; quest?: QuestId; since?: string; /** 圖鑑裡哪一套的。 */ set?: SetId; /** 集滿那一套才有。 */ prize?: SetId }
+export interface Skin { id: string; slot: Slot; name: string; price: number; quest?: QuestId; since?: string; /** 圖鑑裡哪一套的。 */ set?: SetId; /** 集滿那一套才有。 */ prize?: SetId; /** 一句生活知識；月份要查得到來源，見 docs/notes/learn.md。 */ fact?: string }
 /** 不能用陽光換的。 */
 export const isGlory = (k: Skin) => !!(k.quest || k.prize)
 /** day 是那個人的今天，寫成 2026-12-01。 */
@@ -78,6 +79,8 @@ const skin = (slot: Slot, id: string, name: string, price: number, quest?: Quest
 /** 同一天推出的一組。要推出新造型時在 SKINS 加一組，再到 SproutArt.tsx 畫好同一個代號，到了那一天就自己出現。 */
 const from = (since: string, ...skins: Skin[]) => skins.map((k) => ({ ...k, since }))
 const one = (set: SetId, id: string, name: string, since: string): Skin => ({ ...skin('hat', `hat-${id}`, name, 30), since, set })
+/** 台灣的四季：每月四週依序是景點、蔬果、海鮮、小吃。 */
+const taste = (set: SetId, slot: Slot, id: string, name: string, since: string, fact: string): Skin => ({ ...skin(slot, `${slot}-${id}`, name, 30), since, set, fact })
 export const SKINS: Skin[] = [
   skin('pot', 'pot-mug', '咖啡杯', 40), skin('pot', 'pot-cat', '貓咪盆', 60), skin('pot', 'pot-pixel', '像素盆', 80), skin('pot', 'pot-star', '星空盆', 100), skin('pot', 'pot-rocket', '火箭', 200), skin('pot', 'pot-gold', '金盆', 0, 'keeper'),
   skin('hat', 'hat-straw', '草帽', 30), skin('hat', 'hat-bow', '蝴蝶結', 30), skin('hat', 'hat-cap', '棒球帽', 30), skin('hat', 'hat-phones', '耳機', 60), skin('hat', 'hat-wizard', '巫師帽', 120), skin('hat', 'hat-explorer', '探險帽', 0, 'explore'), skin('hat', 'hat-crown', '皇冠', 0, 'loved'), skin('hat', 'hat-grad', '學士帽', 0, 'guide'), skin('hat', 'hat-idea', '點子燈泡', 0, 'wish'),
@@ -112,7 +115,21 @@ export const SKINS: Skin[] = [
   one('years', 'dragon', '龍帽', '2027-05-31'),
   one('years', 'snake', '蛇帽', '2027-06-07'),
   one('years', 'horse', '馬帽', '2027-06-14'),
-  { ...skin('back', 'back-galaxy', '星河', 0), prize: 'signs' }, { ...skin('scene', 'scene-lantern', '燈會', 0), prize: 'years' },
+  taste('summer', 'scene', 'lotus', '白河蓮花', '2027-07-05', '台南白河，7、8 月開花'),
+  taste('summer', 'hat', 'mango', '芒果', '2027-07-12', '6 到 8 月是產季'),
+  taste('summer', 'hat', 'squid', '鎖管', '2027-07-19', '小的叫小卷，北部 6、7 月常見'),
+  taste('summer', 'hat', 'boba', '珍珠奶茶', '2027-07-26', '1980 年代在台灣誕生'),
+  taste('summer', 'scene', 'daylily', '六十石山金針花', '2027-08-02', '花蓮富里，7、8 月開花'),
+  taste('summer', 'hat', 'dragonfruit', '紅龍果', '2027-08-09', '6 到 11 月都吃得到'),
+  taste('summer', 'hat', 'milkfish', '虱目魚', '2027-08-16', '7 到 11 月盛產'),
+  taste('summer', 'hat', 'mangoice', '芒果冰', '2027-08-23', '趁芒果季結束前吃一碗'),
+  taste('summer', 'scene', 'chive', '大溪韭菜花', '2027-09-06', '桃園大溪，9 月開成一片白'),
+  taste('summer', 'hat', 'pomelo', '文旦柚', '2027-09-13', '8 到 10 月，中秋節的水果'),
+  taste('summer', 'hat', 'crab', '萬里蟹', '2027-09-20', '新北萬里，9 月有蟹季'),
+  taste('summer', 'hat', 'cutlet', '雞排', '2027-09-27', '夜市裡邊走邊吃的炸物'),
+  // 每個月 1 日推出當月的那一處，一年集滿。
+  ...MONTHS.map((m, i): Skin => ({ ...skin('scene', WORLD[i]!, m.world.name, 30), set: 'world', since: `2027-${String(i + 1).padStart(2, '0')}-01`, fact: `${m.world.where}，${m.world.when}` })),
+  { ...skin('back', 'back-galaxy', '星河', 0), prize: 'signs' }, { ...skin('scene', 'scene-lantern', '燈會', 0), prize: 'years' }, { ...skin('scene', 'scene-market', '夜市', 0), prize: 'summer' }, { ...skin('back', 'back-balloon', '熱氣球', 0), prize: 'world' },
 ]
 
 /** 每個位置戴著什麼；沒有就是原本的樣子。 */
