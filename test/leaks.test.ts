@@ -1363,6 +1363,73 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   expect(await guarded(who)).toEqual(before)
 }, LONG)
 
+/** 這個資料庫帳號真的讀得到什麼：每張表的欄位，與只拿這些欄位出來的每一筆。 */
+async function readableAs(role: string, like?: Record<string, { columns: string[]; rows: string[] }>) {
+  const { rows } = await pool.query<{ ref: string; columns: string[] }>(`select format('%I.%I', nspname, relname) as ref, array_agg(attname::text order by attnum) as columns from pg_attribute join pg_class c on c.oid = attrelid join pg_namespace n on n.oid = relnamespace
+    where nspname like $1 and relkind in ('r', 'p', 'v', 'm') and attnum > 0 and not attisdropped and has_schema_privilege($2, n.oid, 'usage') and has_column_privilege($2, c.oid, attnum, 'select') group by 1`, [`${SCHEMA}%`, role])
+  const seen: Record<string, { columns: string[]; rows: string[] }> = {}, c = await pool.connect()
+  try {
+    await c.query('begin'); await c.query(`set local role "${role}"`)
+    for (const { ref, columns } of rows) {
+      const wanted = like?.[ref]?.columns.filter((x) => columns.includes(x)) ?? columns
+      seen[ref] = { columns, rows: wanted.length ? (await c.query<{ r: string }>(`select jsonb_build_array(${wanted.map((x) => `"${x}"::text`).join(', ')})::text as r from ${ref}`)).rows.map((x) => x.r) : [] }
+    }
+  } finally { await c.query('rollback'); c.release() }
+  return seen
+}
+
+test.each([...Object.keys(LIMITED), ...Object.keys(COVERED)])('%s 申請的查詢金鑰：讀得到的欄與筆都不超過本人，申請之後才收緊的也一樣', async (who) => {
+  await build()
+  const member = (await login(who)), places = at[`share ${who}`] ?? ids[who]!
+  await member.direct.end()
+  const visible = async (as: string) => (await ok<DatabaseContents>('GET', url('tables'), undefined, as)).tables.filter((t) => !t.draft)
+  const open = async (tables: { name: string; fields: { name: string; primaryKey?: boolean; kind?: string }[] }[], as: string) => {
+    const made: string[] = []
+    // 每張表各一把，再一把全部一起選：連到別張表的內容只有一起選時才帶得出來。
+    for (const [name, chosen] of [...tables.map((t) => [t.name, [t]] as const), ['全部', tables] as const]) {
+      const res = await send('POST', url('integrations'), { ask: { ...linkAsk('read', '', ''), system: `只有${name}`, tables: chosen.map((t) => ({ table: t.name, match: [], fields: t.fields.map((f) => f.name) })) } }, as)
+      // 訂單是重要的表，由負責的人同意；要和寬表一起選的明細，下面另外試。
+      if (res.status === 409) { expect.soft([name, res.text]).toEqual(['訂單明細', expect.stringContaining('也選進來')]); continue }
+      expect.soft([name, res.status, res.status === 200 ? '' : res.text]).toEqual([name, 200, ''])
+      const { id, made: key } = JSON.parse(res.text)
+      made.push(key ?? (await ok('POST', url('integrations', id, 'approve'))).made)
+    }
+    return made
+  }
+  const check = async (key: string, when: string) => {
+    const { token } = await ok('POST', url('links', 'read', key, 'token'), { keep: false }, cookie[who])
+    const used = await app.inject({ method: 'GET', url: '/api/v1/tables', headers: { host: 'localhost:3000', authorization: `Bearer ${token}` } })
+    expect.soft([when, used.body.match(who in LIMITED ? /密|薪/ : COVERED_SECRET)?.[0]]).toEqual([when, undefined])
+    const { rows: [k] } = await pool.query<{ username: string; name: string; paused: boolean }>('select username, name, paused_at is not null as paused from tabloom.keys where id = $1', [key])
+    if (used.statusCode !== 200) { expect.soft([when, k!.name, k!.paused, used.statusCode]).toEqual([when, k!.name, true, 401]); return }
+    for (const { name } of JSON.parse(used.body).tables) {
+      const res = await app.inject({ method: 'POST', url: `/api/v1/tables/${encodeURIComponent(name)}/query`, payload: {}, headers: { host: 'localhost:3000', authorization: `Bearer ${token}` } })
+      expect.soft([when, name, res.statusCode, res.body.match(who in LIMITED ? /密|薪|9876/ : COVERED_SECRET)?.[0]]).toEqual([when, name, 200, undefined])
+    }
+    const theirs = await readableAs(k!.username), mine = await readableAs(member.role, theirs)
+    for (const [ref, t] of Object.entries(theirs)) {
+      expect.soft([when, k!.name, ref, t.columns.filter((c) => !mine[ref]?.columns.includes(c))]).toEqual([when, k!.name, ref, []])
+      const rows = new Set(mine[ref]?.rows)
+      expect.soft([when, k!.name, ref, t.rows.filter((r) => !rows.has(r))]).toEqual([when, k!.name, ref, []])
+    }
+  }
+  const mine = await visible(cookie[who]!)
+  const own = mine.map((t) => ({ name: t.name, fields: t.fields.filter((f) => !f.primaryKey) }))
+  for (const k of await open(own, cookie[who]!)) await check(k, '先收緊')
+  // 先拿掉限制、開好金鑰，再照原本的收緊。
+  const was = (await pool.query<{ t: string; c: object }>(at[`share ${who}`] ? `select key as t, value as c from tabloom.shares, jsonb_each(limits) where 'group:' || id = $1` : 'select table_name as t, config as c from tabloom.limits where database_id = (select max(id) from tabloom.databases) and user_id::text = $1', [places])).rows.filter((r) => !r.t.startsWith('已刪除'))
+  expect(was.length).toBeGreaterThan(1)
+  await pool.query('delete from tabloom.integrations')
+  await pool.query('update tabloom.keys set user_id = null where user_id = $1', [ids[who]])
+  for (const { t } of was) await ok('PUT', url('members', places, 'limits', t), { match: 'all', filters: [] })
+  const all = (await visible(cookie[who]!)).map((t) => ({ name: t.name, fields: t.fields.filter((f) => !f.primaryKey) }))
+  expect(all.length).toBeGreaterThan(own.length - 1)
+  const keys = await open(all, cookie[who]!)
+  for (const { t, c } of was) await ok('PUT', url('members', places, 'limits', t), c)
+  for (const k of keys) await check(k, '後來才收緊')
+  expect(keys.length).toBeGreaterThan(3)
+}, LONG)
+
 test('撞到看不到的那一筆時，只說撞到了，不說是哪一筆', async () => {
   await build()
   await ok('POST', url('tables'), { name: '會議', fields: [{ name: '名稱', kind: 'text' }, { name: '代號', kind: 'text' }, { name: '部門', kind: 'select', options: ['業務', '研發'] }, { name: '房間', kind: 'text' }, { name: '開始', kind: 'date' }, { name: '結束', kind: 'date' }] })
