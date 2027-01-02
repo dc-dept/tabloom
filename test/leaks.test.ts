@@ -30,11 +30,13 @@ const ids: Record<string, string> = {}
 const groups: Record<string, string> = {}
 
 /** 受限制的人：訂單只看得到業務的、客戶只看得到一般的、看不到薪資。 */
-const LIMITED = { lview: 'view', ledit: 'edit', lcreate: 'edit', gview: 'view', gedit: 'edit', wview: 'view' } as const
+const LIMITED = { lview: 'view', ledit: 'edit', lcreate: 'edit', gview: 'view', gedit: 'edit', wview: 'view', gmine: 'view' } as const
 /** 只因為用公司帳號登入、透過「全公司」看得到的人。 */
 const WHOLE = 'wview'
 /** 透過群組進來的人，整個群組共用一個資料庫帳號，限制設在群組上。 */
-const GROUPED = ['gview', 'gedit', WHOLE]
+/** 這個群組的訂單是「業務的，或負責人是他本人」，所以群組裡一個人一個資料庫帳號；看得到的和其他受限制的人一樣。 */
+const MINE = 'gmine'
+const GROUPED = ['gview', 'gedit', WHOLE, MINE]
 /** 每一筆都看得到，但有幾欄看不到或被遮住的人。 */
 const COVERED = { hedit: 'edit', hcreate: 'edit' } as const
 const COLUMNS = {
@@ -251,7 +253,7 @@ async function build() {
   }
   for (const who of Object.keys(LIMITED)) {
     const limit = (name: string, body: object) => ok('PUT', url('members', at[`share ${who}`] ?? ids[who]!, 'limits', name), { match: 'all', filters: [], ...body })
-    await limit('訂單', { filters: [{ field: '部門', op: 'is', value: '業務' }] })
+    await limit('訂單', { filters: [{ field: '部門', op: 'is', value: '業務' }, ...(who === MINE ? [{ field: '負責人', op: 'isMe' }] : [])], ...(who === MINE && { match: 'any' }) })
     await limit('客戶', { filters: [{ field: '等級', op: 'is', value: '一般' }] })
     await limit('薪資', { hidden: true })
   }
@@ -1442,6 +1444,8 @@ test.each([...Object.keys(LIMITED), ...Object.keys(COVERED)])('%s 申請的查�
     for (const [name, chosen] of [...tables.map((t) => [t.name, [t]] as const), ['全部', tables] as const]) {
       const res = await send('POST', url('integrations'), { ask: { ...linkAsk('read', '', ''), system: `只有${name}`, tables: chosen.map((t) => ({ table: t.name, match: [], fields: t.fields.map((f) => f.name) })) } }, as)
       // 訂單是重要的表，由負責的人同意；要和寬表一起選的明細，下面另外試。
+      // 只看得到自己的資料時，金鑰不屬於任何人，所以含訂單的都開不了。
+      if (res.status === 409 && who === MINE && name !== '訂單明細' && chosen.some((t) => t.name === '訂單') && tables === own) { expect.soft([name, res.text]).toEqual([name, expect.stringContaining('只看得到自己的資料')]); continue }
       if (res.status === 409) { expect.soft([name, res.text]).toEqual(['訂單明細', expect.stringContaining('也選進來')]); continue }
       expect.soft([name, res.status, res.status === 200 ? '' : res.text]).toEqual([name, 200, ''])
       const { id, made: key } = JSON.parse(res.text)
