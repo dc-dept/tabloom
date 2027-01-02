@@ -154,7 +154,7 @@ export function GroupRow({ database, group: g, sees, broken, onLimit, onDone }: 
       <button className={broken ? 'sees danger-text' : 'sees'} aria-label={`群組「${g.name}」看得到哪些資料`} onClick={onLimit}>{broken ? '限制已失效，重新設定' : `${sees}（更改）`}</button>
       <select aria-label={`群組「${g.name}」的權限`} value={g.access} disabled={act.busy} onChange={(e) => {
         const to = e.target.value as 'view' | 'edit'
-        act.run(async () => { const { unshared } = await account.setGroupAccess(database, g.id, to); return `「${g.name}」改成「${to === 'view' ? '可以看' : '可以改'}」了。${to === 'view' ? '他們建立過的表改由你負責。' : ''}${unshared.length ? `你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。` : ''}` })
+        act.run(async () => { const { unshared, covered } = await account.setGroupAccess(database, g.id, to); return `「${g.name}」改成「${to === 'view' ? '可以看' : '可以改'}」了。${to === 'view' ? '他們建立過的表改由你負責。' : ''}${covered ? `${covered}\u00a0欄看起來敏感，先收起來了，負責人確認後才打開。` : ''}${unshared.length ? `你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。` : ''}` })
       }}><option value="view">可以看</option><option value="edit" disabled={g.everyone}>可以改</option></select>
       <RemoveButton label={`停止分享給「${g.name}」`} text="停止分享" confirm={`${g.people.length} 人會看不到，確定停止`} action={async () => onDone(left(await account.unshareGroup(database, g.id)))} />
       {act.error && <p className="error" role="alert">{act.error}</p>}

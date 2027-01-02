@@ -177,7 +177,12 @@ test('為什麼他看不到：照實際的判斷說出是哪一條，負責人�
   await pool.query(`update tabloom.members set asked_at = now() - interval '60 days', asked_why = 'moved' where database_id = $1 and user_id = $2`, [db, ids.ben])
   expect(await ask('owner', 'ben')).toMatchObject({ sees: 'none', fix: '在「邀請同事、設定權限」的權限檢查確認要留下他。' })
   expect((await ask('amy', 'ben')).lines[0]).toContain('換過部門')
-  await pool.query('update tabloom.members set asked_at = null, asked_why = null where database_id = $1 and user_id = $2', [db, ids.ben])
+  // 過期的人一打開就被整理掉，成員那一筆不在了，還是要說得出是期限到了，不是「沒有邀請過」。
+  await send('GET', '/api/databases', undefined, who.ben)
+  expect((await pool.query('select from tabloom.members where database_id = $1 and user_id = $2', [db, ids.ben])).rowCount).toBe(0)
+  for (const by of ['owner', 'amy']) expect((await ask(by, 'ben')).lines[0]).toContain('期限到了')
+  expect((await ask('owner', 'ben')).sees).toBe('none')
+  await ok('POST', url('members'), { email: 'ben@example.com', access: 'view' })
   // 移除過的人。
   await ok('DELETE', url('members', ids.cat!))
   expect((await ask('owner', 'cat')).lines[0]).toContain('以前被移除過')
@@ -332,7 +337,7 @@ test('群組從能改變成只能看：沒有人決定過的敏感欄位補收�
   const seen = async () => (await ok<DatabaseContents>('GET', url('tables'), undefined, who.cat)).tables.find((t) => t.name === T)?.fields.map((f) => f.name)
   // 能改的群組是一起填資料的人，不自動收。
   expect(await seen()).toContain('身分證字號')
-  await ok('PATCH', url('groups', share), { access: 'view' })
+  expect((await ok('PATCH', url('groups', share), { access: 'view' })).covered).toBeGreaterThanOrEqual(1)
   expect(await seen()).toContain('金額')
   expect(await seen()).not.toContain('身分證字號')
 })
