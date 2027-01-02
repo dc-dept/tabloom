@@ -163,13 +163,13 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：AI 要把我的�
   } finally { await page.context().close(); await w.close() }
 })
 
-test.each([['電腦', false], ['手機', true]] as const)('%s：AI 照試用中的步驟要告訴維護的人，整份內容先看得到，按了才送出', { timeout: 60_000 }, async (device, phone) => {
+test.each([['電腦', false], ['手機', true]] as const)('%s：AI 要告訴維護的人或算法的負責人，整份內容先看得到，按了才送出', { timeout: 60_000 }, async (device, phone) => {
   const w = await newWorld({ demo: false })
   await w.call('POST', '/tables', { name: '客戶', fields: [{ name: '名稱', kind: 'text' }, { name: '城市', kind: 'text' }] })
   const { id } = await w.call('POST', '/tables/客戶/rows', { values: { 名稱: '大成', 城市: '台中' } }) as { id: string }
   const { token } = await w.call('POST', '/my-keys', { name: '我的助理', tables: ['客戶'], write: false, create: false, days: 30 }) as { token: string }
-  await w.call('POST', '/skills', { name: '核對客戶', when: '要核對客戶的時候', steps: '一、查城市。' })
-  await w.call('POST', '/skills/use', { skill: '核對客戶' }, token)
+  await w.call('POST', '/measures', { name: '客戶數', recipe: { first: { table: '客戶', total: 'count', match: 'all', filters: [] } }, unit: '', note: '', also: [] })
+  const { link: doubt } = await w.call('POST', '/measures/suggest', { do: 'wrong', name: '客戶數', expected: 2, note: '少了一家新客戶' }, token) as { link: string }
   const { link } = await w.call('POST', '/tell', { about: 'wrong', table: '客戶', id, changes: [{ field: '城市', value: '台南' }], note: '上個月搬家了' }, token) as { link: string }
   const page = await w.open(browser, { home: true, phone })
   page.setDefaultTimeout(12_000)
@@ -183,5 +183,15 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：AI 照試用中�
     await dialog.getByRole('button', { name: '送出', exact: true }).click()
     await dialog.getByText('已經告訴維護「客戶」的人').waitFor()
     expect(await sent()).toEqual(['上個月搬家了'])
+    await dialog.getByRole('button', { name: '關閉', exact: true }).last().click()
+    await page.evaluate((to) => { location.hash = to }, doubt.split('#')[1]!)
+    const sum = page.locator('dialog', { hasText: '「我的助理」想說「客戶數」算得不對' })
+    await sum.getByText('少了一家新客戶').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/doubt-${device}.png` })
+    const doubts = async () => (await w.pool.query('select 1 from tabloom.measure_checks')).rowCount
+    expect(await doubts()).toBe(0)
+    await sum.getByRole('button', { name: '送出', exact: true }).click()
+    await sum.getByText('已經告訴「客戶數」的負責人').waitFor()
+    expect(await doubts()).toBe(1)
   } finally { await page.context().close(); await w.close() }
 })

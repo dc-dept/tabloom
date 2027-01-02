@@ -30,7 +30,15 @@ const tool = async (token: string, name: string, args: object) => {
   const { result } = (await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, { authorization: `Bearer ${token}` })).body
   return { failed: !!result.isError, text: result.content[0].text as string }
 }
-const tell = (who: Who, args: object) => tool(key[who]!, 'tell_keeper', args)
+/** AI 說一件事，本人打開連結、按「送出」。回答是 AI 看到的；送出時被擋，就是那時的原因。 */
+const tell = async (who: Who, args: object) => {
+  const said = await tool(key[who]!, 'tell_keeper', args)
+  if (said.failed) return { ...said, again: false }
+  const { state, link } = JSON.parse(said.text) as { state: string; link: string }
+  expect(state).toBe('waiting')
+  const { status, body } = await call('POST', at('ai-asks', 'send'), { ask: new URLSearchParams(link.split('?')[1]).get('change') }, { cookie: cookie[who]! })
+  return status === 200 ? { ...said, again: body.again as boolean } : { failed: true, text: body.error as string, again: false }
+}
 const reports = (who: Who) => ok<Report[]>(who, 'GET', at('reports'))
 const missing = (who: Who) => ok<Missing[]>(who, 'GET', at('missing'))
 const said = async (who: Who) => (await missing(who)).map((m) => [m.table, m.note])
@@ -65,7 +73,7 @@ afterAll(async () => {
 test('只能看的人也能讓 AI 送出修改建議：資料不變，維護的人照著改，他看得到結果', async () => {
   const before = await rows()
   const sent = await tell('viewer', { about: 'wrong', table: '設備', id: jia, changes: [{ field: '數量', value: '5' }, { field: '啟用', value: 'true' }, { field: '標籤', value: '甲、乙' }], note: '昨天盤點過' })
-  expect([sent.failed, sent.text]).toEqual([false, expect.stringContaining('還是原本的內容')])
+  expect([sent.failed, sent.text]).toEqual([false, expect.stringContaining('還沒有送出')])
   expect(await rows()).toEqual(before)
   const [r] = await reports('keeper')
   expect(r).toMatchObject({ table: '設備', row: jia, by: 'viewer@example.com', ai: true, keep: true, note: '昨天盤點過' })
@@ -80,13 +88,13 @@ test('只能看的人也能讓 AI 送出修改建議：資料不變，維護的�
 test('同一件再送一次不會變成兩件；內容寫錯時說得出怎麼改', async () => {
   const wrong = { about: 'wrong', table: '設備', id: jia }
   await tell('viewer', { ...wrong, changes: [{ field: '數量', value: '5' }], note: '一' })
-  expect((await tell('viewer', { ...wrong, changes: [{ field: '數量', value: '5' }], note: '換個說法' })).text).toContain('之前已經送過')
+  expect((await tell('viewer', { ...wrong, changes: [{ field: '數量', value: '5' }], note: '換個說法' })).again).toBe(true)
   expect(await reports('keeper')).toHaveLength(1)
   await tell('viewer', { ...wrong, changes: [{ field: '數量', value: '6' }] })
   expect(await reports('keeper')).toHaveLength(2)
   for (const [args, why] of [[{ ...wrong, changes: [{ field: '數量', value: '很多' }] }, '不能填'], [{ ...wrong, changes: [{ field: '地點', value: '台中' }] }, '台北、高雄'], [{ ...wrong, changes: [{ field: '數量', value: '3' }] }, '一樣'], [wrong, '哪裡不對'],
     [{ about: 'wrong', table: '設備', note: 'x' }, 'query_table'], [{ about: 'wrong', id: jia, note: 'x' }, 'query_table'], [{ about: 'missing' }, 'note'], [{ about: 'missing', id: jia, note: 'x' }, '不要寫 id']] as const) {
-    expect(await tell('viewer', args)).toEqual({ failed: true, text: expect.stringContaining(why) })
+    expect(await tell('viewer', args)).toMatchObject({ failed: true, text: expect.stringContaining(why) })
   }
 })
 
@@ -109,7 +117,9 @@ test('看不到的那一筆、欄位與表格，回答和不存在的一字不�
 test('查不到時記下缺什麼：能維護整張表的人看得到，沒有合適的表只給管理者；都不知道是誰問的', async () => {
   // 那類資料其實有沒有，回答都一樣。
   const [has, none] = [await tell('limited', { about: 'missing', table: '設備', note: '高雄的伺服器' }), await tell('limited', { about: 'missing', table: '設備', note: '廠商的傳真號碼' })]
-  expect(has.text.replace('高雄的伺服器', '')).toBe(none.text.replace('廠商的傳真號碼', ''))
+  // 連結是加密的，每次都不同；其他一字不差。
+  const plain = (r: { text: string }) => ({ ...JSON.parse(r.text), link: '' })
+  expect([has.again, plain(has)]).toEqual([none.again, plain(none)])
   await tell('viewer', { about: 'missing', note: '各部門的公務車' })
   const about = [['設備', '高雄的伺服器'], ['設備', '廠商的傳真號碼']]
   expect(await said('keeper')).toEqual(about)

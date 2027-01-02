@@ -18,9 +18,15 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：同事用 AI 查
     const res = await fetch(`/api/databases/${db.id}/my-keys`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'AI', tables: ['公司設備'], write: false, create: false, days: 30 }) })
     return (await res.json()).token as string
   })
-  await world.call('POST', '/tell', { about: 'wrong', table: '公司設備', id, changes: [{ field: '保管人', value: '林美華' }] }, token)
-  await world.call('POST', '/tell', { about: 'missing', table: '公司設備', note: '每台設備的保固到哪一天' }, token)
-  await world.call('POST', '/tell', { about: 'missing', note: '公務車的借用紀錄' }, token)
+  // AI 只拿得到連結，本人按了才送；看內容的那個視窗在 ai-asks.test.ts。
+  for (const said of [{ about: 'wrong', table: '公司設備', id, changes: [{ field: '保管人', value: '林美華' }] }, { about: 'missing', table: '公司設備', note: '每台設備的保固到哪一天' }, { about: 'missing', note: '公務車的借用紀錄' }]) {
+    const { link } = await world.call('POST', '/tell', said, token) as { link: string }
+    await seer.evaluate(async (ask) => {
+      const [db] = await (await fetch('/api/databases')).json()
+      const res = await fetch(`/api/databases/${db.id}/ai-asks/send`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ask }) })
+      if (!res.ok) throw new Error(await res.text())
+    }, new URLSearchParams(link.split('?')[1]).get('change'))
+  }
   expect(await now()).toBe('王小明')
 
   const page = await world.open(browser, { phone })
