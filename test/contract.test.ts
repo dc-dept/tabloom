@@ -136,6 +136,15 @@ async function call(e: Example, app = made.app) {
   expect({ status: res.status, headers: Object.fromEntries(Object.keys(e.headers ?? {}).map((h) => [h, res.headers[h]])), body: kept(e.body, body) }).toEqual({ status: e.status, headers: e.headers ?? {}, body: e.body })
 }
 
+test('約定的版本：檔頭就是紀錄裡最新的，不重複，新的在上面', () => {
+  const page = readFileSync(new URL('../docs/contract.md', import.meta.url), 'utf8')
+  const log = [...page.slice(page.indexOf('\n## 紀錄\n')).matchAll(/^\| (\d+)\.(\d+) \|/gm)].map((m) => [Number(m[1]), Number(m[2])] as const)
+  // 同時開的 PR 寫了同一個版本時，後合併的會在這裡停下來：把自己的往後加一。
+  expect(log.map((v) => v.join('.'))).toEqual([...new Set(log.map((v) => v.join('.')))])
+  expect(log).toEqual(log.toSorted((a, b) => b[0] - a[0] || b[1] - a[1]))
+  expect(/^目前版本：\*\*([\d.]+)\*\*/m.exec(page)?.[1]).toBe(log[0]?.join('.'))
+})
+
 const LATER = ['409-資料庫封存', '429-太頻繁', '503-資料庫連不上']
 test.each(Object.keys(examples).filter((n) => !LATER.includes(n)))('範例和實際的回應一樣：%s', async (name) => { await call(examples[name]!) })
 
