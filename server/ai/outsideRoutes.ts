@@ -17,6 +17,7 @@ import { aiState, everywhere, startAi } from './aiAccess.ts'
 import type { KeyKind } from './handouts.ts'
 import { applyChange } from '../row/changes.ts'
 import { Catalog, forMe } from '../table/catalog.ts'
+import type { MeasureBody, TellBody } from '../../shared/ai/ask.ts'
 import { adviceInput, changesInput, fieldsInput, find, isDate, removeInput, rescueInput, shareInput, getRecord, measureInput, measureTell, openApi, programApi, tablesFor, queryInput, queryTable, withLists, programTable, rowsInput, tellInput, TOOLS, type Caller, type ChangesInput, type DataQuery, type FieldInput, type FirstInput, type ShareInput, type TableInput, type Reader, type TellInput } from './data.ts'
 import { transaction, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
@@ -57,7 +58,7 @@ export const outsideRoutes = (ctx: Context) => {
   const perform = writer(ctx)
   const {
   pool, url, platform, auth, memberKeys, registrar, databases, idle, handouts, spots, programs, metaOf: insideOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
-  projections, prefs, suspects, advice, missing, measures, skills, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
+  projections, prefs, suspects, advice, missing, measures, skills, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
   automate, changed, propose, sharing, setStage, stager, linkTo, canCreate, newTable, makes, originals, pictures, files,
   } = ctx, connect = connecting(ctx), builtIn = builtInOf(ctx)
   /** 從這裡出去的一律看不到標成機密的欄位。insideOf 只給程式寫入時找欄位用，讀到的內容不能回給對方。 */
@@ -155,8 +156,8 @@ export const outsideRoutes = (ctx: Context) => {
     return { can: { write: false, create: false, history: false, tell: false }, personal: false, ...(until && { keyExpires: new Date(until).toISOString() }), measures: deskAt(database, null, read), read, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, reshape: refused, remove: refused, rescue: refused, share: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) } }
   }
 
-  const deskAt = (database: string, user: string | null, read: Caller['read']) => deskFor(measures, { database, user, read, link: (id) => `${home}#${encodeURIComponent(database)}?measure=${id}`,
-    manager: () => databases.isOwner(database, user!), access: async () => (await databases.connect(database, user!)).access })
+  const deskAt = (database: string, user: string | null, read: Caller['read'], hold: (body: MeasureBody) => string = () => { throw new UserError(NOBODY, 403) }) => deskFor(measures, { database, user, read, link: (id) => `${home}#${encodeURIComponent(database)}?measure=${id}`,
+    hold, manager: () => databases.isOwner(database, user!), access: async () => (await databases.connect(database, user!)).access })
   const oidsOf = async (target: Db, schema: string, names: string[]) => new Set((await target.query<{ oid: string }>('select c.oid::text as oid from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relname = any($2)', [schema, names])).rows.map((r) => r.oid))
   const forProgram = (p: UsedProgram): Caller => {
     const { database, me } = p, who = { database, user: me.id }, meta = metaOf(pool, database, me.id)
@@ -288,7 +289,7 @@ export const outsideRoutes = (ctx: Context) => {
       return run()
     }
     const refused = async (): Promise<never> => { throw new UserError(platform ? NOT_OPENED : NOT_ALLOWED, 403) }
-    return { can: { write: key.write, create: key.create, history: true, tell: true, connect: true, files: true, skills: true }, skills: skillDesk(skills, { database, user: me.id }, (id) => `${home}#${encodeURIComponent(database)}?skills=${id}`, () => builtIn({ params: { db: database }, me })), connect: connect({ database, me }, read), ...(platform && { platform: true as const }), personal: true, user: me.id, read, measures: deskAt(database, me.id, read), tell: (input) => tellFor(key, input),
+    return { can: { write: key.write, create: key.create, history: true, tell: true, connect: true, files: true, skills: true }, skills: skillDesk(skills, { database, user: me.id }, (id) => `${home}#${encodeURIComponent(database)}?skills=${id}`, () => builtIn({ params: { db: database }, me })), connect: connect({ database, me }, read), ...(platform && { platform: true as const }), personal: true, user: me.id, read, measures: deskAt(database, me.id, read, (body) => linkTo(database, '', { change: memberKeys.sealAsk(key, body) })), tell: (input) => tellFor(key, input),
       files: { find: async (input) => fromFiles.find(read, await seatOf(key), filesLink(database), input), open: async (input) => fromFiles.open(read, await seatOf(key), input) },
       lately: async () => {
         const settled = await memberKeys.settled({ database, user: me.id })
@@ -430,12 +431,12 @@ export const outsideRoutes = (ctx: Context) => {
     const { pool: target, schema } = await databases.connect(database, me.id)
     const cat = forMe(await Catalog.load(target, schema, metaOf(pool, database, me.id), tables), me.id)
     cat.asPerson = !tables
-    const table = name === undefined ? null : find(cat, name), by = { database, user: me.id }
+    const table = name === undefined ? null : find(cat, name)
+    // 表格、檔案或同事的步驟裡可能夾著叫 AI 把資料送出去的話，所以一律由本人看過整份內容再按。
+    const hold = (body: Omit<TellBody, 'about'>) => ({ state: 'waiting', message: '還沒有送出，表格裡現在還是原本的內容。請把 link 給本人，他看過整份內容、按「送出」才會告訴維護的人。不需要再送一次。', link: linkTo(database, table?.name ?? '', { change: memberKeys.sealAsk(key, { about: 'tell', ...body }) }) })
     if (about === 'missing') {
       if (id !== undefined || changes.length) throw new UserError('缺資料時只寫 table 與 note，不要寫 id 與 changes。')
-      await missing.add(target, cat, by, table, note)
-      // 不管那類資料其實有沒有、以前有沒有人問過，都說一樣的話。
-      return { message: `已經告訴${table ? `維護「${table.name}」的人` : '資料庫的管理者'}缺「${note.trim()}」，沒有寫是誰問的。要不要補由他決定，tabloom 不會另外通知。` }
+      return hold({ ...(table && { table: table.name }), changes: [], note: missing.checked(note) })
     }
     if (!table || id === undefined) throw new UserError('要說哪一筆有錯，請寫 table 與 id；id 先用 query_table 查出來。')
     rows.checkOpen(table)
@@ -451,8 +452,9 @@ export const outsideRoutes = (ctx: Context) => {
       }
       return done
     })
-    const state = await reports.add(target, cat, by, table.name, id, note.trim(), read, true)
-    return { message: `${state === 'again' ? '這一件之前已經送過，還在等維護的人處理，沒有再送一次。' : '已經替本人告訴維護的人。'}表格裡現在還是原本的內容，維護的人看過才會改；處理好之後，本人在 tabloom 的「要處理的」與那一筆上面看得到結果。`, link: rowLink(database)(table.name, id) }
+    if (!(await rows.getRows(target, cat, table, [id])).length) throw new UserError(`「${table.name}」裡沒有這一筆，可能已經刪除。`, 404)
+    if (!note.trim() && !read.length) throw new UserError('請寫下哪裡不對。')
+    return hold({ table: table.name, row: id, changes: read, note: note.trim() })
   }
 
   const saveFor = async (key: UsedKey, name: string, action: 'insert' | 'update', input: RowInput[], original?: string, file?: string, firstInput: FirstInput[] = []) => {
@@ -500,7 +502,7 @@ export const outsideRoutes = (ctx: Context) => {
     const again = twins ? `其中 ${twins} 筆和表裡原本就有的一樣，可能是重複送出，請告訴本人。` : ''
     const open = [...ahead, ...items].filter((i) => i.doubt || odd.has(i)).length
     const along = first.map((f) => `，連同先新增的「${f.table.name}」${f.items.length} 筆`).join('')
-    const wary = await skills.wary({ database, user: me.id })
+    const wary = await skills.wary(me.id)
     const why = open ? `，其中 ${open} 筆有疑問${odd.size ? `（${[...new Set(odd.values())].slice(0, 3).join('、')}）` : ''}` : ''
     // 一般的表、沒有疑問的，本人打開了直接寫入才不等；其他的照舊先給他看。檔案裡可能夾著寫給 AI 的話，所以有用到檔案的一律先看；用了同事寫的或試用中的步驟也一樣。
     if (!open && !wary && ![...ahead, ...items].some((i) => i.files?.length) && !twins && !missed.length && (!platform || platform.autoWrite) && !await importantTables(pool, database).then((all) => [name, ...first.map((f) => f.table.name)].some((t) => all.has(t))) && await memberKeys.goAhead(key, id, items.length + ahead.length)) {

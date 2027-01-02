@@ -216,8 +216,10 @@ export class MemberKeys {
     }
     if (Date.parse(asked.until) < Date.now()) throw new UserError(`這個連結已經超過 ${ASK_DAYS} 天。請再跟 AI 說一次。`, 410)
     const { from, ...rest } = asked
-    const { rowCount } = from === null ? await this.#db.query(`select from tabloom.users where id = $1 and display ->> 'ai' = 'same'`, [user])
-      : await this.#db.query('select from tabloom.member_keys where id = $1 and user_id = $2 and can_write and expires_at > now()', [from, user])
+    // 告訴維護的人不會改資料，只能查詢的 AI 也可以。
+    const tells = rest.about === 'tell' || rest.about === 'measure'
+    const { rowCount } = from === null ? await this.#db.query(`select from tabloom.users where id = $1 and (display ->> 'ai' = 'same' or $2)`, [user, tells])
+      : await this.#db.query('select from tabloom.member_keys where id = $1 and user_id = $2 and (can_write or $3) and expires_at > now()', [from, user, tells])
     if (!rowCount) throw new UserError('送來這件事的 AI 已經關掉或不能再改了，所以沒有動。', 409)
     return rest as Ask
   }

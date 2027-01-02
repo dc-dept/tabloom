@@ -13,7 +13,8 @@ import { alwaysAsked, createPool, prepare, quote, restructure, transaction, type
 import { syncGates, TEAM } from '../access/gates.ts'
 import { explainConnectError, UserError } from '../errors.ts'
 import { settle } from '../access/drafts.ts'
-import { cover, coveredIn } from '../access/grades.ts'
+import { cover, coveredIn, coverNew, know } from '../access/grades.ts'
+import { tableOids } from '../row/trash.ts'
 import { applyLimit, detached, dropLimits, hiddenTables, limitedTables, openColumns, type Managed } from '../access/limits.ts'
 import { sealAccounts } from '../access/sealing.ts'
 import { Catalog } from '../table/catalog.ts'
@@ -81,8 +82,11 @@ interface Aside { database: string; who: string; /** 哪一次離開記下的。
 /** 調部門之後，個別開的權限先留幾天等負責人確認；沒有人確認就停（使用者決定，2026-12-31）。 */
 export const GRACE = 14
 export const OVERDUE = `now() - interval '${GRACE} days'`
+/** 這個群組有哪張表是每個人只看自己的：同一個帳號，每個人看到的不一樣。 */
+export const EACH = (s: string) => `coalesce(jsonb_path_exists(${s}.limits, '$.*.filters[*] ? (@.op == "isMe")'), false)`
+
 /**
- * 每個人照哪一個群組的分享；$3 是正要停止的那一個。同時在兩個群組時照比較嚴的：只能看的先於能改的，整張看不到的表多的先，再來是有限制的表多的，
+ * 每個人照哪一個群組的分享；$3 是正要停止的那一個。同時在兩個群組時照比較嚴的：只能看的先於能改的，再來是有「每個人只看自己的」的（不然他會看到別人的那幾筆），整張看不到的表多的先，再來是有限制的表多的，
  * 所以擋住一個部門時，另外也在別的部門的人一樣擋得住（擋下優先，2027-01-01）。要讓某一位多看一點，個別邀請他。
  * 「全公司」排最後：它是大家的底線，另外在別的群組時照那個群組。
  */
@@ -90,16 +94,13 @@ export const BEST = `best as (select distinct on (s.database_id, p.user_id) s.da
     from tabloom.shares s join tabloom.group_people p on p.group_id = s.group_id join tabloom.databases d on d.id = s.database_id
    where ($1::bigint is null or s.database_id = $1) and ($2::bigint is null or p.user_id = $2) and ($3::bigint is null or s.id <> $3) and d.owner_id <> p.user_id
      and not exists (select from tabloom.blocked b where b.database_id = s.database_id and b.user_id = p.user_id)
-   order by s.database_id, p.user_id, exists (select from tabloom.groups g where g.id = s.group_id and g.claim = '*'), s.access = 'edit', (select count(*) from jsonb_each(s.limits) t where t.value ->> 'hidden' = 'true') desc, (select count(*) from jsonb_object_keys(s.limits)) desc, s.id)`
+   order by s.database_id, p.user_id, exists (select from tabloom.groups g where g.id = s.group_id and g.claim = '*'), s.access = 'edit', ${EACH('s')} desc, (select count(*) from jsonb_each(s.limits) t where t.value ->> 'hidden' = 'true') desc, (select count(*) from jsonb_object_keys(s.limits)) desc, s.id)`
 
 /** 人離開或不能再改時，他負責的表會跟著從 managers 消失。先留在 checks，才知道要請管理者找誰接手；g 是 managers。 */
 const keepDuties = (where: string) => `insert into tabloom.checks (database_id, table_name, every, user_id) select g.database_id, g.table_name, ${NEVER}, g.user_id from tabloom.managers g where ${where}
   on conflict (database_id, table_name) do update set user_id = excluded.user_id where checks.user_id is null returning 1`
 
 interface MemberRow extends Omit<Database, 'owner'> { owner: boolean; password_encrypted: Buffer | null; /** 透過群組進來的，用群組的帳號。 */ grouped: boolean; /** 群組設了「每個人只看自己的」：這個人是誰。 */ me: string | null }
-
-/** 這個群組有哪張表是每個人只看自己的：同一個帳號，每個人看到的不一樣。 */
-export const EACH = (s: string) => `coalesce(jsonb_path_exists(${s}.limits, '$.*.filters[*] ? (@.op == "isMe")'), false)`
 
 // 人員異動或期限到了，下一個請求就要擋下，所以每次都重新判斷，不靠事後的清理。
 const FROM = `
@@ -260,6 +261,7 @@ export class Databases {
     if (row.state === 'archived') throw new UserError(`「${row.name}」已經封存，現在打不開；資料都還在。需要的話，請負責人（${row.manager}）取回。`, 409)
     const frozen = row.state !== 'active'
     await this.#check(id)
+    if (row.grouped && row.access === 'view') await this.notice(id)
     return { pool: this.#pool(row, userId, frozen), schema: row.schema, access: row.access, frozen }
   }
 
@@ -269,8 +271,45 @@ export class Databases {
       `select d.id::text, d.host, d.port, d.database, d.schema_name as schema, d.ssl, d.state, s.username, s.password_encrypted
          from tabloom.databases d join tabloom.shares s on s.database_id = d.id join tabloom.groups g on g.id = s.group_id and g.claim = '${EVERYONE}' where d.id::text = $1`, [id])
     if (!row || row.state === 'archived') return null
+    await this.notice(id)
     const readOnly = row.state !== 'active'
     return { pool: this.#connect(`${row.id}/${row.username}${readOnly ? READ : ''}`, row, () => ({ username: row.username, password: this.#decrypt(row.password_encrypted, row.id, row.username) }), readOnly, 10), schema: row.schema }
+  }
+
+  readonly #noticed = new Map<string, Set<string>>()
+  readonly #noticing = new Map<string, Promise<void>>()
+  /**
+   * 不經 tabloom 建的表（SQL、排程匯入）照樣公開，但沒有經過「變成正式」那一關：透過只能看的群組進來的人連線之前先看一次，
+   * 有沒看過的正式表，就把看起來敏感、沒有人決定過的欄位先對只能看的群組收起來，等負責人在「誰看得到」決定（使用者 2027-01-02 決定）。
+   * 每次只多一個查詢；看過的記在 tabloom.graded_tables。草稿不管，變成正式時會收。
+   */
+  async notice(id: string) {
+    const { pool, schema, user } = await this.manager(id)
+    const { rows } = await pool.query<{ oid: string }>(
+      `select c.oid::text as oid from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relkind in ('r', 'p') and not c.relispartition`, [schema])
+    const seen = this.#noticed.get(id)
+    if (seen && rows.every((r) => seen.has(r.oid))) return
+    const going = this.#noticing.get(id) ?? (async () => {
+      const known = new Set((await this.#db.query<{ oid: string }>('select table_oid::text as oid from tabloom.graded_tables where database_id = $1', [id])).rows.map((r) => r.oid))
+      const fresh = new Set(rows.filter((r) => !known.has(r.oid)).map((r) => r.oid))
+      let covered = false
+      if (fresh.size) await transaction(this.#db, (settings) => transaction(pool, async (tx) => {
+        const cat = await Catalog.load(tx, schema, new Meta(settings, id, user), null, true), oids = await tableOids(tx, cat, cat.tables), done: string[] = []
+        for (const t of cat.tables) {
+          const oid = String(oids.get(t.name))
+          // 還是草稿的沒受邀的人看不到，變成正式時會收；這裡只先記在記憶裡，不用每次都再看。
+          if (!fresh.has(oid) || t.draft) continue
+          if (Object.keys(await coverNew(tx, cat, (to) => this.memberOf(id, to), t.name, t.fields.map((f) => f.name))).length) covered = true
+          done.push(oid)
+        }
+        await know(settings, id, done)
+      }))
+      this.#noticed.set(id, new Set([...known, ...fresh]))
+      // 群組多了限制，同時在別組的人要重新看照哪一組。
+      if (covered) await this.sync({ database: id })
+    })().finally(() => this.#noticing.delete(id))
+    this.#noticing.set(id, going)
+    await going
   }
 
   /** 管理帳號與權限用的連線：停用、封存之後仍然能收回權限與刪除帳號。不要拿來改資料。 */
@@ -1037,6 +1076,8 @@ export class Databases {
       const cat = await Catalog.load(tx, schema, meta, null, true), all = (await reviveMember(settings, id, who, cat, tx)).filter((p) => !(p.limit.hidden && open.includes(p.table)))
       const past = [...all.filter((p) => !hidden.includes(p.table)), ...hidden.map((name) => ({ table: cat.table(name).name, limit: { match: 'all', filters: [], hidden: true } as RowLimit }))]
       const sensitive = graded ? await coveredIn(settings, tx, cat, id, member.access === 'view') : null
+      // 這一下每張正式的表都看過了。
+      if (graded && member.access === 'view') await know(settings, id, [...(await tableOids(tx, cat, cat.tables.filter((t) => !t.draft))).values()])
       for (const [table, columns] of sensitive?.found ?? []) {
         const at = past.findIndex((p) => p.table === table), next = cover(past[at]?.limit, columns)
         if (next) past.splice(at < 0 ? past.length : at, at < 0 ? 0 : 1, { table, limit: next })
@@ -1501,11 +1542,26 @@ export class Databases {
   setShare(id: string, ownerId: string, shareId: string, access: 'view' | 'edit') { return this.#inLine(id, () => this.#setShare(id, ownerId, shareId, access)) }
   async #setShare(id: string, ownerId: string, shareId: string, access: 'view' | 'edit'): Promise<{ unshared: string[] }> {
     await this.#owned(id, ownerId)
-    const { username, claim } = await this.#share(id, shareId)
+    const { username, claim, access: was } = await this.#share(id, shareId)
     if (isEveryone({ claim }) && access !== 'view') throw new UserError(VIEW_ONLY)
     const { pool, schema } = await this.#admin(id, ownerId)
     const unshared = await this.#changeAccess(id, pool, schema, { username, user: GROUP + shareId }, access)
     await this.#db.query('update tabloom.shares set access = $2 where id = $1', [shareId, access])
+    // 從能改變成只能看：他們不再是一起填資料的人，沒有人決定過的敏感欄位和分享給只能看的群組時一樣先收起來。
+    if (was !== 'view' && access === 'view') {
+      const member = await this.memberOf(id, GROUP + shareId)
+      await transaction(this.#db, (settings) => transaction(pool, async (tx) => {
+        const meta = new Meta(settings, id, ownerId), cat = await Catalog.load(tx, schema, meta, null, true)
+        for (const [table, columns] of (await coveredIn(settings, tx, cat, id, true)).found) {
+          const next = cover((await meta.savedLimits(table)).find((l) => l.user === member.user)?.limit, columns)
+          if (!next) continue
+          await meta.saveLimit(table, member.user, next)
+          await applyLimit(tx, cat, cat.table(table), next, member)
+        }
+        await syncGates(tx, settings, id, schema)
+      }))
+      await this.sync({ database: id })
+    }
     await this.#handBack(this.#db, id)
     return { unshared }
   }

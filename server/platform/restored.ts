@@ -12,6 +12,8 @@ import type { Databases } from '../database/databases.ts'
 import { settle } from '../access/drafts.ts'
 import { sealAccounts } from '../access/sealing.ts'
 import { syncGates } from '../access/gates.ts'
+import { coverNew, know } from '../access/grades.ts'
+import { tableOids } from '../row/trash.ts'
 import { applyLimit } from '../access/limits.ts'
 import { attempt } from '../access/past.ts'
 import { because } from '../access/trail.ts'
@@ -458,7 +460,17 @@ export class Restored {
       })
       return void await databases.sync({ database: id })
     }
-    if (kind === 'draft') return void await this.#change(id, async (tx, cat) => { cat.table(item); await databases.setStage(tx, cat, [item], null) })
+    if (kind === 'draft') {
+      // 這裡也不經過「變成正式」的畫面：看起來敏感、沒有人決定過的欄位，先對只能看的群組收起來。
+      await this.#change(id, async (tx, cat) => {
+        const table = cat.table(item)
+        await databases.setStage(tx, cat, [item], null)
+        const now = await Catalog.load(tx, cat.schema, cat.meta)
+        await coverNew(tx, now, (to) => databases.memberOf(id, to), item, table.fields.map((f) => f.name))
+        await know(cat.meta.db, id, [...(await tableOids(tx, now, [now.table(item)])).values()])
+      })
+      return void await databases.sync({ database: id })
+    }
     if (kind === 'hook') return void await db.query('update tabloom.automations set active = true where id = $1', [item])
     if (kind === 'mail') return void await db.query(`insert into tabloom.${saved.table === 'teams' ? 'teams' : 'deliveries'} overriding system value select (jsonb_populate_record(null::tabloom.${saved.table === 'teams' ? 'teams' : 'deliveries'}, $1)).* on conflict do nothing`, [JSON.stringify(saved.row)])
     if (table) {

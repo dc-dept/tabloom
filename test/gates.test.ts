@@ -84,7 +84,9 @@ test('要同意的欄位維持原值，其他的馬上存；同意之後才改�
   expect(his).toMatchObject({ mine: false, approve: true, by: 'gate_amy@example.com' })
   // 別的同事只知道哪一格在等，看不到內容。
   expect(other).toMatchObject({ open: false, edits: [{ field: '版本', before: null, after: null }] })
-  expect(JSON.stringify(other)).not.toContain('v2')
+  // 編號是隨機的字，可能剛好含 v2，所以只看修改的內容。
+  expect(JSON.stringify(other!.edits)).not.toContain('v2')
+  expect(JSON.stringify(other)).not.toContain('換料')
   for (const who of ['amy', 'bob', 'view']) expect((await decide(who, [{ id: mine!.id }])).status).toBe(404)
   expect(await ok<Decided>('boss', 'POST', url('proposals', 'decide'), { items: [{ id: mine!.id, version: mine!.version }], ok: true })).toEqual({ done: 1, left: [] })
   expect((await now())[0]).toMatchObject({ 版本: 'v2' })

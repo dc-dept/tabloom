@@ -9,13 +9,14 @@ import type { Entry } from '../row/history.ts'
 import * as rows from '../row/rows.ts'
 import { explainViolation } from '../table/rules.ts'
 import { checkRefs } from '../access/seen.ts'
-import { object, accountParams, list, values, name } from '../formats.ts'
+import { object, accountParams, list, values, name, type DatabaseParams, type DbRequest } from '../formats.ts'
+import { clock } from '../measure/desk.ts'
 import type { Context } from '../editing.ts'
 
 const TOGETHER = '這幾筆是連在一起的，要一起決定。'
 
 export const changeRoutes = (context: Context) => {
-  const { pool, platform, sharing, memberKeys, app, databases, CONFLICTS, history, trash, load, owner, checkRemoval, guard, follow, originals } = context
+  const { pool, platform, sharing, memberKeys, app, databases, CONFLICTS, history, trash, load, owner, checkRemoval, guard, follow, originals, reports, missing, measures } = context
   const perform = writer(context)
 
   /** 只看得到、也只能處理自己的金鑰送來的。 */
@@ -38,10 +39,14 @@ export const changeRoutes = (context: Context) => {
     const all = (await memberKeys.changes(owner(req), await tableNames(target, cat))).map(({ payload: _, ...c }) => c).filter((c) => c.table)
     return { active, used, latest, advised, waiting: all.filter((c) => c.state === 'waiting'), written: all.filter((c) => c.undoable && !c.confirmed && Date.parse(c.at) > Date.now() - UNSEEN_DAYS * 86_400_000), fresh: all.filter((c) => c.state === 'done' && !c.confirmed && BigInt(c.id) > after && BigInt(c.id) <= BigInt(latest)) }
   })
+  const measuring = async (req: DbRequest & { params: DatabaseParams }) => { const { target, cat, access } = await load(req); return { database: req.params.db, user: req.me!.id, db: target, cat, access, manager: await databases.isOwner(req.params.db, req.me!.id) } }
   /** AI 給的連結裡是一份加密的提議；看得到那張表、自己也能做的人才打得開。真的要做時，畫面呼叫平常動手時的那個功能。 */
-  app.post('/api/databases/:db/ai-asks/open', { schema: { body: object({ ask: { type: 'string', pattern: '^[\\w-]{40,100000}$' } }, ['ask']) } }, async (req): Promise<Ask> => {
+  const sealed = { schema: { body: object({ ask: { type: 'string', pattern: '^[\\w-]{40,100000}$' } }, ['ask']) } }
+  app.post('/api/databases/:db/ai-asks/open', sealed, async (req): Promise<Ask> => {
     const { cat } = await load(req), asked = await memberKeys.openAsk(owner(req), req.body.ask)
     if (asked.about === 'share') { await databases.requireOwner(req.params.db, req.me!.id); return asked }
+    if (asked.about === 'measure') { await measures.find(await measuring(req), asked.measure); return asked }
+    if (asked.about === 'tell') { if (asked.table !== undefined) cat.table(asked.table); return asked }
     const table = cat.table(asked.table)
     if (asked.about === 'see') { await sharing.people(req, table.name); return asked }
     if (asked.about === 'fields' && !ownsTable(table)) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403)
@@ -51,6 +56,21 @@ export const changeRoutes = (context: Context) => {
     }
     if (asked.about !== 'fields' && !table.can.delete) throw new UserError('你不能刪除或救回這張表的資料。', 403)
     return asked
+  })
+  /** 送出的就是連結裡、他剛剛看過的內容，不收畫面另外傳來的。 */
+  app.post('/api/databases/:db/ai-asks/send', sealed, async (req) => {
+    const { target, cat } = await load(req), asked = await memberKeys.openAsk(owner(req), req.body.ask)
+    if (asked.about === 'measure') {
+      const at = await measuring(req), { measure, send } = asked
+      if (send.do === 'wrong') await measures.doubt(at, measure, send.scope, send.expected, send.note, clock(), true)
+      else await measures.change(at, measure, send.base, send.next, { why: send.why, zone: send.zone, ai: true })
+      return { again: false }
+    }
+    if (asked.about !== 'tell') throw new UserError('這個連結不是要送給維護的人的。', 400)
+    const { table, row, changes, note } = asked
+    if (row !== undefined) return { again: await reports.add(target, cat, owner(req), table!, row, note, changes, true) === 'again' }
+    await missing.add(target, cat, owner(req), table === undefined ? null : cat.table(table), note)
+    return { again: false }
   })
   /** AI 直接寫入的，本人看過說對，就不再提。 */
   app.post('/api/databases/:db/ai-changes/:id/seen', accountParams, async (req) => { await load(req); await memberKeys.sawDone(owner(req), req.params.id); return {} })

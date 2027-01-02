@@ -75,6 +75,7 @@ export async function openCards(url: string, scene: Scene, photos: Record<string
   const press = async (link: string) => {
     const a = await send<Ask>('POST', `/${id}/ai-asks/open`, { ask: link })
     if (a.about === 'share') return void await send('POST', `/${id}/members`, { email: a.people[0], access: a.access })
+    if (a.about === 'tell' || a.about === 'measure') return void await send('POST', `/${id}/ai-asks/send`, { ask: link })
     if (a.about === 'guests') { const { draft } = await send('GET', `/${id}/tables/${a.table}/stage`); return void await send('PUT', `/${id}/tables/${a.table}/stage`, { draft: true, guests: [...draft.guests, ...a.people.map((p) => p.user)] }) }
     const at = `/${id}/tables/${a.table}`
     if (a.about === 'see') throw new Error('名片表還是草稿，不會走到「誰看得到」')

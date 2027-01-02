@@ -459,7 +459,8 @@ test.each([100, 130])('手機：表名再長、字調到百分之 %s，上面的
     for (const name of names) await world.call('POST', '/tables', { name, fields: [{ name: '名稱', kind: 'text' }] })
     const page = await world.open(browser, { home: true, phone: true }); page.setDefaultTimeout(8000)
     await world.pool.query(`update tabloom.users set display = display || $1::jsonb`, [JSON.stringify({ size })])
-    await page.reload()
+    // 下面那一排等表格讀到才多出首頁與最近的表，「所有表格」會移位；太早按會按到別的。
+    await page.reload(); await page.locator('.home').waitFor()
     for (const name of names) {
       await page.getByRole('button', { name: '所有表格' }).tap()
       await page.locator('.sidebar').getByText(name, { exact: true }).first().tap()

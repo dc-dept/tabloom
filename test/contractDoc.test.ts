@@ -17,3 +17,11 @@ test('每個範例都說明是什麼情況；連結的格式改了，contract.te
   expect(examples.filter((e) => !e.about)).toEqual([])
   expect(text).toContain('<tabloom 的首頁>#<資料庫編號>/<表名>?row=<編號>')
 })
+
+test('約定的版本：檔頭就是紀錄裡最新的，不重複，新的在上面', () => {
+  const log = [...text.slice(text.indexOf('\n## 紀錄\n')).matchAll(/^\| (\d+)\.(\d+) \|/gm)].map((m) => [Number(m[1]), Number(m[2])] as const)
+  // 同時開的 PR 寫了同一個版本時，後合併的會在這裡停下來：把自己的往後加一。
+  expect(log.map((v) => v.join('.'))).toEqual([...new Set(log.map((v) => v.join('.')))])
+  expect(log).toEqual(log.toSorted((a, b) => b[0] - a[0] || b[1] - a[1]))
+  expect(/^目前版本：\*\*([\d.]+)\*\*/m.exec(text)?.[1]).toBe(log[0]?.join('.'))
+})

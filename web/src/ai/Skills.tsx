@@ -152,7 +152,7 @@ function ShareDialog({ detail, onClose, onSaid }: { detail: SkillDetail; onClose
   return (
     <Dialog title={`分享「${detail.name}」`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <PeopleInput label="分享給誰" autoFocus value={picks} onChange={setPicks} hint="他們看得到整份步驟，按「加入」才會用；用的是他們自己的權限。之後你改了，他們看過才會換。" />
+        <PeopleInput label="分享給誰" autoFocus value={picks} onChange={setPicks} hint="他們看得到整份步驟，包含裡面寫到的表名，按「加入」才會用；用的是他們自己的權限。之後你改了，他們看過才會換。" />
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={busy || unsettled(picks).length > 0}>好</button></div>
       </form>
