@@ -45,6 +45,8 @@ export interface Field {
   days?: { from: DayPoint; to: DayPoint }
   /** 只為這次查詢算的：把 of 這個文字欄位讀成數字（amounts.ts）。times 是要換算的單位：前面的幣別、後面的單位、乘上多少。 */
   amount?: { of: string; times: [string, string, number][] }
+  /** 只為這次查詢算的：把這個文字欄位讀成日期（textDates.ts）。 */
+  dated?: string
   /** 只為這次查詢加上的欄位，搜尋文字時不看。 */
   temporary?: true
   /** 管理的人選的顯示方式；資料本身不變。 */
@@ -115,7 +117,7 @@ export const ROLLUP_PERIODS = ['今年', '去年', '這一季', '上一季', '�
 export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
 export const rollupOps = (f: Field): RollupOp[] => (f.cell || f.days || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
 /** 內容在別張表，查詢時才取得，不是這張表的欄位。攤開的欄位（cell）雖然可以改，內容也不在這張表。 */
-export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell || f.live || f.days)
+export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell || f.live || f.days || f.amount || f.dated)
 /** 可以設定要負責人同意才能改的欄位；算出來與帶出來的跟著原本的那一欄。 */
 export const canGate = (f: Field) => !!f.cell || (!isBorrowed(f) && !f.formula)
 /** 可以從連結對象帶出來的欄位。對方也是帶出來或統計來的也可以，所以能一層一層往外接。 */

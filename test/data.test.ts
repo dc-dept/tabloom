@@ -481,6 +481,17 @@ test('AI 附的連結打開就是那個答案：同一句話、同樣那幾筆�
   expect((await open(one.body.sources[0].link)).rows).toEqual(['螢幕', '滑鼠'])
   const month = await check({ op: 'count', groupBy: { field: '日期', every: 'month' }, group: '2026-11-01' })
   expect((await open(month.body.sources[0].link)).rows).toEqual(['滑鼠'])
+  // 日期與金額存成文字時，打開也是同一句話、同樣那幾筆。
+  await ok('POST', at('tables'), { name: '舊帳', fields: [{ name: '名稱', kind: 'text' }, { name: '日期', kind: 'text' }, { name: '金額', kind: 'text' }] })
+  for (const [名稱, 日期, 金額] of [['甲', '115/3/5', '1,200元'], ['乙', '2026-03-20', 'NT$300'], ['丙', '2026/4/1', '50']]) await ok('POST', at('tables', '舊帳', 'rows'), { values: { 名稱, 日期, 金額 } })
+  const old = await newKey('舊帳'), march = await query(old, '舊帳', { filters: [{ field: '日期', op: 'gte', value: '2026-03-01' }, { field: '日期', op: 'lt', value: '2026-04-01' }], totals: [{ field: '金額', op: 'sum' }] })
+  expect(march.quotes[0]).toContain('1,500 元')
+  expect(await open(march.link, '舊帳')).toMatchObject({ rows: ['甲', '乙'], body: { said: march.quotes[0], total: 2 } })
+  const months = await open((await query(old, '舊帳', { groupBy: { field: '日期', every: 'month' } })).link, '舊帳')
+  expect(months.body.groups).toEqual(['是 2026 年 3 月的有 2 筆', '是 2026 年 4 月的有 1 筆'])
+  const inMarch = await call('POST', '/api/v1/answers/check', { answer: '共 2 筆。', numbers: [{ text: '2', table: '舊帳', op: 'count', groupBy: { field: '日期', every: 'month' }, group: '2026-03-01' }] }, { authorization: `Bearer ${old}` })
+  expect((await open(inMarch.body.sources[0].link, '舊帳')).rows).toEqual(['甲', '乙'])
+  await ok('DELETE', at('tables', '舊帳'))
   // 什麼條件都沒有時，就是那張表。
   expect((await query(token, '訂單')).link).not.toContain('?')
 })
