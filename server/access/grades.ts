@@ -145,7 +145,9 @@ export async function coverAdded(tx: pg.PoolClient, before: Catalog, reload: () 
   for (const t of now.tables) {
     const was = before.tables.find((x) => x.name === t.name)
     // 調整前沒有的表（新建、匯入、範本、從刪掉的放回來、改了名稱）：不是草稿的話整張都算新增的，還是草稿的 coverNew 會跳過。
-    const added = t.fields.filter((f) => !was?.fields.some((x) => x.name === f.name)).map((f) => f.name)
+    // 這次從草稿變成正式的也一樣：畫面會先問負責人，但金鑰、AI、直接呼叫 API、一起變正式的相連草稿都不經過畫面，所以在這裡收；負責人決定過的欄位 coverNew 會照他的。
+    const fresh = !was || (was.draft && !t.draft)
+    const added = t.fields.filter((f) => fresh || !was.fields.some((x) => x.name === f.name)).map((f) => f.name)
     if (!added.length) continue
     const columns = await coverNew(tx, now, memberOf, t.name, added)
     if (Object.keys(columns).length) found[t.name] = columns
