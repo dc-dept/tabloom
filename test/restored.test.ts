@@ -4,6 +4,8 @@ import type { RestoredPage } from '../shared/platform/restored.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/access/roles.ts'
+import { unflag } from '../server/account/org.ts'
+import { approversOf } from '../server/access/gates.ts'
 import { asBefore, COMPARED } from '../server/platform/restored.ts'
 
 // 還原備份之後：備份之後才收回的預設不恢復，勾了才恢復。會清空測試資料庫，說明見 api.test.ts。
@@ -13,7 +15,7 @@ const pool = createPool({ connectionString: TEST_URL })
 const SCHEMAS = ['tabloom_restored', 'tabloom_restored_b']
 const { hostname, port, pathname, username, password } = new URL(TEST_URL)
 type Method = 'GET' | 'PATCH' | 'POST' | 'PUT' | 'DELETE'
-type Now = Record<(typeof COMPARED)[number], Record<string, any>[]> & { system: string; closed: Record<string, any>[]; sealed: Record<string, any>[] }
+type Now = Record<(typeof COMPARED)[number], Record<string, any>[]> & { system: string; closed: Record<string, any>[]; sealed: Record<string, any>[]; skills: Record<string, any>[] }
 
 let started: Awaited<ReturnType<typeof createApp>>
 const cookie: Record<string, string> = {}, ids: Record<string, string> = {}
@@ -269,15 +271,94 @@ test('備份之後決定收起來的敏感欄位，還原後照樣收著；比�
   expect((await pool.query(`select field_name as f, level from tabloom.graded where field_name <> '單位' order by 1`)).rows).toEqual([{ f: '名稱', level: 'hide' }, { f: '部門', level: 'mask' }])
 })
 
+const column = async (sql: string, ...values: unknown[]) => (await pool.query({ text: sql, values, rowMode: 'array' })).rows.map((r) => r[0])
+const DAY = 86_400_000, ago = (days: number) => new Date(Date.now() - days * DAY).toISOString()
+
+test('調部門後等負責人確認的期限照還原前的，過了就停；還原前確認過的不會又被問', async () => {
+  const wait = (m: Record<string, any>, days: number) => Object.assign(m, { asked_at: ago(days), asked_why: 'moved' })
+  // 備份那時就在等，之後確認過了。
+  await pool.query(`update tabloom.members set asked_at = now() - interval '20 days', asked_why = 'moved' where database_id = $1 and user_id = $2`, [db, ids.cat])
+  await restore((now) => {
+    wait(now.members.find(is('amy'))!, 3); wait(now.members.find(is('ben'))!, 15)
+    Object.assign(now.members.find(is('cat'))!, { asked_at: null, asked_why: null })
+    now.shares[0]!.asked_at = ago(3)
+  })
+  expect(await said()).toEqual([])
+  expect([await sees('amy'), await sees('ben'), await sees('cat')]).toEqual([['薪資', '訂單'], 404, ['薪資', '訂單']])
+  expect(await column('select asked_at is not null from tabloom.shares')).toEqual([true])
+  // 備份裡沒有離開部門的紀錄，不能當作已經回來了。
+  await unflag(pool)
+  expect(await column(`select u.email from tabloom.members m join tabloom.users u on u.id = m.user_id where m.asked_why = 'moved' order by 1`)).toEqual(['amy@example.com', 'ben@example.com'])
+  await pool.query('update tabloom.members set asked_at = null, asked_why = null; update tabloom.shares set asked_at = null')
+})
+
+test('群組收起來的欄位只補回、不問；其他範圍勾了恢復，欄位照樣收著；每個人只看自己的也照還原前的', async () => {
+  await ok('POST', at('tables'), { name: '報名', fields: [{ name: '姓名', kind: 'text' }, { name: '身分證字號', kind: 'text' }, { name: '本人', kind: 'person' }] })
+  for (const who of ['dan', 'eve']) await ok('POST', at('tables', '報名', 'rows'), { values: { 姓名: who, 身分證字號: 'A123456789', 本人: `${who}@example.com` } })
+  const look = async (who: string) => (await ok('POST', at('tables', '報名', 'query'), { match: 'all', filters: [], sorts: [], search: '', limit: 10, offset: 0 }, who)).rows.map((r: any) => Object.keys(r.values).includes('身分證字號') ? `${r.values.姓名}+` : r.values.姓名).toSorted()
+  const limit = (config: object) => (now: Now) => { now.shares[0]!.limits['報名'] = { match: 'all', filters: [], ...config } }
+  const columns = { 身分證字號: 'hide' }, mine = [{ field: '本人', op: 'isMe', value: '' }]
+  expect(await look('dan')).toEqual(['dan+', 'eve+'])
+
+  await restore(limit({ filters: mine, columns }))
+  expect(await said()).toEqual(['limit 群組「業務部」 報名'])
+  expect([await look('dan'), await look('eve')]).toEqual([['dan'], ['eve']])
+  await giveAll()
+  expect(await look('dan')).toEqual(['dan', 'eve'])
+
+  await pool.query(`update tabloom.shares set limits = limits - '報名'`)
+  await restore(limit({ columns }))
+  expect([await said(), await look('dan')]).toEqual([[], ['dan', 'eve']])
+})
+
+test('重要的表、代理人與換過的負責人照還原前的', async () => {
+  const text = async (who: string) => (await send('POST', at('tables', '訂單', 'rows'), { values: { 名稱: who } }, who)).body
+  const rows = () => column(`select count(*)::int from ${SCHEMAS[0]}.訂單`)
+  const oid = (await column(`select '${SCHEMAS[0]}.訂單'::regclass::oid::text`))[0]
+  // 備份那時 ben 負責這張表，之後換成 amy，改之前也要先問 amy；代理人從 ben 換成 cat。
+  await pool.query(`insert into tabloom.managers values ($1, $2, '訂單', $3)`, [db, ids.ben, oid])
+  await pool.query(`insert into tabloom.checks (database_id, table_name, every, user_id) values ($1, '薪資', 30, $2)`, [db, ids.ben])
+  await pool.query('update tabloom.databases set deputy_id = $2 where id = $1', [db, ids.ben])
+  await restore((now) => {
+    now.checks = [{ database_id: Number(db), table_name: '訂單', every: 30, user_id: Number(ids.amy) }]
+    now.gates.push({ database_id: Number(db), table_name: '訂單', config: { fields: [], add: true, del: false, only: null, people: [ids.cat] } })
+    now.databases.find((d) => String(d.id) === db)!.deputy_id = Number(ids.cat)
+  })
+  expect(await column('select user_id::text from tabloom.checks where database_id = $1 order by table_name', db)).toEqual([null, ids.amy])
+  expect(await column('select deputy_id::text from tabloom.databases where id = $1', db)).toEqual([ids.cat])
+  const before = await rows()
+  await text('ben')
+  expect(await rows()).toEqual(before)
+  expect((await approversOf(pool, db, '訂單')).map((a) => a.email.split('@')[0]).toSorted()).toEqual(['amy', 'cat', 'owner'])
+  await text('amy')
+  expect(await rows()).not.toEqual(before)
+})
+
+test('備份之後刪掉或停用的 AI 步驟不會又開始用；敏感欄位的原則照還原前的', async () => {
+  const make = async (name: string) => (await ok('POST', at('skills'), { name, when: '試的時候', steps: '照做' })).id as string
+  const [gone, off, on] = [await make('刪掉的'), await make('停用的'), await make('沒變的')]
+  await pool.query(`update tabloom.skills set state = 'on' where id = any($1)`, [[gone, off, on]])
+  await pool.query('insert into tabloom.skill_readers (skill_id, user_id, n) values ($1, $3, 1), ($2, $3, 1)', [gone, on, ids.amy])
+  const policy = { topics: {}, words: [{ word: '代號', level: 'hide' }] }
+  await restore((now) => {
+    now.skills.find((s) => String(s.id) === gone)!.gone = true; now.skills.find((s) => String(s.id) === off)!.state = 'off'
+    now.grade_policy = [{ id: true, policy, by_id: Number(ids.owner), at: ago(0) }]
+  })
+  expect(await column('select state from tabloom.skills where id = any($1) order by id', [gone, off, on])).toEqual(['off', 'off', 'on'])
+  expect(await column('select skill_id::text from tabloom.skill_readers where user_id = $1 and skill_id = any($2)', ids.amy, [gone, on])).toEqual([on])
+  expect(await column('select policy from tabloom.grade_policy')).toEqual([policy])
+  await pool.query('delete from tabloom.grade_policy')
+})
+
 /** 還原時不必比對的，以及為什麼。 */
 const FREE: Record<string, string> = {
   '內容與它的紀錄，本來就要回到備份那時': 'answers asks automation_runs brand comment_readers comments events exports feedback feedback_shots feedback_todos feedback_wants fields files health history images measure_changes measure_checks measure_versions measure_words measures missions notices objections original_parts original_rows originals pins plans prefs project_answers projected projections seen settled signs sizes sprouts sunshine sunshine_ledger table_groups table_use trash uploads usage watches weekly',
-  '只記給了誰、核對的結果，以及教 AI 的步驟內容；分享給誰另外比': 'handouts skill_uses skill_versions skills spot_checks',
+  '只記給了誰、核對的結果，以及教 AI 的步驟內容': 'handouts skill_uses skill_versions spot_checks',
   '等人決定的，還原後再決定一次就好': 'advice integrations key_changes missing orders proposals reports requests',
-  '誰負責、做了什麼，不決定看得到什麼': 'grade_policy access_events checks claim_ok made_tables people policy',
+  '做了什麼，不決定看得到什麼': 'access_events claim_ok made_tables people policy',
   '加回來時才用的舊限制；收回的那一刻會重新記': 'past_limits',
   '頻道的網址只有送出時才用，送出的已經停了': 'channels',
-  '帳號不給看的表與機密的欄位由 access_now 另外帶著': 'views',
+  '帳號不給看的表與機密的欄位，以及步驟有沒有在用，由 access_now 另外帶著': 'views skills',
   '停下來的自動化，排著還沒送的一起清掉': 'hook_sends',
   '還原後全部重新登入': 'sessions',
   '還原與更新自己用的': 'applied restored_now restores withheld',

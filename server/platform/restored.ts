@@ -12,17 +12,18 @@ import type { Databases } from '../database/databases.ts'
 import { settle } from '../access/drafts.ts'
 import { sealAccounts } from '../access/sealing.ts'
 import { syncGates } from '../access/gates.ts'
+import { cover, coveredIn } from '../access/grades.ts'
 import { applyLimit } from '../access/limits.ts'
 import { attempt } from '../access/past.ts'
 import { because } from '../access/trail.ts'
 import { Catalog } from '../table/catalog.ts'
-import type { Meta } from '../table/meta.ts'
+import { GROUP, type Meta } from '../table/meta.ts'
 
 /** 還原前後要比對的設定。新的設定表要不要加進來，test/restored.test.ts 會問。 */
 export const COMPARED = ['users', 'invites', 'groups', 'group_members', 'members', 'blocked', 'shares', 'limits', 'managers', 'databases', 'drafts', 'gates', 'keys', 'accounts', 'programs',
-  'program_tables', 'member_keys', 'feedback_keys', 'feedback_sorter', 'hooks', 'automations', 'teams', 'deliveries', 'skill_readers', 'graded', 'renames'] as const
+  'program_tables', 'member_keys', 'feedback_keys', 'feedback_sorter', 'hooks', 'automations', 'teams', 'deliveries', 'skill_readers', 'graded', 'grade_policy', 'checks', 'renames'] as const
 
-// access_now 另外帶著 closed（哪幾張表不給哪些帳號）與 sealed（哪幾欄是機密），兩樣都記在表格的設定裡。每個資料庫帳號都讀得到函式的內容，所以說明寫在這裡。
+// access_now 另外帶著 closed（哪幾張表不給哪些帳號）與 sealed（哪幾欄是機密），兩樣都記在表格的設定裡；skills 只有 AI 步驟還有沒有在用，不帶內容。每個資料庫帳號都讀得到函式的內容，所以說明寫在這裡。
 /** 用 applyOnce 執行，要在建立設定表之後。restored_now 由還原的程式寫進剛換上的備份，now 是空的表示沒有還原前的可以比。 */
 export const RESTORED = `
     create table if not exists tabloom.renames (
@@ -58,13 +59,14 @@ export const RESTORED = `
       return found || jsonb_build_object('closed', (select coalesce(jsonb_agg(jsonb_build_object('database_id', v.database_id, 'table_name', v.table_name, 'who', v.config -> 'closed')), '[]')
         from tabloom.views v where v.kind = 'base' and jsonb_array_length(coalesce(v.config -> 'closed', '[]')) > 0),
         'sealed', (select coalesce(jsonb_agg(jsonb_build_object('database_id', v.database_id, 'table_name', v.table_name, 'fields', v.config -> 'sealed')), '[]')
-        from tabloom.views v where v.kind = 'base' and jsonb_array_length(coalesce(v.config -> 'sealed', '[]')) > 0));
+        from tabloom.views v where v.kind = 'base' and jsonb_array_length(coalesce(v.config -> 'sealed', '[]')) > 0),
+        'skills', (select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'state', s.state, 'gone', s.gone_at is not null)), '[]') from tabloom.skills s));
     end $f$;
 `
 
 type Row = Record<string, any>
 /** done 是已經整理好的資料庫與「people」；再試時不重做，管理者在這之間恢復的才不會又被收回。 */
-type Saved = Record<(typeof COMPARED)[number], Row[]> & { system: string; closed: Row[]; sealed: Row[]; done?: string[] }
+type Saved = Record<(typeof COMPARED)[number], Row[]> & { system: string; closed: Row[]; sealed: Row[]; skills: Row[]; done?: string[] }
 const rank = (access: Access) => ({ view: 1, edit: 2 })[access], STATES: Record<DbState, number> = { active: 0, readonly: 1, archived: 2 }
 const HIDDEN: RowLimit = { match: 'all', filters: [], hidden: true }
 const NONE: RowLimit = { match: 'all', filters: [] }
@@ -111,6 +113,8 @@ export class Restored {
     })
     const { rows: [r] } = await this.#db.query<{ id: string; compared: boolean; now: Saved }>('select id::text, compared, now from tabloom.restores where now is not null order by id desc limit 1')
     if (!r) return
+    // 整理到一半時更新了版本，舊的裡面沒有後來才比的。
+    for (const t of [...COMPARED, 'skills'] as const) r.now[t] ??= []
     const done = async (what: string) => { await this.#db.query(`update tabloom.restores set now = jsonb_set(now, '{done}', coalesce(now -> 'done', '[]') || to_jsonb($2::text)) where id = $1`, [r.id, what]) }
     const before = new Set(r.now.done), { rows } = await this.#db.query<{ id: string }>('select id::text from tabloom.databases')
     const left = rows.map((d) => d.id).filter((id) => !before.has(id))
@@ -169,6 +173,15 @@ export class Restored {
     await this.#db.query(`update tabloom.member_keys k set token_hash = n.token_hash, tables = n.tables, can_write = k.can_write and n.can_write, can_create = k.can_create and n.can_create, confirm_writes = k.confirm_writes or n.confirm_writes, expires_at = least(k.expires_at, n.expires_at)
       from jsonb_populate_recordset(null::tabloom.member_keys, $1) n where n.id = k.id`, [JSON.stringify(now.member_keys)])
     await this.#db.query(`delete from tabloom.skill_readers r where not exists (select from jsonb_populate_recordset(null::tabloom.skill_readers, $1) n where n.skill_id = r.skill_id and n.user_id = r.user_id)`, [JSON.stringify(now.skill_readers)])
+    // 備份之後刪掉的步驟，內容回得來，但先停用、也不再分享；停用或改回試用的照還原前的。
+    const gone = now.skills.filter((s) => s.gone).map((s) => s.id), kind = (state: string) => now.skills.filter((s) => !s.gone && s.state === state).map((s) => s.id)
+    await this.#db.query(`update tabloom.skills set state = 'off' where gone_at is null and (id = any($1) or not id = any($2))`, [[...gone, ...kind('off')], now.skills.map((s) => s.id)])
+    await this.#db.query(`update tabloom.skills set state = 'trial' where gone_at is null and state = 'on' and id = any($1)`, [kind('trial')])
+    await this.#db.query('delete from tabloom.skill_readers where skill_id = any($1)', [gone])
+    await this.#db.query(`update tabloom.skill_readers r set state = 'off' from jsonb_populate_recordset(null::tabloom.skill_readers, $1) n where n.skill_id = r.skill_id and n.user_id = r.user_id and n.state = 'off'`, [JSON.stringify(now.skill_readers)])
+    // 全公司怎麼判斷敏感欄位，照還原前的；要在整理各個資料庫之前，恢復時才會照它收。
+    await this.#db.query('delete from tabloom.grade_policy')
+    await this.#db.query(`insert into tabloom.grade_policy (policy, by_id, at) select n.policy, (select id from tabloom.users where id = n.by_id), n.at from jsonb_populate_recordset(null::tabloom.grade_policy, $1) n`, [JSON.stringify(now.grade_policy)])
     await this.#db.query(`insert into tabloom.blocked select n.database_id, n.user_id from jsonb_populate_recordset(null::tabloom.blocked, $1) n join tabloom.databases d on d.id = n.database_id join tabloom.users u on u.id = n.user_id on conflict do nothing`, [JSON.stringify(now.blocked)])
   }
 
@@ -245,6 +258,7 @@ export class Restored {
       if (!n) { await hold({ kind: 'share', item: String(s.id), who, about: 'gone', saved }); await databases.dropShare(id, String(s.id)) }
       else if (rank(n.access) < rank(s.access)) { await hold({ kind: 'share', item: String(s.id), who, about: s.access, saved: { ...saved, share: String(s.id) } }); await databases.setShare(id, owner, String(s.id), n.access) }
     }
+    await this.#db.query(`update tabloom.shares s set asked_at = n.asked_at, asked_mail = n.asked_mail from jsonb_populate_recordset(null::tabloom.shares, $2) n where n.id = s.id and s.database_id = $1`, [id, JSON.stringify(mine(now.shares))])
     await databases.sync({ database: id })
     const members = new Map(mine(now.members).map((m) => [String(m.user_id), m]))
     for (const m of await this.#rows('members', id)) {
@@ -263,6 +277,9 @@ export class Restored {
         if (sooner(n.until, m.until)) await db.query('update tabloom.members set until = $3 where database_id = $1 and user_id = $2', [id, user, n.until])
       }
     }
+    // 調部門後等負責人確認的，期限照還原前的；要在上面改完權限之後，因為改權限就算確認過。
+    await db.query(`update tabloom.members m set kept_at = n.kept_at, asked_at = n.asked_at, asked_why = n.asked_why, asked_mail = n.asked_mail
+      from jsonb_populate_recordset(null::tabloom.members, $2) n where n.user_id = m.user_id and m.database_id = $1 and m.share_id is null and n.share_id is null`, [id, JSON.stringify(mine(now.members))])
     await this.#grades(id, now)
     await this.#tables(restore, id, now)
     // 群組的限制改過之後，同時在好幾組的人要重新照比較嚴的那一組。
@@ -298,10 +315,16 @@ export class Restored {
     const wanted = [...mine(now.limits).map((l) => [String(l.user_id), l.table_name, l.config]), ...mine(now.shares).flatMap((s) => Object.entries(s.limits).map(([t, l]) => [`group:${s.id}`, t, l]))] as [string, string, RowLimit][]
     const keepers = new Set(mine(now.managers).map((m) => `${m.user_id}/${m.table_oid}`))
     const { rows: gone } = await this.#db.query<{ table_name: string }>(`delete from tabloom.managers where database_id = $1 and not user_id || '/' || table_oid = any($2) returning table_name`, [id, [...keepers]])
-    if (!wanted.length && !gone.length && !mine(now.drafts).length && !mine(now.gates).length && !mine(now.sealed).length) return
+    // 表的負責人也能決定給誰看、同意修改，所以照還原前的；約定多久確認一次的留著。
+    const duty = new Map(mine(now.checks).map((c) => [before(c.table_name)[0], c])), lead = new Map(mine(now.managers).map((m) => [before(m.table_name)[0], m.user_id]))
+    const put = (table: string, user: unknown) => this.#db.query('update tabloom.checks set user_id = (select id from tabloom.users where id = $3) where database_id = $1 and table_name = $2', [id, table, user ?? null])
+    const checks = new Set((await this.#rows('checks', id)).map((c) => c.table_name as string)), fresh = [...duty].filter(([t]) => !checks.has(t))
+    for (const t of checks) await put(t, duty.has(t) ? duty.get(t)!.user_id : lead.get(t))
+    if (!wanted.length && !gone.length && !fresh.length && !mine(now.drafts).length && !mine(now.gates).length && !mine(now.sealed).length) return
     const held: Omit<Item, 'database'>[] = []
     await this.#change(id, async (tx, cat, settings) => {
       const roles = new Map((await cat.meta.roles()).map((r) => [r.user, r])), known = (name: string) => cat.tables.find((t) => t.name === name)
+      for (const [t, c] of fresh) if (known(t)) await settings.query('insert into tabloom.checks (database_id, table_name, every, user_id) values ($1, $2, $3, (select id from tabloom.users where id = $4))', [id, t, c.every, c.user_id])
       for (const g of mine(now.gates)) {
         const [table] = before(g.table_name)
         if (!known(table)) continue
@@ -334,7 +357,9 @@ export class Restored {
         if (!member || !t) continue
         const was = (await cat.meta.savedLimits(table)).find((l) => l.user === to)?.limit
         if (was?.hidden || same(was, next)) continue
-        held.push({ kind: 'limit', item: `${to}/${table}`, who: member.email, about: table, saved: { to, table, limit: was ?? NONE } })
+        // 對群組收起來的欄位（敏感的多半是這樣收的）只補回、不問，要打開到「誰看得到」；其他的範圍才問，恢復時這些欄位照樣收著。
+        const kept = (to.startsWith(GROUP) && cover(was, next.columns ?? {})) || was
+        if (!same(kept, next)) held.push({ kind: 'limit', item: `${to}/${table}`, who: member.email, about: table, saved: { to, table, limit: kept ?? NONE } })
         await cat.meta.saveLimit(table, to, next)
         if (await attempt(tx, () => applyLimit(tx, cat, t, next, member))) continue
         // 對不起來的條件，整張先藏起來。
@@ -450,11 +475,14 @@ export class Restored {
     }
     if (kind === 'share') return void await (saved.share ? databases.setShare(id, owner, saved.share, saved.access) : databases.addShare(id, owner, saved.group, saved.access, []))
     if (kind === 'limit') {
-      await this.#change(id, async (tx, cat) => {
+      await this.#change(id, async (tx, cat, settings) => {
         const member = (await cat.meta.roles()).find((r) => r.user === saved.to)
         if (!member) throw new UserError('他現在不在這個資料庫，請先恢復他的權限。', 409)
-        await cat.meta.saveLimit(saved.table, saved.to, saved.limit)
-        await applyLimit(tx, cat, cat.table(saved.table), saved.limit, member)
+        // 敏感的欄位和重新分享給群組時一樣，再收一次。
+        const columns = saved.to.startsWith(GROUP) ? (await coveredIn(settings, tx, cat, id, member.access === 'view')).found.get(saved.table) : undefined
+        const limit = cover(saved.limit, columns ?? {}) ?? saved.limit
+        await cat.meta.saveLimit(saved.table, saved.to, limit)
+        await applyLimit(tx, cat, cat.table(saved.table), limit, member)
       })
       return void await databases.sync({ database: id })
     }
