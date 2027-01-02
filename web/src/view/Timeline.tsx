@@ -112,7 +112,7 @@ export function Timeline(props: LayoutProps) {
   const [saying, setSaying] = useState(false), [fresh, setFresh] = useState<Map<string, string> | null>(null)
   useEffect(() => { if (!fresh) return; const timer = setTimeout(() => setFresh(null), 9000); return () => clearTimeout(timer) }, [fresh])
   const set = (patch: TimelineConfig) => onConfig({ timeline: { ...saved, ...patch } })
-  const { page, setPage, error, read } = useRows(table, sortedBy(query, { field: by.name, desc: false }), [{ field: by.name, op: 'notEmpty' }], MAX)
+  const { page, setPage, error, read, calm } = useRows(table, sortedBy(query, { field: by.name, desc: false }), [{ field: by.name, op: 'notEmpty' }], MAX)
   // 大項可以不填日期，照底下的小項算。
   const blank = useRows(table, query, part ? [{ field: by.name, op: 'empty' }] : null, MAX).page
   const paintRow = usePaint(table)
@@ -349,6 +349,14 @@ export function Timeline(props: LayoutProps) {
    * 沒有存成時回傳原因，或 false（原因已經在別處說了）。
    */
   const saveLine = async (was: Tie | null, now: Tie | null): Promise<string | boolean> => {
+    const me = await steady()
+    // 剛復原或剛改完，圖上已經不是拉線時的那一份：用最新的再做一次，不必請他重拉。
+    if (me.page !== page) {
+      const again = (t: Tie | null) => { const [from, to] = [t && me.known.get(t.from.row.id!), t && me.known.get(t.to.row.id!)]; return t && from && to ? { from, to, how: t.how } : null }
+      const [a, b] = [again(was), again(now)]
+      if (was && !(a && me.ties(a.to).some((t) => t.p === a.from && t.how === a.how)) || now && !b) return '圖上剛換成最新的，這條線已經不一樣了，請再看一次。'
+      return me.saveLine(a, b)
+    }
     const name = (b: Bar) => rowTitle(table, b.row), next = new Map<Bar, Record<string, string[]>>(), fieldOf = (how: How) => tieFields.find(([h]) => h === how)?.[1]
     const has = (b: Bar, f: Field) => next.get(b)?.[f.name] ?? idsIn(b, f), put = (b: Bar, field: string, ids: string[]) => next.set(b, { ...next.get(b), [field]: ids })
     const drop = (t: Tie) => { const f = fieldOf(t.how)!; put(t.to, f.name, has(t.to, f).filter((id) => id !== t.from.row.id)) }
@@ -384,12 +392,21 @@ export function Timeline(props: LayoutProps) {
     setSaid(''); void saveLine(was, now).then((text) => { if (typeof text === 'string') setSaid(text) })
   }
   const [said, setSaid] = useState('')
+  /** 自己剛存、剛復原的都讀回來以後，圖上最新的那一份。網路慢時按得比較快，手上的還是舊的。 */
+  const live = useRef({ page, calm, known, ties, saveLine })
+  live.current = { page, calm, known, ties, saveLine }
+  const steady = async () => {
+    // 剛存好時要等畫面知道該重讀，才看得出還沒讀回來。
+    if (await props.settled?.()) await new Promise((done) => setTimeout(done, 60))
+    for (let i = 0; i < 200 && !live.current.calm; i++) await new Promise((done) => setTimeout(done, 50))
+    return live.current
+  }
   /**
    * 畫面打開後同事可能改過日期，照舊的日期往後推會蓋掉。存之前重讀一次：會被牽動的有變，就換成最新的、說出改了哪一件，讓人再決定一次。
    * 回傳要說的話；沒有變就是空的。連不上時照樣往下走，由存檔回報。
    */
   const outdated = async (ids: string[], retry: string) => {
-    const now = await read().catch(() => null)
+    const mine = await steady(), now = await read().catch(() => null)
     if (!now) return ''
     const near = new Set(ids), size = () => near.size
     for (let was = -1; was !== size();) {
@@ -397,10 +414,13 @@ export function Timeline(props: LayoutProps) {
       for (const b of bars) if (waitsFor(b).some((p) => near.has(p.row.id!)) || [...b.kids, ...uppers(b)].some((x) => near.has(x.row.id!))) near.add(b.row.id!)
     }
     const watched = [by, end, ...tieFields.map(([, f]) => f), part].filter((f): f is Field => !!f), latest = new Map(now.rows.map((r) => [r.id!, r]))
-    const moved = [...latest.values()].filter((r) => {
-      const old = known.get(r.id!)?.row
+    const differs = (from: Map<string, Bar>) => (r: Row) => {
+      const old = from.get(r.id!)?.row
       return (near.has(r.id!) || tieFields.some(([, f]) => splitMulti(String(r.values[f.name] ?? '') || null).some((id) => near.has(id)))) && (!old || watched.some((f) => String(old.values[f.name] ?? '') !== String(r.values[f.name] ?? '')))
-    })
+    }
+    // 按下去之後，自己前一步的修改或復原才讀回來：不是同事改的。
+    if (mine.page !== page && [...mine.known.values()].some((b) => differs(known)(b.row))) return `還沒改。你剛才的修改或復原剛更新好，圖上已經是最新的，要照樣改，${retry}。`
+    const moved = [...latest.values()].filter(differs(mine.known))
     // 自己沒有日期的大項本來就不在這次讀到的裡面。
     const gone = now.total <= now.rows.length ? bars.filter((b) => near.has(b.row.id!) && rowDay(by, b.row) && !latest.has(b.row.id!)) : []
     if (!moved.length && !gone.length) return ''

@@ -68,7 +68,7 @@ for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：範本
       for (const pair of before) { const [a, b] = pair.split('→') as [string, string]; await pick(page, a, b, phone); await page.keyboard.press('Escape'); await card(page).waitFor({ state: 'detached' }) }
     }
     await page.locator('.shapes').getByRole('button', { name: phone ? '全部' : '月', exact: true }).click()
-    const undo = async () => { await page.locator('.toast').getByRole('button', { name: '復原' }).click(); await expect.poll(() => pairs(w)).toEqual(before) }
+    const undo = async () => { await page.locator('.toast').getByRole('button', { name: '復原', exact: true }).click(); await expect.poll(() => pairs(w)).toEqual(before) }
 
     // 用選的改接
     await pick(page, '訂貨架', '搬貨與盤點', phone)
@@ -141,7 +141,7 @@ test('電腦：拖線的兩端就能改接，拉到畫面外會跟著捲；沒�
     await shot(page, 'drag')
     await page.mouse.up()
     await expect.poll(() => pairs(w)).toContain('選攤位→搬貨與盤點')
-    await page.locator('.toast').getByRole('button', { name: '復原' }).click(); await expect.poll(() => pairs(w)).toEqual(before)
+    await page.locator('.toast').getByRole('button', { name: '復原', exact: true }).click(); await expect.poll(() => pairs(w)).toEqual(before)
     // 目標在畫面外：拉到下面的邊緣停住，圖會自己捲。
     await page.setViewportSize({ width: 1200, height: 860 })
     await pick(page, '整理舊網站內容', '拍產品照片')
@@ -153,7 +153,7 @@ test('電腦：拖線的兩端就能改接，拉到畫面外會跟著捲；沒�
     await page.mouse.move(start.x, far.y + far.height / 2, { steps: 3 }); await page.mouse.up()
     await expect.poll(() => pairs(w)).toContain('整理舊網站內容→選攤位')
     await page.locator('.toast').getByText(/「選攤位」要等「整理舊網站內容」做完/).waitFor()
-    await page.locator('.toast').getByRole('button', { name: '復原' }).click(); await expect.poll(() => pairs(w)).toEqual(before)
+    await page.locator('.toast').getByRole('button', { name: '復原', exact: true }).click(); await expect.poll(() => pairs(w)).toEqual(before)
     // 放在沒有事情的地方
     await pick(page, '訂貨架', '搬貨與盤點')
     const a = await mid(end('to')), head = (await page.locator('.time-head').boundingBox())!
@@ -182,7 +182,7 @@ test('只用鍵盤：走到線、換一條、打開、刪掉、復原', { timeou
     await expect.poll(now).toBe(second)
     await page.keyboard.press('Delete')
     await expect.poll(async () => (await pairs(w)).length).toBe(before.length - 1)
-    await page.locator('.toast').getByRole('button', { name: '復原' }).click(); await expect.poll(() => pairs(w)).toEqual(before)
+    await page.locator('.toast').getByRole('button', { name: '復原', exact: true }).click(); await expect.poll(() => pairs(w)).toEqual(before)
   } finally { await w.close() }
 })
 
@@ -220,5 +220,23 @@ test('同事剛改過先後時，先換成最新的再讓人決定，不會蓋�
     await card(page).getByRole('button', { name: '刪掉這條線' }).click()
     await expect.poll(() => pairs(w)).not.toContain('拍產品照片→套用到每一頁')
     expect(await pairs(w)).toContain('選攤位→套用到每一頁')
+  } finally { await w.close() }
+})
+
+test('網路慢時，剛復原就馬上再改：照最新的改，不會說成同事改的', { timeout: 90_000 }, async () => {
+  const w = await world()
+  try {
+    const page = await w.open(browser, { home: true }); await openPlan(page); await page.setViewportSize({ width: 1200, height: 1000 })
+    const before = await pairs(w)
+    await pick(page, '訂貨架', '搬貨與盤點'); await card(page).getByRole('button', { name: '刪掉這條線' }).click()
+    await expect.poll(() => pairs(w)).not.toContain('訂貨架→搬貨與盤點')
+    await page.locator('.toast').getByRole('button', { name: '復原', exact: true }).waitFor(); await page.waitForTimeout(500)
+    // 從現在起每個要求都慢一點；復原還沒回來，就刪掉另一條接在同一件上的線。
+    await page.route(/\/api\//, async (r) => { await new Promise((d) => setTimeout(d, 600)); await r.continue().catch(() => {}) })
+    await line(page, '量新倉庫尺寸', '訂貨架').focus()
+    await page.locator('.toast').getByRole('button', { name: '復原', exact: true }).click()
+    await line(page, '量新倉庫尺寸', '訂貨架').focus(); await page.keyboard.press('Delete')
+    await expect.poll(() => pairs(w)).toEqual(before.filter((p) => p !== '量新倉庫尺寸→訂貨架'))
+    expect(await page.getByText(/還沒改/).count()).toBe(0)
   } finally { await w.close() }
 })

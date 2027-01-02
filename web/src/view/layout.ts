@@ -29,6 +29,8 @@ export interface LayoutProps {
   onUndo?: (() => void) | null
   /** 報告裡可以有別張表的資料，所以要說是哪一張。 */
   onEdit?: Edit
+  /** 等自己正在存、正在復原的都做完，回傳有沒有等到。 */
+  settled?: () => Promise<boolean>
   /** 調整後直接存起來，大家都看到；正在試別的調整時和 onConfig 一樣只影響自己。 */
   onShare?: (patch: Partial<ViewConfig>, /** 另外做了什麼，寫在訊息最前面。 */ said?: string) => void | Promise<void>
   /** 這個畫面需要一個新的欄位；不能調整欄位時是 null。 */
@@ -105,19 +107,19 @@ export function useRows(table: Table, { config, search, version }: LayoutQuery, 
   const api = useApi()
   const [page, setPage] = useState<RowPage | null>(null)
   const [error, setError] = useState('')
-  const [got, setGot] = useState('')
+  const [got, setGot] = useState(''), [at, setAt] = useState('')
   const again = useContext(Again)
   const { match, filters, sorts } = config
-  const key = JSON.stringify({ match, filters, sorts, search, within, picks, totals, limit, offset: 0 })
+  const turn = `${version} ${again}`, key = JSON.stringify({ match, filters, sorts, search, within, picks, totals, limit, offset: 0 })
   useEffect(() => {
     if (!within) return setPage(null)
     const abort = new AbortController()
     api.query(table.name, JSON.parse(key), abort.signal).then(
-      (p) => { setPage(p); setGot(key); setError('') },
-      (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
+      (p) => { setPage(p); setGot(key); setAt(turn); setError('') },
+      (e: Error) => { if (!abort.signal.aborted) { setAt(turn); setError(e.message) } })
     return () => abort.abort()
   }, [api, table, key, version, again])
   /** 現在就再讀一次，存之前確認同事有沒有剛改過。 */
   const read = () => api.query(table.name, JSON.parse(key))
-  return { page, setPage, error, read, /** 手上的資料就是現在要的那一份，不是換條件之前的。 */ fresh: got === key }
+  return { page, setPage, error, read, /** 手上的資料就是現在要的那一份，不是換條件之前的。 */ fresh: got === key, /** 改完、復原完要重讀的，已經讀回來了。 */ calm: at === turn }
 }
