@@ -181,7 +181,9 @@ test('手機：長按一張再往下滑就一路勾，馬上滑的還是捲動',
     }
     await slide(4, 1, 0)
     expect(await page.locator('.selected-rows').count()).toBe(0)
-    await page.locator('.cards').evaluate((e) => { e.scrollTop = 0 }); await page.waitForTimeout(300)
+    // 手指離開後畫面還會自己滑一段，電腦忙的時候滑得更久：停下來、在最上面了才按下一次，不然按到的位置已經捲走。
+    await page.locator('.cards').evaluate(async (e) => { for (let still = 0; still < 20;) { await new Promise(requestAnimationFrame); if (e.scrollTop) { e.scrollTop = 0; still = 0 } else still++ } })
+    expect(await page.locator('.cards').evaluate((e) => e.scrollTop)).toBe(0)
     await slide(0, 3, 500)
     await expect.poll(ticked).toEqual(range(0, 3))
     await page.getByText('已選取 4 筆').waitFor()
