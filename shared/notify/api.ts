@@ -31,10 +31,10 @@ export interface NotifyApi {
   'POST /databases/:db/tables/:table/ask/answers': { sends: { row: string; ok: boolean; note: string; changes?: Proposal[] } }
   'POST /databases/:db/tables/:table/ask/settle': { sends: { row: string } }
   'GET /databases/:db/views/:id/teams': { gives: { notice: TeamsNotice | null; preview: TeamsPreview } }
-  'PUT /databases/:db/views/:id/teams': { sends: { url?: string; hour: number; timeZone: string } }
+  'PUT /databases/:db/views/:id/teams': { sends: { url?: string; hour: number; timeZone: string; whole?: boolean } }
   'DELETE /databases/:db/views/:id/teams': {}
   'GET /databases/:db/deliveries/:what': { gives: DeliveryInfo }
-  'POST /databases/:db/deliveries/:what/preview': { sends: Pick<DeliveryPlan, 'span' | 'detail' | 'channel'> & { timeZone: string }; gives: { preview: TeamsPreview | null } }
+  'POST /databases/:db/deliveries/:what/preview': { sends: Pick<DeliveryPlan, 'span' | 'detail' | 'channel' | 'whole'> & { timeZone: string }; gives: { preview: TeamsPreview | null } }
   'PUT /databases/:db/deliveries/:what': { sends: DeliveryPlan & { timeZone: string } }
   'DELETE /databases/:db/deliveries/:what': {}
   'POST /databases/:db/channels': { sends: { name: string; url: string }; gives: Channel }
