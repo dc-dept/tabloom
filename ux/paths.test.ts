@@ -2449,7 +2449,8 @@ test('名稱只是像的，依內容對得上多少先選好；「先不要」�
     const old = await world.call('GET', '/tables/請購單/advice')
     let asked!: () => void, back!: () => void
     const before = new Promise<void>((done) => { asked = done }), after = new Promise<void>((done) => { back = done })
-    await page.route(/\/advice$/, async (route) => { asked(); await new Promise((done) => setTimeout(done, 1200)); await route.fulfill({ json: old }); back() })
+    // 不再攔截（unroute）時若還有一次在等，Playwright 已經替它放行，再回一次會出錯，所以不理會。
+    await page.route(/\/advice$/, async (route) => { asked(); await new Promise((done) => setTimeout(done, 1200)); await route.fulfill({ json: old }).catch(() => {}); back() })
     await world.call('POST', '/tables/請購單/fields', { name: '用途', kind: 'text' })
     await before
     await page.getByRole('button', { name: '先不要' }).click()
