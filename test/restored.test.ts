@@ -206,8 +206,10 @@ test('會送到外面的先停著', async () => {
   expect([await said(), await on()]).toEqual([['hook 通知 gone', 'mail 週報 gone'], [[], false]])
   await giveAll()
   expect(await on()).toEqual([[`{${ids.amy},${ids.ben}}`], true])
-  await restore((now) => { now.deliveries[0]!.people = [Number(ids.amy)] })
+  await pool.query('update tabloom.deliveries set whole = true')
+  await restore((now) => { now.deliveries[0]!.people = [Number(ids.amy)]; now.deliveries[0]!.whole = false })
   expect([await said(), await on()]).toEqual([[], [[`{${ids.amy}}`], true]])
+  expect((await pool.query('select whole from tabloom.deliveries')).rows).toEqual([{ whole: false }])
   await pool.query('delete from tabloom.automations; delete from tabloom.deliveries')
 })
 

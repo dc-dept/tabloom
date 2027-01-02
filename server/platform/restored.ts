@@ -412,6 +412,8 @@ export class Restored {
       const key = table === 'teams' ? 'view_id' : 'id', n = now && find(now[table], key, r[key])
       // 換過要送到哪裡的，照還原前的對象，只送給兩邊都有的人。
       if (n && n.url === r.url && n.channel_id === r.channel_id) {
+        // 之後才取消「照管理者看得到的送」的，照樣取消。
+        await this.#db.query(`update tabloom.${table} set whole = whole and $2 where ${key} = $1`, [r[key], n.whole])
         if (table === 'deliveries') await this.#db.query('update tabloom.deliveries set people = array(select unnest(people) intersect select unnest($2::bigint[])) where id = $1', [r.id, n.people])
         continue
       }
