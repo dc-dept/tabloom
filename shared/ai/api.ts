@@ -19,6 +19,8 @@ export interface AiApi {
   'GET /databases/:db/ai-changes': { asks: { after?: string }; gives: AiNews }
   /** 打開 AI 給的連結裡的提議。 */
   'POST /databases/:db/ai-asks/open': { sends: { ask: string }; gives: Ask }
+  /** 本人看過，把 AI 準備好的話送給維護的人；送的就是連結裡的內容。again 是之前送過、還沒處理。 */
+  'POST /databases/:db/ai-asks/send': { sends: { ask: string }; gives: { again: boolean } }
   'POST /databases/:db/ai-changes/:id/seen': {}
   'GET /databases/:db/ai-changes/:id': { gives: KeyPreview }
   'POST /databases/:db/ai-changes/:id/accept': { sends: { skip?: number[]; edit?: { row: number; values: Record<string, CellValue> }[] } | null; gives: { done: number; skipped: number; undo: Change; /** 寫入的這一次，改回去時用。 */ id: string; /** 還沒決定的那幾筆換了編號。 */ left: string | null; /** 送給負責人、同意後才生效的件數。 */ proposed?: number; /** 一起先新增的。 */ first?: { table: string; ids: string[] }[] } }

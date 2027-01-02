@@ -445,6 +445,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/member-keys': () => [[[]]],
   'DELETE /api/databases/:db/member-keys/:id': () => [[[at.myKey!]]],
   'POST /api/databases/:db/ai-asks/open': () => [[[], { ask: 'x'.repeat(80) }]],
+  'POST /api/databases/:db/ai-asks/send': () => [[[], { ask: 'x'.repeat(80) }]],
   'GET /api/databases/:db/ai-changes': () => [[[]], [['?after=0']]],
   'GET /api/databases/:db/ai-changes/:id': () => [[[at.waiting!]]],
   'POST /api/databases/:db/ai-changes/:id/seen': () => [[[at.waiting!]]],

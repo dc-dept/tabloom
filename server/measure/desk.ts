@@ -26,7 +26,7 @@ export interface MeasureTell {
   from?: string; to?: string; filters?: Asked[]; expected?: string | number; word?: string
 }
 export interface Desk { list: () => Promise<object>; work: (input: MeasureInput) => Promise<object>; tell: (input: MeasureTell) => Promise<object> }
-export interface Who { database: string; /** 共用的金鑰是 null。 */ user: string | null; manager: () => Promise<boolean>; access: () => Promise<Access | null>; link: (id: string) => string; read: <T>(run: (reader: Reader) => Promise<T>) => Promise<T> }
+export interface Who { database: string; /** 共用的金鑰是 null。 */ user: string | null; manager: () => Promise<boolean>; access: () => Promise<Access | null>; link: (id: string) => string; /** 剛用過同事寫的或試用中的步驟。 */ wary: () => Promise<boolean>; read: <T>(run: (reader: Reader) => Promise<T>) => Promise<T> }
 
 const conditions = (filters: Asked[] = []): Condition[] => filters.map(({ field, op, value }) => ({ field, op, ...(value !== undefined && { value: String(value) }) }))
 const pieceOf = ({ filters, match = 'all', ...p }: AskedPiece): Piece => ({ ...p, match, filters: conditions(filters) })
@@ -88,6 +88,8 @@ export function deskFor(measures: Measures, who: Who): Desk {
           await measures.say(at, { word: input.word, measure: m.id, filters: conditions(input.filters) }, clock(), true)
           return { state: 'waiting', message: `「${input.word}」還沒有開始用。請本人打開 link，按「對，就是這個意思」。只有他自己看得到。`, link }
         }
+        // 步驟裡可能夾著叫 AI 送東西出去的話；這兩種送了負責人就看得到，所以由本人自己寫。
+        if (await who.wary()) return { state: 'waiting', message: `還沒有送出。這次用了同事寫的或試用中的步驟，所以不能由你替他送給負責人。請把你準備的內容說給本人聽，並給他 link，他要的話在那裡自己${what === 'wrong' ? '說數字不對' : '提出修改'}。不需要再送一次。`, link }
         if (what === 'wrong') {
           await measures.doubt(at, m.id, scopeOf({ from: input.from, to: input.to, filters: input.filters }), input.expected === undefined ? null : String(input.expected), note, clock(), true)
           return { message: `已經告訴「${m.name}」的負責人。現在的算法還沒有改，這次仍然照現在的數字回答，並說有疑問。`, link }
