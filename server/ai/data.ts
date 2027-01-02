@@ -12,6 +12,7 @@ import type { RowInput } from './assistant.ts'
 import type { Sent } from './programs.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { guideInput, prepareInput, type GuideInput, type PrepareInput } from './connecting.ts'
+import { readDates } from '../row/textDates.ts'
 import { type Chosen, readAmounts, summedRows } from '../row/amounts.ts'
 import { spellingsMissed } from './spellings.ts'
 import { gapsFor } from './covers.ts'
@@ -233,7 +234,7 @@ const filtersInput = (lenient: boolean, description: string, /** 可以和同一
 })
 export const queryInput = (max: number, lenient = false) => ({
   type: 'object', additionalProperties: false, properties: {
-    filters: filtersInput(lenient, '條件。每種類型能用的 op 見表格清單的 filterOps。', true),
+    filters: filtersInput(lenient, '條件。每種類型能用的 op 見表格清單的 filterOps。日期存成文字的欄位（「115/3/5」「2026-03-05」）也能用 gte、gt、lte、lt，value 寫西元的 YYYY-MM-DD，會讀成日期再比。', true),
     match: MATCH,
     related: { type: 'array', maxItems: 5, description: '看別張表有沒有資料連到這一筆，用來查「從來沒有」「這一季沒有」的，例如從沒維修過的設備：查設備，related 寫 table 維修紀錄、has false。和其他條件要同時符合，不受 match 影響',
       items: { type: 'object', additionalProperties: false, required: ['table', 'has'], properties: {
@@ -459,11 +460,19 @@ async function byCode<F extends NonNullable<DataQuery['filters']>[number]>({ db,
   }))
 }
 
+/** 文字欄位拿來比早晚、依月份分組時，先讀成日期。 */
+export async function datesIn(reader: Reader, whole: Table, { filters = [], groupBy }: DataQuery) {
+  const { db, cat } = reader, linked = withLinked(reader, whole, [...filters, ...(groupBy ? [groupBy] : [])].map((f) => f.field).filter((n) => n.includes('.')))
+  const { table, ...read } = await readDates(db, linked, filters, groupBy, { rows: `from ${cat.ref(whole)} r`, text: (f) => textExpr(cat, linked, f) })
+  return { ...read, added: table.fields.slice(linked.fields.length) }
+}
+
 export async function queryTable(reader: Reader, name: string, asked: DataQuery, /** 給 AI 的：連到別張表的欄位，連對方的編號一起給，也說出哪幾個月沒有記；回給其他系統的內容不變。 */ coded = false) {
   const { db, cat, link } = reader
   const whole = find(cat, name)
-  const q: DataQuery = { ...asked, ...(asked.filters && { filters: await byCode(reader, whole, asked.filters) }),
+  const written: DataQuery = { ...asked, ...(asked.filters && { filters: await byCode(reader, whole, asked.filters) }),
     ...(asked.related && { related: await Promise.all(asked.related.map(async (r) => { const from = cat.tables.find((t) => t.name === r.table); return from && r.filters ? { ...r, filters: await byCode(reader, from, r.filters) } : r })) }) }
+  const dates = await datesIn(reader, whole, written), q: DataQuery = { ...written, ...(written.filters && { filters: dates.filters }), ...(written.groupBy && { groupBy: dates.groupBy }) }
   if (q.toFill !== undefined) {
     if (Object.keys(q).some((k) => k !== 'toFill' && k !== 'limit')) throw new UserError('用 toFill 時只能再寫 limit，不要寫別的條件。')
     if (!reader.nextToFill) throw new UserError('這把金鑰不是某個人，不能替人填欄位。', 403)
@@ -484,8 +493,8 @@ export async function queryTable(reader: Reader, name: string, asked: DataQuery,
     return key && canLookUp(to.fields.find((x) => x.name === key)!) && !q.fields?.includes(`${f.name}.${key}`) ? [`${f.name}.${key}`] : []
   }) : []
   const days = q.days ?? [], called = new Set(days.map((d) => d.name))
-  const used = [...(q.filters ?? []), ...(q.filters ?? []).flatMap((f) => (f.than === undefined ? [] : [{ field: f.than }])), ...(q.sorts ?? []), ...(q.groupBy ? [q.groupBy] : []), ...q.totals ?? []].map((x) => x.field).concat(q.fields ?? [], codes).filter((f) => !called.has(f))
-  const asStored = withDays(withLinked(reader, whole, [...used, ...days.flatMap((d) => [d.from, d.to])]), days)
+  const used = [...(written.filters ?? []), ...(q.filters ?? []).flatMap((f) => (f.than === undefined ? [] : [{ field: f.than }])), ...(q.sorts ?? []), ...(written.groupBy ? [written.groupBy] : []), ...q.totals ?? []].map((x) => x.field).concat(q.fields ?? [], codes).filter((f) => !called.has(f))
+  const linked = withLinked(reader, whole, [...used, ...days.flatMap((d) => [d.from, d.to])]), asStored = withDays({ ...linked, fields: [...linked.fields, ...dates.added] }, days)
   const related = (q.related ?? []).map((r) => relatedOf(reader, whole, r))
   const filters = (q.filters ?? []).map((f) => filterOf(asStored, f))
   const condition = { match: q.match ?? 'all', filters, search: q.search ?? '', related, also: (params: Params) => related.map((r) => relatedSql(cat, whole, r, params)) }
@@ -503,10 +512,10 @@ export async function queryTable(reader: Reader, name: string, asked: DataQuery,
   }
   const grouping = q.groupBy && table.fields.find((f) => f.name === q.groupBy!.field)
   const behind = tablesBehind(reader, table, [...(q.groupBy ? [] : fields), ...(grouping ? [grouping] : []), ...[...filters, ...totals].map((x) => field(table, x.field))])
-  const to = link(name, undefined, answerCode(q)), sent = await reader.sent?.(name)
+  const to = link(name, undefined, answerCode(written)), sent = await reader.sent?.(name)
   const gaps = coded ? await gapsFor(reader, whole, q) : undefined
   const spelled = coded ? await spellingsMissed(reader, table, filters, q) : []
-  const sources = (await sourcesOf(reader, [whole, ...related.map((r) => r.source), ...behind], notices, (gaps || read.length) ? { [name]: [...gaps?.cautions ?? [], ...spelled, ...read] } : undefined)).map((s) => (s.table === name ? { ...s, link: to, ...(sent && { sent }) } : s))
+  const sources = (await sourcesOf(reader, [whole, ...related.map((r) => r.source), ...behind], notices, (gaps || read.length || dates.cautions.length) ? { [name]: [...gaps?.cautions ?? [], ...spelled, ...dates.cautions, ...read] } : undefined)).map((s) => (s.table === name ? { ...s, link: to, ...(sent && { sent }) } : s))
   await reader.used?.([whole, ...related.map((r) => r.source)])
   const { offset = 0 } = q
   /** 名稱對不到時，「沒有買過的」會變成每一個都是，所以別張表的條件不管有沒有結果都要看。 */
