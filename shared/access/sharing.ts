@@ -8,6 +8,8 @@ export interface SeeAsk { table: string; user: string; email: string; note: stri
 export interface StillAsk { table: string; user: string; email: string; access: Access; why: 'moved' | 'back'; left: string[]; now: string[]; until: string; part: boolean }
 /** 自己申請到哪裡了；同意之後表就出現在清單裡，所以這裡只有這兩種。 */
 export interface MySee { table: string; state: 'waiting' | 'refused'; reply: string; by: string | null }
-export interface Sees { asked: SeeAsk[]; still: StillAsk[]; mine: MySee[] }
+/** 系統覺得敏感、先對只能看的群組收起來，還沒有人決定過的欄位。 */
+export interface CoveredAsk { table: string; fields: string[] }
+export interface Sees { asked: SeeAsk[]; still: StillAsk[]; mine: MySee[]; covered?: CoveredAsk[] }
 /** 負責人沒有回答，過這麼多天也請管理者看。 */
 export const SEE_LATE_DAYS = 3
