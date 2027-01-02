@@ -10,10 +10,11 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# 跑在哪裡：repo 是私人的、而且設定了 RUNNER 變數（自家機器的標籤）才用自家機器，否則用 GitHub 的。做法在 docs/notes/base.md。
 jobs:
   # PR 只改了說明文件時，只跑讀文件的測試，其他的不會因此改變就略過。main 一定全部跑，才有檢查過的映像檔可以發布。
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.RUNNER || 'ubuntu-latest' }}
     outputs:
       code: ${{ steps.look.outputs.code }}
     steps:
@@ -45,7 +46,7 @@ jobs:
   tests:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       # GitHub 同時最多跑 20 台，main 的三個版本不要一次佔滿，別的 PR 才不用等。
@@ -83,7 +84,7 @@ jobs:
   paths:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -119,7 +120,7 @@ jobs:
   screens:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -151,7 +152,7 @@ jobs:
   image:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -186,7 +187,7 @@ jobs:
   chart:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - run: cmp deploy/init-db.sh deploy/chart/files/init-db.sh
@@ -206,7 +207,7 @@ jobs:
   looks:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.RUNNER || 'ubuntu-latest' }}
     services:
       postgres:
         image: postgres:18
@@ -275,7 +276,7 @@ jobs:
   publish:
     if: github.event_name == 'push'
     needs: [tests, paths, screens, image, chart, looks]
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.RUNNER || 'ubuntu-latest' }}
     concurrency: publish
     permissions:
       contents: read
