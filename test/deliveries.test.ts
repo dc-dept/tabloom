@@ -355,7 +355,7 @@ test('分享給全公司的資料庫，送到頻道的只含全公司看得到�
     expect(JSON.stringify(preview)).not.toContain('88,888')
     expect(preview.preview.everyone).toBe(true)
     // 每天的提醒也一樣：全公司看不到的表不送，說出原因；看得到的照送。
-    const remind = async (table: string) => (await ok('POST', at('tables', table, 'views'), { name: `${table}提醒`, kind: 'grid', config: { ...EMPTY, remind: true } })).id as string
+    const remind = async (name: string) => (await ok('POST', at('tables', name.replace('的', ''), 'views'), { name: `${name}提醒`, kind: 'grid', config: { ...EMPTY, remind: true } })).id as string
     const teams = (view: string) => send('PUT', at('views', view, 'teams'), { url: HOOK, hour: 8, timeZone: 'Asia/Taipei' })
     expect((await teams(await remind('薪資'))).body.error).toContain('全公司看不到「薪資」')
     const open = await remind('訂單')
@@ -371,6 +371,28 @@ test('分享給全公司的資料庫，送到頻道的只含全公司看得到�
     expect(await lines()).toEqual(['注意：有些數字用到收件的人看不到的欄位，沒有列出來', '全部幾張　4 筆'])
     expect((await teams(nudge)).body.error).toContain('條件用到全公司看不到的欄位')
     expect((await ok('GET', at('views', open, 'teams'))).preview.lines[0]).toMatch(/^名稱沒有公開/)
+    // 管理者的例外：他確定頻道裡都是該看的人，那一份就照他看得到的送。預設不開，別人開不了。
+    const body = { span: '上個月', detail: false, channel: channel.id, timeZone: 'Asia/Taipei' }
+    expect((await ok<DeliveryInfo>('GET', at('deliveries', id))).everyone).toBe(true)
+    expect(JSON.stringify(await ok('POST', at('deliveries', id, 'preview'), { ...body, whole: true }))).toContain('88,888')
+    expect(JSON.stringify((await send('POST', at('deliveries', id, 'preview'), { ...body, whole: true }, amy)).body)).not.toContain('88,888')
+    await ok('PUT', at('deliveries', id), { ...plan, every: 'month', span: '上個月', channel: channel.id, whole: true })
+    expect((await ok<DeliveryInfo>('GET', at('deliveries', id))).saved!.whole).toBe(true)
+    sent.length = 0
+    await pool.query(`update tabloom.deliveries set sent_on = '2029-12-01'`)
+    await tick('2030-01-01T00:01:00Z')
+    expect(sent[0]!.text).toContain('88,888')
+    // 再存一次沒有勾，就回到只送全公司看得到的。
+    await ok('PUT', at('deliveries', id), { ...plan, every: 'month', span: '上個月', channel: channel.id })
+    expect((await ok<DeliveryInfo>('GET', at('deliveries', id))).saved!.whole).toBe(false)
+    // 每天的提醒也可以例外；兩種預覽都給管理者看。
+    const pay = await remind('薪資的')
+    expect((await send('PUT', at('views', pay, 'teams'), { url: HOOK, hour: 8, timeZone: 'Asia/Taipei' })).status).toBe(409)
+    await ok('PUT', at('views', pay, 'teams'), { url: HOOK, hour: 8, timeZone: 'Asia/Taipei', whole: true })
+    const seen = await ok('GET', at('views', pay, 'teams'))
+    expect(seen.notice.whole).toBe(true)
+    expect(seen.preview.title).toContain('全公司看不到「薪資」')
+    expect(seen.preview.whole.title).toContain('薪資的提醒')
   } finally {
     const { rows: [s] } = await pool.query(`select id::text from tabloom.shares where group_id = $1`, [whole])
     await ok('DELETE', at('groups', s.id))

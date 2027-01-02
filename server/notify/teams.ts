@@ -2,7 +2,7 @@ import type { TeamsNotice, TeamsPreview, Table, View } from '../../shared/types.
 import type { Catalog } from '../table/catalog.ts'
 import { stillForAll } from '../access/everyone.ts'
 import type { Db } from '../db.ts'
-import { previewOf, teamsUrl, type Line, type Message, type Sender } from './deliver.ts'
+import { previewOf, teamsUrl, type Line, type Message, type Sender, type Shared } from './deliver.ts'
 import { UserError } from '../errors.ts'
 import { listRows, type Viewer } from '../row/rows.ts'
 import { Secrets } from '../secrets.ts'
@@ -29,9 +29,9 @@ export class Teams {
   readonly #secrets: Secrets
   readonly #url: string
   readonly #sender: Sender
-  readonly #open: (database: string, user: string, shared?: boolean) => Promise<Target>
+  readonly #open: (database: string, user: string, shared?: Shared) => Promise<Target>
 
-  constructor(db: Db, secret: string, url: string, open: (database: string, user: string, shared?: boolean) => Promise<Target>, sender: Sender) {
+  constructor(db: Db, secret: string, url: string, open: (database: string, user: string, shared?: Shared) => Promise<Target>, sender: Sender) {
     this.#db = db
     this.#secrets = new Secrets(secret, 'tabloom teams webhooks')
     this.#url = url.replace(/\/+$/, '')
@@ -40,17 +40,17 @@ export class Teams {
   }
 
   async read(view: string): Promise<TeamsNotice | null> {
-    const { rows: [r] } = await this.#db.query<TeamsNotice>('select hour, at, count, error from tabloom.teams where view_id = $1', [view])
+    const { rows: [r] } = await this.#db.query<TeamsNotice>('select hour, at, count, error, whole from tabloom.teams where view_id = $1', [view])
     return r ?? null
   }
 
-  async #message(database: string, owner: string, id: string, zone: string, now: Date, /** 負責人設定的。 */ keeper = false) {
+  async #message(database: string, owner: string, id: string, zone: string, now: Date, /** 負責人設定的。 */ keeper = false, /** 管理者確定頻道裡都是該看的人。 */ whole = false) {
     const mine = await this.#open(database, owner), found = mine.cat.tables.find((t) => t.views.some((v) => v.id === id))
     if (found?.draft) throw new UserError(`「${found.name}」還是草稿，先不送。變成正式之後會自動恢復。`, 409)
     if (!found?.views.some((v) => v.id === id && v.config.remind)) throw new UserError('這個提醒已經不在了。', 404)
     if (keeper) await stillForAll(this.#db, database, mine.cat, [found.name])
-    // 頻道是大家一起看的：分享給全公司的資料庫照全公司看得到的內容產生。
-    const { db, cat, email } = await this.#open(database, owner, true), table = cat.tables.find((t) => t.name === found.name), view = table?.views.find((v) => v.id === id)
+    // 頻道是大家一起看的：分享給全公司的資料庫照全公司看得到的內容產生。管理者說過頻道裡都是該看的人，那一份才照他看得到的。
+    const { db, cat, email } = await this.#open(database, owner, whole && !keeper ? 'whole' : true), table = cat.tables.find((t) => t.name === found.name), view = table?.views.find((v) => v.id === id)
     if (!table || !view) throw new UserError(`全公司看不到「${found.name}」，所以不送到頻道。`, 409)
     // 條件用到收起來的欄位時，少了條件會多算。
     if (!view.config.remind || view.loose) throw new UserError('這個提醒的條件用到全公司看不到的欄位，所以不送到頻道。', 409)
@@ -63,21 +63,21 @@ export class Teams {
   }
 
   /** 送出前先看頻道裡會出現什麼。 */
-  async preview(database: string, owner: string, view: string, zone: string): Promise<TeamsPreview> {
-    return previewOf((await this.#message(database, owner, view, zone, new Date())).message)
+  async preview(database: string, owner: string, view: string, zone: string, whole = false): Promise<TeamsPreview> {
+    return previewOf((await this.#message(database, owner, view, zone, new Date(), false, whole)).message)
   }
 
   /** 先送一則，確定收得到才存。沒有給網址時沿用原本的。 */
-  async save(database: string, owner: string, view: string, given: string | undefined, hour: number, zone: string) {
+  async save(database: string, owner: string, view: string, given: string | undefined, hour: number, zone: string, whole = false) {
     const url = given === undefined ? await this.#saved(view) : teamsUrl(given)
     const now = new Date()
-    const { count, message } = await this.#message(database, owner, view, zone, now)
+    const { count, message } = await this.#message(database, owner, view, zone, now, false, whole)
     await this.#sender.teams(url, message)
     // 剛剛已經送過今天的，明天才開始。
     await this.#db.query(
-      `insert into tabloom.teams (view_id, url, hour, zone, sent_on, at, count) values ($1, $2, $3, $4, $5, now(), $6)
-       on conflict (view_id) do update set url = excluded.url, hour = excluded.hour, zone = excluded.zone, sent_on = excluded.sent_on, at = excluded.at, count = excluded.count, error = null`,
-      [view, this.#secrets.encrypt(url, view), hour, zone, localTime(now, zone).today, count])
+      `insert into tabloom.teams (view_id, url, hour, zone, sent_on, at, count, whole) values ($1, $2, $3, $4, $5, now(), $6, $7)
+       on conflict (view_id) do update set whole = excluded.whole, url = excluded.url, hour = excluded.hour, zone = excluded.zone, sent_on = excluded.sent_on, at = excluded.at, count = excluded.count, error = null`,
+      [view, this.#secrets.encrypt(url, view), hour, zone, localTime(now, zone).today, count, whole])
   }
 
   async #saved(view: string) {
@@ -96,8 +96,8 @@ export class Teams {
 
   /** 每分鐘執行一次；工作天到了設定的時間就送，沒有要處理的就不送。 */
   async tick(now = new Date(), pauses = [5_000, 30_000]) {
-    const { rows } = await this.#db.query<Saved & { sent_on: string; active: boolean; keeper: boolean }>(
-      `select t.view_id::text as view, v.database_id::text as database, d.owner_id::text as owner, o.active, t.url, t.hour, t.zone, t.sent_on::text, v.config #> '{keeper,teams}' is not null as keeper
+    const { rows } = await this.#db.query<Saved & { sent_on: string; active: boolean; keeper: boolean; whole: boolean }>(
+      `select t.view_id::text as view, v.database_id::text as database, d.owner_id::text as owner, o.active, t.url, t.hour, t.zone, t.sent_on::text, t.whole, v.config #> '{keeper,teams}' is not null as keeper
          from tabloom.teams t join tabloom.views v on v.id = t.view_id join tabloom.databases d on d.id = v.database_id join tabloom.users o on o.id = d.owner_id where d.state <> 'archived'`)
     for (const r of rows) {
       const { today, hour, workday } = localTime(now, r.zone)
@@ -108,7 +108,7 @@ export class Teams {
       let count: number | null = null, error: string | null = null
       try {
         if (!r.active) throw new UserError(OWNER_GONE)
-        const m = await this.#message(r.database, r.owner, r.view, r.zone, now, r.keeper)
+        const m = await this.#message(r.database, r.owner, r.view, r.zone, now, r.keeper, r.whole)
         count = m.count
         if (count) await this.#sender.teams(this.#decrypt(r.url, r.view), m.message, pauses)
       } catch (e) {

@@ -425,7 +425,7 @@ export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' |
 export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 有些內容用到他看不到的欄位，已經拿掉；不說是哪一欄。 */ less?: true; /** 篩選的條件用到他看不到的欄位，已經拿掉，列出來的和原本不同。 */ loose?: true; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null; /** 這份報告什麼時候會自動送出。 */ delivery?: Pick<DeliveryPlan, 'every' | 'day' | 'hour'> | null }
 /** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
 /** 現在送出的話，頻道裡會看到的內容。 */
-export interface TeamsPreview { title: string; lines: string[]; /** 照全公司看得到的內容產生的。 */ everyone?: true }
+export interface TeamsPreview { title: string; lines: string[]; /** 這個資料庫有分享給全公司，頻道裡預設只出現全公司看得到的。 */ everyone?: true; /** 管理者可以例外：勾了之後頻道裡會看到的內容。 */ whole?: { title: string; lines: string[] } }
 /** 一個加過的 Teams 頻道；網址不會傳回畫面。 */
 export interface Channel { id: string; name: string }
 /** 每週或每月幾點，把一份報告（或每週整理）送到哪裡。 */
@@ -439,14 +439,16 @@ export interface DeliveryPlan {
   /** 也列出是哪幾筆的名稱。 */
   detail: boolean
   channel: string | null
+  /** 管理者確定頻道裡都是該看的人：照他看得到的送，不只送全公司看得到的。只有管理者能開。 */
+  whole?: boolean
   /** 寄給哪些同事，是帳號的編號。 */
   people: string[]
 }
 /** sent 是上次送出幾份；error 是哪裡沒有送成功，一行一個。 */
 export interface Delivery extends DeliveryPlan { at: string | null; sent: number | null; error: string | null }
 /** mail 是有沒有設定郵件伺服器。 */
-export interface DeliveryInfo { saved: Delivery | null; channels: Channel[]; people: { id: string; email: string }[]; mail: boolean }
-export interface TeamsNotice { hour: number; at: string; count: number | null; error: string | null }
+export interface DeliveryInfo { /** 這個資料庫有分享給全公司，頻道裡預設只出現全公司看得到的。 */ everyone?: true; saved: Delivery | null; channels: Channel[]; people: { id: string; email: string }[]; mail: boolean }
+export interface TeamsNotice { hour: number; at: string; count: number | null; error: string | null; /** 管理者說過頻道裡都是該看的人。 */ whole: boolean }
 
 /** 由資料庫擋下的規則：內容不能重複，或同一個對象的時段不能重疊。 */
 export type NewRule =

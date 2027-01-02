@@ -166,3 +166,6 @@ export class Channels {
     await this.#db.query('delete from tabloom.channels where id = $1 and database_id = $2', [id, database])
   }
 }
+
+/** 送到頻道時照誰看得到的讀：true 是全公司（沒有分享給全公司時是管理者），whole 是管理者確定頻道裡都是該看的人，照他自己的；false 是照本人。 */
+export type Shared = boolean | 'whole'

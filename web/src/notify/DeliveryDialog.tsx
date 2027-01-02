@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import type { Channel, DeliveryInfo, DeliveryPlan, TeamsPreview, Tile } from '../../../shared/types.ts'
 import { useApi } from '../api.ts'
 import { useAction } from '../ui/dialogs.tsx'
-import { clockText } from './TeamsDialog.tsx'
+import { clockText, WholeChannel } from './TeamsDialog.tsx'
 import { Dialog, Hint, isComposing } from '../ui/ui.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
@@ -43,13 +43,13 @@ export function DeliveryDialog({ what, name, owner, tiles = [], onClose, onDone 
   }, [api, what])
   const known = useNames(info?.people.map((p) => p.email) ?? [])
   const [mails, setMails] = usePicks(info?.people.flatMap((p) => (plan.people.includes(p.id) ? p.email : [])) ?? [], (list) => set({ people: info!.people.flatMap((p) => (list.includes(p.email) ? p.id : [])) }))
-  const { span, detail, channel } = plan
+  const { span, detail, channel } = plan, whole = plan.whole === true
   useEffect(() => {
     if (!info) return
     let live = true
-    api.previewDelivery(what, { span, detail, channel }).then((p) => { if (live) { setPreview(p.preview); setFailed('') } }, (e: Error) => { if (live) setFailed(e.message) })
+    api.previewDelivery(what, { span, detail, channel, whole }).then((p) => { if (live) { setPreview(p.preview); setFailed('') } }, (e: Error) => { if (live) setFailed(e.message) })
     return () => { live = false }
-  }, [api, what, info, span, detail, channel])
+  }, [api, what, info, span, detail, channel, whole])
   const save = useAction(async () => { await api.saveDelivery(what, plan); 
     const to = [info!.channels.find((c) => c.id === channel)?.name, plan.people.length && `${plan.people.length} 位同事的信箱`].filter(Boolean).join('和')
     await onDone(`設定好了，下次 ${nextText(plan)} ${clockText(plan.hour)}送到${to}${span ? `，算的是${span}` : ''}`)
@@ -82,8 +82,9 @@ export function DeliveryDialog({ what, name, owner, tiles = [], onClose, onDone 
         {!owner && info?.channels.length === 0 && <Hint>還沒有頻道可以挑，請管理者先加一個。</Hint>}
         {adding && info && <NewChannel onAdded={(c) => { setInfo({ ...info, channels: [...info.channels, c] }); setAdding(false); setAdded(c.id); set({ channel: c.id }) }} />}
         {channel !== null && channel === added && <Hint className="notice" role="status">已經送了一則過去，請到 Teams 看看有沒有收到。</Hint>}
-        {channel !== null && <Hint>頻道裡的每個人都看得到，沒有 tabloom 帳號的人也一樣。{preview?.everyone ? '裡面只有全公司看得到的內容。' : '內容用你的權限產生。'}
+        {channel !== null && <Hint>頻道裡的每個人都看得到，沒有 tabloom 帳號的人也一樣。{preview?.everyone && !whole ? '裡面只有全公司看得到的內容。' : '內容用你的權限產生。'}
           {' '}{owner && <ManageChannel key={channel} channel={info!.channels.find((c) => c.id === channel) ?? { id: channel, name: '' }} onRenamed={(name) => setInfo({ ...info!, channels: info!.channels.map((c) => (c.id === channel ? { ...c, name } : c)) })} onGone={() => { setInfo({ ...info!, channels: info!.channels.filter((c) => c.id !== channel) }); set({ channel: null }) }} />}</Hint>}
+        {channel !== null && owner && info?.everyone && <WholeChannel checked={whole} onChange={(on) => set({ whole: on })} />}
         {info?.mail ? (
           <div className="delivery-people">
             <PeopleInput label="寄 email 給" from={known} value={mails} onChange={setMails} />

@@ -944,6 +944,9 @@ export async function ensureSettings(db: Db) {
     create index if not exists made_tables_name on tabloom.made_tables (database_id, table_name);
     -- 部門調整後給了新的群組，或留給調整前的人：請負責人看過，不會自己停。
     alter table tabloom.shares add column if not exists asked_at timestamptz, add column if not exists asked_mail timestamptz;
+    -- 管理者確定頻道裡都是該看的人：那一份照管理者看得到的送，不只送全公司看得到的。
+    alter table tabloom.teams add column if not exists whole boolean not null default false;
+    alter table tabloom.deliveries add column if not exists whole boolean not null default false;
   `)
   // 每次啟動都要做：清掉過期的，以及補上換回舊版期間由舊版寫下的。
   await db.query(`
