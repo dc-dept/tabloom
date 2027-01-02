@@ -286,18 +286,24 @@ export class Databases {
    * - 看過的表多了欄位：只看多出來的那幾欄。
    * 每次只多一個查詢；看過的記在 tabloom.graded_tables（表的編號與看到第幾個欄位）。
    */
-  async notice(id: string) {
+  async notice(id: string): Promise<void> {
     const { pool, schema, user } = await this.manager(id)
     const { rows } = await pool.query<{ oid: string; fields: number }>(
       `select c.oid::text as oid, ${SEEN_TO} as fields from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relkind in ('r', 'p') and not c.relispartition`, [schema])
     const key = (r: { oid: string; fields: number }) => `${r.oid}:${r.fields}`, seen = this.#noticed.get(id)
     if (seen && rows.every((r) => seen.has(key(r)))) return
-    const going = this.#noticing.get(id) ?? (async () => {
-      const known = new Map((await this.#db.query<{ oid: string; fields: number }>('select table_oid::text as oid, fields from tabloom.graded_tables where database_id = $1', [id])).rows.map((r) => [r.oid, r.fields]))
-      const fresh = new Map(rows.filter((r) => (known.get(r.oid) ?? -1) < r.fields).map((r) => [r.oid, r]))
+    // 前一個人還在處理時等他，等完再看一次：他開始之後才建的表不在他那一次裡。
+    const running = this.#noticing.get(id)
+    if (running) { await running.catch(() => {}); return this.notice(id) }
+    const going = (async () => {
       let covered = false
-      if (fresh.size) await transaction(this.#db, (settings) => restructure(pool, async (tx) => {
-        const meta = new Meta(settings, id, user), cat = await Catalog.load(tx, schema, meta, null, true), oids = await tableOids(tx, cat, cat.tables), done: number[] = []
+      await transaction(this.#db, (settings) => restructure(pool, async (tx) => {
+        // 載入時會排隊；排到之後才讀看過哪些，管理者剛存好的限制也才讀得到。
+        const meta = new Meta(settings, id, user), cat = await Catalog.load(tx, schema, meta, null, true), done: number[] = []
+        const known = new Map((await settings.query<{ oid: string; fields: number }>('select table_oid::text as oid, fields from tabloom.graded_tables where database_id = $1', [id])).rows.map((r) => [r.oid, r.fields]))
+        const fresh = new Map(rows.filter((r) => (known.get(r.oid) ?? -1) < r.fields).map((r) => [r.oid, r]))
+        if (!fresh.size) return
+        const oids = await tableOids(tx, cat, cat.tables)
         for (const t of cat.tables) {
           const oid = String(oids.get(t.name)), was = known.get(oid)
           if (!fresh.has(oid)) continue
