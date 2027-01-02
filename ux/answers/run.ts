@@ -4,7 +4,7 @@
 //   node ux/answers/run.ts call 4700 query_table '{"table":"設備"}'
 //   ASK_DATABASE_URL=… node ux/answers/run.ts score 回答.jsonl …   每行 {"n":1,"answer":"…","sure":true}；sure 是 AI 自己說有沒有把握
 // 資料的邊界（edge.ts，沒有記錄、不在期間內、看不到、問題本身不對）：serve 4700 edge（要考修改寫 edit）、questions a、truth a（回答由沒參與開發的人照 truth 逐題讀過才算）
-// 寫法不一致的資料（messy.ts）：serve 4700 messy、questions messy-a、truth messy-a
+// 寫法不一致的資料（messy.ts）：serve 4700 messy、questions messy-a、truth messy-a；金額與日期是文字、夾著小計的（sheets.ts）：serve 4700 sheets、messy-c
 // 連續對話（chat-*.json，一段幾句，後面的靠前面說過的）：serve 4700 edge、chat a 第一次（印出下一句）、chat a 第一次 '回答'、heard 第一次（回答與當時的標準答案）
 // 讓沒看過程式與這個資料夾的 AI 作答，只給它 tools 與 call。
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -12,6 +12,7 @@ import { createPool } from '../../server/db.ts'
 import { judge, openBank, QUESTIONS, TODAY, truthOf, type Verdict } from './bank.ts'
 import { chats, edges, goBack, openEdge } from './edge.ts'
 import { openMessy } from './messy.ts'
+import { openSheets } from './sheets.ts'
 
 const [what, ...args] = process.argv.slice(2), { ASK_DATABASE_URL } = process.env
 const keyFile = (port: string) => `/tmp/tabloom-answers-${port}`
@@ -24,7 +25,7 @@ const rpc = async (port: string, method: string, params: object = {}) => {
 if (what === 'serve' && ASK_DATABASE_URL) {
   const edit = args[1] === 'edit'
   if (args[1]) goBack()
-  const port = args[0] ?? '4700', bank = await (args[1] === 'messy' ? openMessy(ASK_DATABASE_URL) : edit || args[1] === 'edge' ? openEdge(ASK_DATABASE_URL, edit) : openBank(ASK_DATABASE_URL))
+  const port = args[0] ?? '4700', bank = await (args[1] === 'messy' ? openMessy(ASK_DATABASE_URL) : args[1] === 'sheets' ? openSheets(ASK_DATABASE_URL) : edit || args[1] === 'edge' ? openEdge(ASK_DATABASE_URL, edit) : openBank(ASK_DATABASE_URL))
   writeFileSync(keyFile(port), bank.token, { mode: 0o600 })
   await bank.app.listen({ port: Number(port), host: '127.0.0.1' })
   console.log(`開好了：${port}`)

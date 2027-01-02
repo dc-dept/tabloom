@@ -15,6 +15,8 @@ import { answerCode, dayOf, numberText, type Source } from './source.ts'
 
 type Op = Total | 'count' | 'groups'
 const CALC = { sum: '全部加起來', difference: '第一個減掉後面每一個', change: '第一個比第二個增加或減少百分之幾', share: '第一個占第二個的百分之幾' }
+/** 文字欄位算出來的合計是數字（amounts.ts）。 */
+const asNumber = (f: Field, op: string): Field => (f.kind === 'text' && ['sum', 'avg', 'min', 'max'].includes(op) ? { ...f, kind: 'number' } : f)
 /** 數字，或「5包」這種寫在一起的數字與單位；數字欄位沒有單位。 */
 const amountOf = (value: unknown) => {
   if (typeof value === 'number') return { n: value, unit: '' }
@@ -95,7 +97,7 @@ async function look(reader: Reader, claim: Claim): Promise<Found> {
   if (op === 'groups' && !groupBy) throw new UserError('groups 要用 groupBy 說依哪個欄位分組。')
   if (groupBy && group === undefined && op !== 'groups') throw new UserError('用 groupBy 時，要用 group 說是哪一組；問的是分成幾組時，op 寫 groups。')
   const q: DataQuery = { filters, match, related, search, days, ...(!KEYED.includes(op) && { totals: [{ field: field!, op: op as Total }] }) }
-  const f = KEYED.includes(op) ? null : days?.some((d) => d.name === field) ? { name: field!, kind: 'number' } as Field : fieldOf(field!) ?? { name: field!, kind: 'text' } as Field
+  const f = KEYED.includes(op) ? null : days?.some((d) => d.name === field) ? { name: field!, kind: 'number' } as Field : asNumber(fieldOf(field!) ?? { name: field!, kind: 'text' } as Field, op!)
   const count = !['sum', 'avg', 'min', 'max'].includes(op), key = `${op}(${field})`
   if (!groupBy) {
     const r = await queryTable(reader, table, { ...q, limit: 0 }, true) as { total: number; summary: string; quotes?: string[]; totals?: Record<string, CellValue>; link: string; sources: Source[] }

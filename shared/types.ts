@@ -43,6 +43,8 @@ export interface Field {
   rollup?: Rollup
   /** 只為這次查詢算的：從 from 到 to 相差幾天，兩邊是欄位名稱或固定的日期（at）。不會存起來。 */
   days?: { from: DayPoint; to: DayPoint }
+  /** 只為這次查詢算的：把 of 這個文字欄位讀成數字（amounts.ts）。times 是要換算的單位：前面的幣別、後面的單位、乘上多少。 */
+  amount?: { of: string; times: [string, string, number][] }
   /** 只為這次查詢加上的欄位，搜尋文字時不看。 */
   temporary?: true
   /** 管理的人選的顯示方式；資料本身不變。 */

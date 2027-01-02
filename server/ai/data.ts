@@ -12,6 +12,7 @@ import type { RowInput } from './assistant.ts'
 import type { Sent } from './programs.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { guideInput, prepareInput, type GuideInput, type PrepareInput } from './connecting.ts'
+import { type Chosen, readAmounts, summedRows } from '../row/amounts.ts'
 import { spellingsMissed } from './spellings.ts'
 import { gapsFor } from './covers.ts'
 import { bomInput, bomNote, expandBom, type BomInput } from './structure.ts'
@@ -27,7 +28,7 @@ import { type Audience, NO_LISTS } from '../access/audience.ts'
 import type { SpotReport } from '../../shared/ai/integration.ts'
 import { within } from '../site.ts'
 import { answerCode, nothing, sourceOf, tablesBehind, totalText, type Source } from './source.ts'
-import { canSpread, codesOf, filterSql, getRow, groupTotals, linksTo, listRows, similarValues, type Params } from '../row/rows.ts'
+import { canSpread, codesOf, filterSql, getRow, groupTotals, linksTo, listRows, selection, similarValues, textExpr, type Params } from '../row/rows.ts'
 
 // 給 AI 助理與其他系統用的功能，MCP 與 HTTP 是同一套，不接受 SQL。
 // 公用的金鑰有自己的 PostgreSQL 角色，只能讀；個人金鑰用本人的角色，再減去沒勾選的（見 assistant.ts）。
@@ -251,7 +252,7 @@ export const queryInput = (max: number, lenient = false) => ({
     sorts: { type: 'array', maxItems: 10, description: '照哪些欄位排，前面的優先', items: { type: 'object', additionalProperties: false, required: ['field'], properties: { field: fieldName, desc: { type: 'boolean', description: '由大到小；沒寫是由小到大。空白的一律排最後' } } } },
     fields: { type: 'array', maxItems: 500, items: fieldName, description: '只要這些欄位；沒有寫就是全部' },
     totals: { type: 'array', maxItems: 20, items: { type: 'object', additionalProperties: false, required: ['field', 'op'], properties: { field: fieldName, op: { type: 'string', enum: ['sum', 'avg', 'min', 'max', 'checked', 'filled', 'empty'] } } },
-      description: '對符合條件的全部資料計算；checked 是勾選的筆數，filled、empty 是有填、沒填的筆數。不受 limit 影響，不必自己加總' },
+      description: '對符合條件的全部資料計算；checked 是勾選的筆數，filled、empty 是有填、沒填的筆數。不受 limit 影響，不必自己加總。金額、數量、重量存成文字（「1,200 元」「(800)」「1.5kg」）也能直接算 sum、avg、min、max，會讀成數字並換算單位；換成哪一種單位、讀不懂幾筆寫在 sources 的 cautions' },
     groupBy: { type: 'object', additionalProperties: false, required: ['field'], description: '每一組各有幾筆；有 totals 時也算每一組的。問哪一家、哪個人最多時用這個，把同一家的好幾筆加起來再比。複選與連到好幾筆的欄位，一筆會算進它的每一組。回傳 groups 而不是 rows，日期由早到晚，其他由多到少（有 totals 時依第一個合計）',
       properties: { field: fieldName, every: { type: 'string', enum: ['day', 'week', 'month', 'year'], description: '日期多久一組，預設 day' }, asc: { type: 'boolean', description: 'true 是由小到大、由早到晚，false 相反' } } },
     limit: { type: 'integer', minimum: 1, maximum: max, description: `最多幾筆，預設 20（groupBy 時是 ${max} 組），上限 ${max}` },
@@ -373,9 +374,9 @@ export function toNumber(value: string) {
   return DECIMAL.test(value) && String(Number(short)) === short ? Number(short) : value
 }
 /** 寫成 {"sum(金額)": 100}。日期照原樣，其他都是數字。 */
-const totalsOf = (table: Table, totals: { field: string; op: Total }[], cells: (string | null)[]) => Object.fromEntries(totals.map(({ field: name, op }, i) => {
+const totalsOf = (table: Table, totals: { field: string; op: Total; as?: string }[], cells: (string | null)[]) => Object.fromEntries(totals.map(({ field: name, op, as = name }, i) => {
   const value = cells[i] ?? null
-  return [`${op}(${name})`, value === null || (['min', 'max'].includes(op) && field(table, name).kind !== 'number') ? value : toNumber(value)]
+  return [`${op}(${as})`, value === null || (['min', 'max'].includes(op) && field(table, name).kind !== 'number') ? value : toNumber(value)]
 }))
 
 /** 編號換成看得懂的名稱，好幾項的變成清單。 */
@@ -482,13 +483,16 @@ export async function queryTable(reader: Reader, name: string, asked: DataQuery,
     const to = f.kind === 'link' && !f.lookup && (!q.fields?.length || q.fields.includes(f.name)) && cat.tables.find((t) => t.name === f.linkTable), key = to && codesOf(to)[0]
     return key && canLookUp(to.fields.find((x) => x.name === key)!) && !q.fields?.includes(`${f.name}.${key}`) ? [`${f.name}.${key}`] : []
   }) : []
-  const totals = q.totals ?? []
   const days = q.days ?? [], called = new Set(days.map((d) => d.name))
-  const used = [...(q.filters ?? []), ...(q.filters ?? []).flatMap((f) => (f.than === undefined ? [] : [{ field: f.than }])), ...(q.sorts ?? []), ...(q.groupBy ? [q.groupBy] : []), ...totals].map((x) => x.field).concat(q.fields ?? [], codes).filter((f) => !called.has(f))
-  const table = withDays(withLinked(reader, whole, [...used, ...days.flatMap((d) => [d.from, d.to])]), days)
+  const used = [...(q.filters ?? []), ...(q.filters ?? []).flatMap((f) => (f.than === undefined ? [] : [{ field: f.than }])), ...(q.sorts ?? []), ...(q.groupBy ? [q.groupBy] : []), ...q.totals ?? []].map((x) => x.field).concat(q.fields ?? [], codes).filter((f) => !called.has(f))
+  const asStored = withDays(withLinked(reader, whole, [...used, ...days.flatMap((d) => [d.from, d.to])]), days)
   const related = (q.related ?? []).map((r) => relatedOf(reader, whole, r))
+  const filters = (q.filters ?? []).map((f) => filterOf(asStored, f))
+  const condition = { match: q.match ?? 'all', filters, search: q.search ?? '', related, also: (params: Params) => related.map((r) => relatedSql(cat, whole, r, params)) }
+  const chosen: Chosen = () => { const { params, from } = selection(cat, asStored, { ...condition, sorts: [] }, { email: '' }); return { from, values: params.values, text: (f) => textExpr(cat, asStored, f) } }
+  const { table, totals, cautions: read } = await readAmounts(db, asStored, q.totals ?? [], chosen)
+  if (totals.some((t) => ['sum', 'avg', 'max'].includes(t.op) && field(table, t.field).kind === 'number')) read.push(...await summedRows(db, asStored, chosen))
   const notices = noticesOf(cat, table, ...related.map((r) => r.source))
-  const filters = (q.filters ?? []).map((f) => filterOf(table, f))
   const sorts: Sort[] = (q.sorts ?? []).map((s) => ({ field: field(table, s.field).name, desc: s.desc ?? false }))
   const covered = coveredIn(whole)
   const shown = q.fields?.length ? q.fields.map((f) => covered.find((m) => m.name === f) ?? field(table, f)) : [...whole.fields, ...covered, ...table.fields.filter((f) => f.days)]
@@ -502,10 +506,9 @@ export async function queryTable(reader: Reader, name: string, asked: DataQuery,
   const to = link(name, undefined, answerCode(q)), sent = await reader.sent?.(name)
   const gaps = coded ? await gapsFor(reader, whole, q) : undefined
   const spelled = coded ? await spellingsMissed(reader, table, filters, q) : []
-  const sources = (await sourcesOf(reader, [whole, ...related.map((r) => r.source), ...behind], notices, gaps && { [name]: [...gaps.cautions, ...spelled] })).map((s) => (s.table === name ? { ...s, link: to, ...(sent && { sent }) } : s))
+  const sources = (await sourcesOf(reader, [whole, ...related.map((r) => r.source), ...behind], notices, (gaps || read.length) ? { [name]: [...gaps?.cautions ?? [], ...spelled, ...read] } : undefined)).map((s) => (s.table === name ? { ...s, link: to, ...(sent && { sent }) } : s))
   await reader.used?.([whole, ...related.map((r) => r.source)])
   const { offset = 0 } = q
-  const condition = { match: q.match ?? 'all', filters, search: q.search ?? '', related, also: (params: Params) => related.map((r) => relatedSql(cat, whole, r, params)) }
   /** 名稱對不到時，「沒有買過的」會變成每一個都是，所以別張表的條件不管有沒有結果都要看。 */
   const hintFor = async (total: number) => {
     const said = total ? [] : await unmatched(reader, table, filters)
@@ -528,7 +531,7 @@ export async function queryTable(reader: Reader, name: string, asked: DataQuery,
     }
   }
   const { limit = 20 } = q
-  const page = await listRows(db, cat, table, { ...condition, sorts, limit, offset }, { email: '' })
+  const page = await listRows(db, cat, asStored, { ...condition, sorts, limit, offset }, { email: '' })
   const seen = q.lists ? await reader.audience!({ table: whole, fields }) : null, lists = seen && await seen.rows(page.rows.map((r) => r.id!))
   const sums = totals.length ? await groupTotals(db, cat, table, { ...condition, sorts: [], by: null, totals, limit: 1, offset: 0 }) : null
   return {

@@ -14,6 +14,7 @@ import { decidingColumns } from '../access/deciding.ts'
 import { isPgError, NEEDS_YES, SHELVED, UserError } from '../errors.ts'
 import { covered } from '../access/masks.ts'
 import { Params } from './params.ts'
+import { amountSql } from './amounts.ts'
 import { full, half } from '../../shared/row/width.ts'
 import { checkCircle } from './circle.ts'
 
@@ -115,6 +116,7 @@ function daysBetween(cat: Catalog, table: Table, { from, to }: NonNullable<Field
 /** 欄位的內容；帶出來的欄位現查對方的資料，所以看不看得到由對方表格的權限決定。 */
 export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): string {
   if (f.days) return daysBetween(cat, table, f.days, row)
+  if (f.amount) return amountSql(valueExpr(cat, table, cat.field(table, f.amount.of), row), f.amount)
   if (f.rollup) {
     const source = cat.table(f.rollup.table), as = row === 'k' ? 'm' : 'k'
     return `(select ${rollupTotal(cat, table, f.rollup, as)} from ${cat.ref(source)} ${as} where ${linksTo(cat, source, cat.field(source, f.rollup.link), as, `${row}.${quote(table.primaryKey!)}`)}${rollupWhere(cat, source, f.rollup, as).map((w) => ` and ${w}`).join('')})`

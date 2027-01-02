@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { openMessy } from '../ux/answers/messy.ts'
 
-// 寫法只差全形、大小寫或空格的，查的時候沒有算進去就說出來。
+// 寫法只差全形、大小寫、空格或橫線的，查的時候沒有算進去就說出來。
 
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
 let bank: Awaited<ReturnType<typeof openMessy>>
