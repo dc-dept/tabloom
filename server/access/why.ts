@@ -22,6 +22,13 @@ export const createWhy = ({ pool, databases, load, sharing }: Context) => {
     if (u.id === owner) return { who: u.email, sees: 'all', lines: ['他是這個資料庫的管理者，看得到全部。'] }
     if (!u.active) return outside('他的帳號停用了，不能登入。')
     const { rows: [blocked] } = await pool.query('select from tabloom.blocked where database_id = $1 and user_id = $2', [db, u.id])
+    // 期限到了的人很快就被整理掉（他一打開就整理，另外每小時一次），成員那一筆不在了，所以看紀錄：最近一次是因為期限到了而不能用，之後管理者沒有另外給過。
+    // 和他本人看到「期限到了」用的是同一種紀錄（review.ts 的 ended）。
+    const { rows: [over] } = await pool.query(
+      `select from tabloom.access_events o where o.database_id = $1 and o.user_id = $2 and o.what = 'lose' and o.why = 'overdue'
+          and not exists (select from tabloom.access_events e where e.database_id = o.database_id and e.user_id = o.user_id and e.id > o.id and e.what in ('get', 'lose', 'change') and not coalesce(e.about -> 'to', e.about -> 'from') ? 'group')
+          and not exists (select from tabloom.members m where m.database_id = o.database_id and m.user_id = o.user_id) limit 1`, [db, u.id])
+    if (over) return { who: u.email, sees: 'none', lines: ['他的期限到了，所以先進不來：邀請時設了期限，或換過部門（或離開後又回來）之後沒有人確認要留下他。'], fix: manager ? '在「邀請同事、設定權限」重新邀請他；他也在分享到的群組裡時，在群組底下按「讓他也能用」。' : '請資料庫的管理者重新邀請他。' }
     if (blocked) return { ...outside('他以前被移除過，所以就算在分享到的群組裡也看不到。'), ...(manager && { fix: '在「邀請同事、設定權限」的群組底下按「讓他也能用」，或重新個別邀請他。' }) }
     const { rows: [m] } = await pool.query<{ own: boolean; late: boolean; moved: boolean; personal: boolean }>(
       `select m.share_id is null as personal, m.share_id is null and m.username is null as own, m.share_id is null and m.until is not null and m.until <= now() as late,
