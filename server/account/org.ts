@@ -30,10 +30,11 @@ export async function flagMoved(db: Db, users: string[], why: 'moved' | 'back' =
   if (why === 'moved') await db.query('delete from tabloom.group_members m using tabloom.groups g where g.id = m.group_id and g.leftover_at is not null and m.user_id = any($1)', [users])
 }
 
-/** 離開的部門又都回來了（例如登入系統修好），就不必再問。 */
+/** 離開的部門又都回來了（例如登入系統修好），就不必再問。查不到離開的紀錄（還原過備份）時不知道有沒有回來，照樣問。 */
 export async function unflag(db: Db, users: string[] | null = null) {
   await db.query(`update tabloom.members m set asked_at = null, asked_why = null, asked_mail = null
-    where m.asked_why = 'moved' and ($1::bigint[] is null or m.user_id = any($1)) and not exists (
+    where m.asked_why = 'moved' and ($1::bigint[] is null or m.user_id = any($1))
+      and exists (select from tabloom.access_events e where e.user_id = m.user_id and e.what = 'leave' and e.at >= m.asked_at) and not exists (
       select from tabloom.access_events e where e.user_id = m.user_id and e.what = 'leave' and e.at >= m.asked_at
         and not exists (select from tabloom.group_people p where p.group_id = e.group_id and p.user_id = m.user_id))`, [users])
 }
