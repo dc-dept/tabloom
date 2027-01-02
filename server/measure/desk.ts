@@ -51,7 +51,7 @@ export function deskFor(measures: Measures, who: Who): Desk {
   return {
     list: () => as(async (at) => {
       const { measures: all, words } = await measures.list(at), known = all.filter((m) => m.n && !m.broken)
-      return { measures: known.map(described), ...(words.length && { myWords: words.filter((w) => w.sure).map((w) => ({ word: w.word, means: known.find((m) => m.id === w.measure)?.name, ...(w.filters.length && { filters: w.filters }) })) }), message: known.length ? `這裡沒有問的那個數字時，${STILL}` : `還沒有共用的算法。${STILL}` }
+      return { measures: known.map(described), ...(words.length && { myWords: words.filter((w) => w.sure).map((w) => ({ word: w.word, means: known.find((m) => m.id === w.measure)?.name, ...(w.filters.length && { filters: w.filters }) })) }), message: known.length ? `這些是這個資料庫裡共用的算法，只算這個資料庫的資料，不是公司的正式數字。這裡沒有問的那個數字時，${STILL}` : `還沒有共用的算法。${STILL}` }
     }),
     work: ({ name, recipe, ...input }) => as(async (at, reader) => {
       if ((name === undefined) === (recipe === undefined)) throw new UserError('name 與 recipe 只寫一個。')
@@ -66,7 +66,7 @@ export function deskFor(measures: Measures, who: Who): Desk {
       if (scope.from || scope.until || scope.by && 'every' in scope.by) for (const p of piecesIn(m.recipe)) if (p.date && at.cat.table(p.table).fields.some((f) => f.name === p.date)) gaps[p.table] = [...new Set([...gaps[p.table] ?? [], ...(await gapsIn(reader, at.cat.table(p.table), p.date, scope)).cautions])]
       const where = [spanOf(scope), all.length ? onlyText(at.cat, m.recipe, all) : ''].filter(Boolean).join('，')
       return {
-        summary: `「${m.name}」${where && `（${where}）`}${r.value === null ? '沒有數字：' : '是 '}${valueOf(r, m.unit, m.recipe.percent)}。`, name: m.name, ...(own && { said: `本人說的「${own.word}」就是「${m.name}」` }), value: r.value === null ? null : toNumber(r.value), ...(r.why && { cannot: valueOf({ value: null, why: r.why, pieces: [] }, '') }),
+        summary: `${once ? '' : '照這個資料庫裡共用的算法，'}「${m.name}」${where && `（${where}）`}${r.value === null ? '沒有數字：' : '是 '}${valueOf(r, m.unit, m.recipe.percent)}。`, name: m.name, ...(own && { said: `本人說的「${own.word}」就是「${m.name}」` }), value: r.value === null ? null : toNumber(r.value), ...(r.why && { cannot: valueOf({ value: null, why: r.why, pieces: [] }, '') }),
         ...(m.unit && { unit: m.unit }), how: m.text, ...(m.note && { note: m.note }), ...(m.n && { version: m.n }), pieces: piecesIn(m.recipe).map((p, i) => ({ table: p.table, value: r.pieces[i] == null ? null : toNumber(r.pieces[i]) })),
         ...(r.groups && { groupCount: r.groupCount, groups: r.groups.map((g) => ({ group: g.label, value: g.value === null ? null : toNumber(g.value), ...(g.why && { cannot: valueOf({ value: null, why: g.why, pieces: [] }, '') }) })) }),
         ...(r.left.length && { notCounted: leftText(r) }), ...(r.partial && { partial: '這把金鑰只看得到一部分資料，所以這個數字不是全部；回答時一定要說。' }), ...(m.waiting && { changing: '有人提出修改這個算法，還沒有決定；這是照現在的算法。' }),
