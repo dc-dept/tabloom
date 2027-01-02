@@ -200,7 +200,11 @@ test('平台的 AI 只能用本人勾選過的表格與動作', async () => {
   }
   expect(await count()).toEqual(was)
   expect(Object.keys((await send('GET', '/api/v1/openapi.json?can=write,create')).json().paths['/tables'])).toEqual(['get', 'post'])
-  expect((await ask('amy', 'tell_keeper', { about: 'wrong', table: 'open', id: '1', changes: [{ field: 'name', value: '對的' }] })).isError).toBeUndefined()
+  const told = await ask('amy', 'tell_keeper', { about: 'wrong', table: 'open', id: '1', changes: [{ field: 'name', value: '對的' }] })
+  expect(told.isError).toBeUndefined()
+  // AI 只拿得到連結，本人按了才送。
+  expect((await send('GET', `/api/databases/${id}/reports`, undefined, me)).json()).toEqual([])
+  expect((await send('POST', `/api/databases/${id}/ai-asks/send`, { ask: new URLSearchParams(told.structuredContent.link.split('?')[1]).get('change') }, me)).statusCode).toBe(200)
   expect((await send('GET', `/api/databases/${id}/reports`, undefined, me)).json()).toMatchObject([{ table: 'open', row: '1', ai: true }])
   expect((await pool.query(`select name from ${SCHEMA}.open where id = 1`)).rows[0].name).toBe('看得到')
 

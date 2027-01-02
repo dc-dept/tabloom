@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type pg from 'pg'
 import type { Change, Check, Compared, Content, Held, MeasureDetail, MeasureItem, Tested, Version, Word } from '../../shared/measure/api.ts'
 import { fieldsIn, piecesIn, type Condition, type Piece, type Recipe, type Scope } from '../../shared/measure/recipe.ts'
@@ -195,6 +196,12 @@ export class Measures {
     })
   }
 
+  /** 提出來之前，先看改得對不對；這裡不留下任何東西。 */
+  async changing(at: At, id: string, input: Content): Promise<Content> {
+    const next = this.#ready(at, input)
+    if (isDeepStrictEqual(content(await this.find(at, id)), next)) throw new UserError('和現在的算法一樣，沒有要改的。')
+    return next
+  }
   /** 改成新的一版，或提出來等負責人。AI 替負責人提的，由他自己按一下。 */
   async change(at: At, id: string, base: number, input: Content, { why, zone, ai = false }: { why: string; zone: string; ai?: boolean }) {
     const next = this.#ready(at, input)
@@ -203,7 +210,7 @@ export class Measures {
       const m = await this.#one(at, id, tx)
       if (!this.#shown(at, m)) throw new UserError(UNKNOWN, 404)
       if (m.n !== base) throw new UserError(BUSY, 409)
-      if (JSON.stringify(content(m)) === JSON.stringify(next)) throw new UserError('和現在的算法一樣，沒有要改的。')
+      if (isDeepStrictEqual(content(m), next)) throw new UserError('和現在的算法一樣，沒有要改的。')
       await this.#free(tx, at, next.also, id)
       const direct = this.#can(at, m) === 'change'
       if (direct && !ai) {
@@ -304,10 +311,15 @@ export class Measures {
   }
   #seal = (measure: string, expected: string | null, note: string) => this.#secrets.encrypt(JSON.stringify({ expected, note }), measure)
 
-  /** 有人說不對。看得到全部、又能決定的人自己寫答案時，直接變成題目。 */
-  async doubt(at: At, id: string, scope: Scope, expected: string | null, note: string, clock: Clock, ai = false) {
+  /** 說不對之前，先看寫得對不對；這裡不留下任何東西。 */
+  async doubted(at: At, id: string, scope: Scope, expected: string | null, note: string, clock: Clock) {
     const m = await this.find(at, id), now = await work(at.db, at.cat, m.recipe, { ...scope, by: undefined }, clock)
     if (expected === null && !note.trim()) throw new UserError('請寫應該是多少，或哪裡不對。')
+    return { m, now }
+  }
+  /** 有人說不對。看得到全部、又能決定的人自己寫答案時，直接變成題目。 */
+  async doubt(at: At, id: string, scope: Scope, expected: string | null, note: string, clock: Clock, ai = false) {
+    const { m, now } = await this.doubted(at, id, scope, expected, note, clock)
     const kept = !ai && expected !== null && !now.partial && this.#can(at, m) === 'change'
     const { rowCount } = await this.#db.query(`insert into tabloom.measure_checks (measure_id, scope, payload, state, user_id, ai) select $1, $2, $3, $4, $5, $6 where (select count(*) from tabloom.measure_checks where measure_id = $1) < ${CHECKS}`,
       [id, JSON.stringify(scope), this.#seal(id, expected, [note.trim(), now.partial ? '（他只看得到一部分資料）' : ''].filter(Boolean).join(' ')), kept ? 'kept' : 'open', at.user, ai])
