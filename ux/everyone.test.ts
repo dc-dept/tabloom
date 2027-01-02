@@ -83,3 +83,30 @@ test('加入資料庫時預設給全公司看；裡面已經有表就先不分�
     } finally { await world.close() }
   }
 })
+
+test('送到 Teams：預設只有全公司看得到的，管理者可以對這一份例外，勾之前先看到會多出什麼', { timeout: 120_000 }, async () => {
+  for (const phone of [false, true]) {
+    const world = await newWorld()
+    try {
+      await world.call('POST', '/tables', { name: '合約', fields: [{ name: '名稱', kind: 'text' }, { name: '到期日', kind: 'date' }] })
+      for (const 名稱 of ['電梯', '冷氣']) await world.call('POST', '/tables/合約/rows', { values: { 名稱, 到期日: '2026-12-20' } })
+      await world.call('POST', '/tables/合約/views', { name: '要續約的', kind: 'grid', config: { match: 'all', filters: [], sorts: [], hidden: [], remind: true } })
+      const { rows: [g] } = await world.pool.query<{ id: string }>(`insert into tabloom.groups (name, claim) values ('全公司', '*') returning id::text`)
+      await world.call('POST', '/groups', { group: g!.id, access: 'view', hidden: ['合約'] })
+      const page = await world.open(browser, { phone }), dialog = page.locator('dialog[open]'); page.setDefaultTimeout(6000)
+      const shot = async (name: string) => { if (process.env.UX_SHOT) await page.screenshot({ path: `${process.env.UX_SHOT}-${name}${phone ? '-phone' : ''}.png` }) }
+      await page.locator('[data-guide=todo]').click(); await page.locator('.todo-card h4').getByRole('button').first().click()
+      await page.getByText('自動送到 Teams').click()
+      // 預設：全公司看不到這張表，所以說不會送。
+      await dialog.getByText('全公司看不到「合約」，所以不送到頻道。').waitFor()
+      const box = dialog.getByRole('checkbox', { name: '這個頻道裡都是該看的人，照我看得到的內容送' })
+      expect(await box.isChecked()).toBe(false)
+      await shot('teams-default')
+      await box.check()
+      await dialog.getByText('要續約的：2 筆').waitFor()
+      await dialog.getByText('全公司看不到的內容也會出現在頻道。').waitFor()
+      expect(await dialog.getByText('頻道裡只會出現全公司看得到的內容。').count()).toBe(0)
+      await shot('teams-whole')
+    } finally { await world.close() }
+  }
+})

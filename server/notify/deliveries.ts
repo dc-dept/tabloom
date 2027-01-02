@@ -1,7 +1,7 @@
 import type { Clock, Delivery, DeliveryInfo, DeliveryPlan, TeamsPreview, Tile } from '../../shared/types.ts'
 import { stillForAll, tablesIn } from '../access/everyone.ts'
 import type { Db } from '../db.ts'
-import { previewOf, teamsUrl, type Channels, type Message, type Sender } from './deliver.ts'
+import { previewOf, teamsUrl, type Channels, type Message, type Sender, type Shared } from './deliver.ts'
 import { reportDigest, weekDigest, type Target } from './digest.ts'
 import { UserError } from '../errors.ts'
 import type { RowHistory } from '../row/history.ts'
@@ -11,8 +11,8 @@ import { localTime, OWNER_GONE } from './teams.ts'
 // 頻道裡的人不一定有權限，所以由管理者設定，用他的權限產生；全公司本來就看得到的表，負責人也可以，送到頻道前再確認一次（access/everyone.ts）。
 // email 只寄給這個資料庫的成員，每個人的內容用他本人的權限各自產生。
 
-interface Row extends DeliveryPlan { id: string; database: string; owner: string; active: boolean; view: string | null; zone: string; sent_on: string; /** 表的負責人設定的。 */ keeper: boolean; at: string | null; sent: number | null; error: string | null }
-const COLUMNS = `s.id::text, s.database_id::text as database, d.owner_id::text as owner, o.active, s.view_id::text as view, s.every, s.day, s.hour, s.span, s.detail, s.channel_id::text as channel, s.people::text[] as people, s.zone, s.sent_on::text, (select v.config #> '{keeper,delivery}' is not null from tabloom.views v where v.id = s.view_id) as keeper, s.at, s.sent, s.error`
+interface Row extends DeliveryPlan { id: string; database: string; owner: string; active: boolean; view: string | null; zone: string; sent_on: string; /** 表的負責人設定的。 */ whole: boolean; keeper: boolean; at: string | null; sent: number | null; error: string | null }
+const COLUMNS = `s.id::text, s.database_id::text as database, d.owner_id::text as owner, o.active, s.view_id::text as view, s.every, s.day, s.hour, s.span, s.detail, s.channel_id::text as channel, s.people::text[] as people, s.zone, s.sent_on::text, s.whole, (select v.config #> '{keeper,delivery}' is not null from tabloom.views v where v.id = s.view_id) as keeper, s.at, s.sent, s.error`
 const FROM = 'from tabloom.deliveries s join tabloom.databases d on d.id = s.database_id join tabloom.users o on o.id = d.owner_id'
 
 const back = (day: string, n: number) => new Date(Date.parse(day) - n * 86_400_000).toISOString().slice(0, 10)
@@ -28,12 +28,12 @@ export function lastDue({ every, day, hour }: Pick<DeliveryPlan, 'every' | 'day'
 export class Deliveries {
   readonly #db: Db
   readonly #url: string
-  readonly #open: (database: string, user: string, /** 送到頻道的，還是草稿的表不能放進去。 */ shared: boolean) => Promise<Target>
+  readonly #open: (database: string, user: string, /** 送到頻道的，還是草稿的表不能放進去。 */ shared: Shared) => Promise<Target>
   readonly #sender: Sender
   readonly #channels: Channels
   readonly #history: RowHistory
 
-  constructor(db: Db, url: string, open: (database: string, user: string, shared: boolean) => Promise<Target>, sender: Sender, channels: Channels, history: RowHistory) {
+  constructor(db: Db, url: string, open: (database: string, user: string, shared: Shared) => Promise<Target>, sender: Sender, channels: Channels, history: RowHistory) {
     this.#db = db
     this.#url = url.replace(/\/+$/, '')
     this.#open = open
@@ -56,19 +56,19 @@ export class Deliveries {
 
   async read(database: string, view: string | null): Promise<DeliveryInfo> {
     const [r, channels, people] = await Promise.all([this.#saved(database, view), this.#channels.list(database), this.#people(database, view)])
-    const saved: Delivery | null = r ? { every: r.every, day: r.day, hour: r.hour, span: r.span, detail: r.detail, channel: r.channel, people: r.people.filter((p) => people.some((x) => x.id === p)), at: r.at, sent: r.sent, error: r.error } : null
+    const saved: Delivery | null = r ? { every: r.every, day: r.day, hour: r.hour, span: r.span, detail: r.detail, channel: r.channel, whole: r.whole, people: r.people.filter((p) => people.some((x) => x.id === p)), at: r.at, sent: r.sent, error: r.error } : null
     return { saved, channels, people, mail: this.#sender.mails }
   }
 
-  async #message(database: string, user: string, view: string | null, plan: Pick<DeliveryPlan, 'span' | 'detail'>, clock: Clock, shared: boolean): Promise<Message | null> {
+  async #message(database: string, user: string, view: string | null, plan: Pick<DeliveryPlan, 'span' | 'detail'>, clock: Clock, shared: Shared): Promise<Message | null> {
     const target = await this.#open(database, user, shared)
-    const options = { clock, span: plan.span ?? undefined, detail: plan.detail, shared, home: `${this.#url}/#${database}` }
+    const options = { clock, span: plan.span ?? undefined, detail: plan.detail, shared: !!shared, home: `${this.#url}/#${database}` }
     return view === null ? weekDigest(target, this.#history, this.#db, { database, user }, options) : reportDigest(target, view, options)
   }
 
   /** 現在送出的話會是什麼樣子；用管理者自己的權限。 */
-  async preview(database: string, owner: string, view: string | null, plan: Pick<DeliveryPlan, 'span' | 'detail' | 'channel'>, zone: string): Promise<TeamsPreview | null> {
-    const m = await this.#message(database, owner, view, plan, { today: localTime(new Date(), zone).today, timeZone: zone }, plan.channel !== null)
+  async preview(database: string, owner: string, view: string | null, plan: Pick<DeliveryPlan, 'span' | 'detail' | 'channel' | 'whole'>, zone: string): Promise<TeamsPreview | null> {
+    const m = await this.#message(database, owner, view, plan, { today: localTime(new Date(), zone).today, timeZone: zone }, plan.channel !== null && (plan.whole ? 'whole' : true))
     return m && previewOf(m)
   }
 
@@ -80,7 +80,7 @@ export class Deliveries {
     const now = localTime(new Date(), zone), clock = { today: now.today, timeZone: zone }
     if (plan.channel !== null) {
       await this.#channels.url(database, plan.channel)
-      if (view !== null && !await this.#message(database, owner, view, plan, clock, true)) throw new UserError('這份報告還是空的，先放進數字、圖或清單。')
+      if (view !== null && !await this.#message(database, owner, view, plan, clock, plan.whole ? 'whole' : true)) throw new UserError('這份報告還是空的，先放進數字、圖或清單。')
     }
     if (plan.people.length) {
       const known = await this.#people(database, view)
@@ -93,10 +93,10 @@ export class Deliveries {
     }
     // 今天的時間已經過了就從下一次開始，不會一存就送出。
     await this.#db.query(
-      `insert into tabloom.deliveries (database_id, view_id, every, day, hour, span, detail, channel_id, people, zone, sent_on) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      `insert into tabloom.deliveries (database_id, view_id, every, day, hour, span, detail, channel_id, people, zone, sent_on, whole) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
        on conflict (database_id, view_id) do update set every = excluded.every, day = excluded.day, hour = excluded.hour, span = excluded.span, detail = excluded.detail,
-         channel_id = excluded.channel_id, people = excluded.people, zone = excluded.zone, sent_on = excluded.sent_on, error = null`,
-      [database, view, plan.every, plan.day, plan.hour, plan.span, plan.detail, plan.channel, plan.people, zone, lastDue(plan, now)])
+         channel_id = excluded.channel_id, people = excluded.people, zone = excluded.zone, sent_on = excluded.sent_on, whole = excluded.whole, error = null`,
+      [database, view, plan.every, plan.day, plan.hour, plan.span, plan.detail, plan.channel, plan.people, zone, lastDue(plan, now), plan.channel !== null && plan.whole === true])
   }
 
   async remove(database: string, view: string | null) {
@@ -152,7 +152,7 @@ export class Deliveries {
           const { cat } = await this.#open(r.database, r.owner, false), table = cat.tables.find((t) => t.views.some((v) => v.id === r.view))
           if (table) await stillForAll(this.#db, r.database, cat, tablesIn(table.name, table.views.find((v) => v.id === r.view)!.config.tiles))
         }
-        const m = await this.#message(r.database, r.owner, r.view, r, clock, true)
+        const m = await this.#message(r.database, r.owner, r.view, r, clock, r.whole && !r.keeper ? 'whole' : true)
         if (!m && r.view !== null) throw new UserError('報告裡沒有東西可以送。')
         if (m) await this.#sender.teams(await this.#channels.url(r.database, r.channel!), m, pauses)
         return !!m

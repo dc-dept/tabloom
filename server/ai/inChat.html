@@ -171,7 +171,7 @@ function timeline(v) {
     if (focus !== null) { const b = [...wrap.querySelectorAll('.bar')].find((x) => x.dataset.id === focus); focus = null; if (b) b.focus({ preventScroll: true }) }
     fit()
   }
-  note.textContent = can ? '拖橫條可以改日期，送出後再請你確認。' : ''
+  note.textContent = can ? '拖橫條可以改日期，按「送出修改」才算數。' : ''
   // 拖到一半時不重畫，不然手上的橫條會不見。
   again = () => { if (!held) paint() }
   draw(el('header', {}, el('h1', {}, v.table), el('p', { class: 'muted' }, v.summary)), el('div', { class: 'chart' }, names, wrap), foot)

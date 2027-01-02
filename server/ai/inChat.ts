@@ -5,7 +5,7 @@ import { getRows, listRows } from '../row/rows.ts'
 import { find, queryInput, queryTable, type Caller, type DataQuery, type Reader, type Tool } from './data.ts'
 
 // 顯示在對話裡的畫面（MCP Apps）：改之前與改之後、可以拖的甘特圖。對方的軟體說畫得出來，才會多給這些；其他的照舊給文字與連結。
-// 畫面只能看和提出修改，按「對」還是要到 tabloom：對話軟體代傳的，分不出是不是本人按的。
+// 畫面只能看和提出修改，走的是同一個 update_rows：沒開直接寫入的，按「對」要到 tabloom，因為對話軟體代傳的分不出是不是本人按的；本人開了的，一般的表照樣直接寫入、可以改回去。
 
 export const UI = 'io.modelcontextprotocol/ui'
 export const PAGE = { uri: 'ui://tabloom/in-chat', name: 'in-chat', title: 'tabloom', mimeType: 'text/html;profile=mcp-app' }
@@ -75,7 +75,7 @@ async function timelineFor(reader: Reader, q: TimelineInput, can: boolean) {
   const editable = can && table.can.update && start.kind === 'date' && !start.readonly && (!end || (end.kind === 'date' && !end.readonly)), undated = all.length - dated.length
   return { kind: 'timeline', table: table.name, start: start.name, ...(end && { end: end.name }), canEdit: editable, link: saved && !found.link.includes('?') ? `${found.link}/${encodeURIComponent(saved.id)}` : found.link,
     summary: `共 ${found.total} 件${bars.length < found.total ? `，畫出 ${bars.length} 件` : ''}${undated ? `，${undated} 件沒有日期` : ''}${found.total > all.length ? '，其他的到 tabloom 看' : ''}。`,
-    note: `他看得到圖，不必再把每一件列一次。${editable ? '他拖了橫條、按「送出修改」才算提出，還要到 tabloom 按「對」才會寫入。' : ''}`,
+    note: `他看得到圖，不必再把每一件列一次。${editable ? '他拖了橫條、按「送出修改」才算提出；之後畫面會寫是等他到 tabloom 按「對」，還是已經寫入（他自己開了直接寫入）。' : ''}`,
     rows: bars.map(({ under, fixed, ...b }) => ({ ...b, ...(under && { under }), ...(fixed && { fixed }) })) }
 }
 
