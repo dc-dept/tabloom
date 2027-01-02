@@ -370,6 +370,7 @@ const FREE: Record<string, string> = {
   '等人決定的，還原後再決定一次就好': 'advice integrations key_changes missing orders proposals reports requests',
   '做了什麼，不決定看得到什麼': 'access_events claim_ok made_tables people policy',
   '加回來時才用的舊限制；收回的那一刻會重新記': 'past_limits',
+  '只記哪些表看過了；少記的會當成新發現的，敏感欄位再收一次，只會變嚴': 'graded_tables',
   '頻道的網址只有送出時才用，送出的已經停了': 'channels',
   '帳號不給看的表與機密的欄位，以及步驟有沒有在用，由 access_now 另外帶著': 'views skills',
   '停下來的自動化，排著還沒送的一起清掉': 'hook_sends',

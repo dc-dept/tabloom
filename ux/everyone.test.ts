@@ -110,3 +110,24 @@ test('送到 Teams：預設只有全公司看得到的，管理者可以對這�
     } finally { await world.close() }
   }
 })
+
+test('直接在資料庫建的表：全公司照樣看得到，敏感的欄位先收起來，管理者在「要處理的」看得到等他決定', { timeout: 120_000 }, async () => {
+  for (const phone of [false, true]) {
+    const world = await newWorld()
+    try {
+      const { rows: [g] } = await world.pool.query<{ id: string }>(`insert into tabloom.groups (name, claim) values ('全公司', '*') returning id::text`)
+      await world.call('POST', '/groups', { group: g!.id, access: 'view' })
+      const { rows: [d] } = await world.pool.query<{ schema: string }>('select schema_name as schema from tabloom.databases')
+      await world.pool.query(`create table "${d!.schema}"."門禁名單" (id bigint generated always as identity primary key, "姓名" text, "身分證字號" text, "座位" text);
+        insert into "${d!.schema}"."門禁名單" ("姓名", "身分證字號", "座位") values ('王小明', 'A123456789', '3F-12')`)
+      const page = await world.open(browser, { phone }); page.setDefaultTimeout(6000)
+      const shot = async (name: string) => { if (process.env.UX_SHOT) await page.screenshot({ path: `${process.env.UX_SHOT}-${name}${phone ? '-phone' : ''}.png` }) }
+      await page.locator('[data-guide=todo]').click()
+      await page.getByText('「門禁名單」有 1 欄先收起來了，等你決定').waitFor()
+      await page.getByText('「身分證字號」看起來是敏感資料').waitFor()
+      await shot('outside-todo')
+      await page.locator('.see-card', { hasText: '門禁名單' }).getByRole('button', { name: '打開這張表' }).click()
+      await page.getByRole('heading', { name: '門禁名單' }).waitFor()
+    } finally { await world.close() }
+  }
+})

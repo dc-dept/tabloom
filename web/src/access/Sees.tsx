@@ -16,12 +16,17 @@ const day = (at: string) => new Date(at).toLocaleDateString('zh-TW', { month: 'n
 const teams = (list: string[]) => list.map((n) => `「${n}」`).join('、')
 
 /** 一件一件問，每一件按一下就好。 */
-export function SeesList({ db, tables }: { db: string; tables: Table[] }) {
-  const { asked, still } = useSees()
+export function SeesList({ db, tables, onOpen }: { db: string; tables: Table[]; onOpen?: (to: { table: string }) => void }) {
+  const { asked, still, covered = [] } = useSees()
   const [said, setSaid] = useState('')
-  if (!asked.length && !still.length && !said) return null
+  if (!asked.length && !still.length && !covered.length && !said) return null
   return (
-    <section aria-label="等你決定給不給看"><h2>等你決定給不給看{!asked.length && !still.length && <span className="hint"> 都處理完了</span>}</h2>
+    <section aria-label="等你決定給不給看"><h2>等你決定給不給看{!asked.length && !still.length && !covered.length && <span className="hint"> 都處理完了</span>}</h2>
+      {covered.map((c) => (
+        <Card key={c.table} error="" text={`「${c.table}」有 ${c.fields.length} 欄先收起來了，等你決定`} hint={`${teams(c.fields)}看起來是敏感資料，部門與全公司先看不到或只看到一部分；其他欄位照常公開。`}>
+          {onOpen && <div className="todo-acts"><button className="primary" onClick={() => onOpen({ table: c.table })}>打開這張表</button><span className="hint">在表名旁邊的選單按「誰看得到」</span></div>}
+        </Card>
+      ))}
       {asked.map((a) => <Asked key={`${a.user} ${a.table}`} db={db} item={a} table={tables.find((t) => t.name === a.table)} onDone={setSaid} />)}
       {still.map((s) => <Still key={`${s.user} ${s.table}`} item={s} onDone={setSaid} />)}
       {said && <p className="hint notice" role="status">{said}</p>}

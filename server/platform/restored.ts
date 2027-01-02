@@ -12,7 +12,8 @@ import type { Databases } from '../database/databases.ts'
 import { settle } from '../access/drafts.ts'
 import { sealAccounts } from '../access/sealing.ts'
 import { syncGates } from '../access/gates.ts'
-import { cover, coveredIn, coverNew } from '../access/grades.ts'
+import { cover, coveredIn, coverNew, know } from '../access/grades.ts'
+import { tableOids } from '../row/trash.ts'
 import { applyLimit } from '../access/limits.ts'
 import { attempt } from '../access/past.ts'
 import { because } from '../access/trail.ts'
@@ -493,7 +494,9 @@ export class Restored {
       await this.#change(id, async (tx, cat) => {
         const table = cat.table(item)
         await databases.setStage(tx, cat, [item], null)
-        await coverNew(tx, await Catalog.load(tx, cat.schema, cat.meta), (to) => databases.memberOf(id, to), item, table.fields.map((f) => f.name))
+        const now = await Catalog.load(tx, cat.schema, cat.meta)
+        await coverNew(tx, now, (to) => databases.memberOf(id, to), item, table.fields.map((f) => f.name))
+        await know(cat.meta.db, id, [...(await tableOids(tx, now, [now.table(item)])).values()])
       })
       return void await databases.sync({ database: id })
     }

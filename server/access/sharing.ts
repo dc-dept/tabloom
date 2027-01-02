@@ -195,6 +195,24 @@ export const createSharing = ({ pool, databases, metaOf, load, mentionsUnseen, h
     await databases.connect(db, me)
     const { owner, tables } = await decides(req), none: Sees = { asked: [], still: [], mine: [] }
     const list = (await waiting(db)).filter((w) => w.user === me || ((owner || tables!.size) && w.value.state === 'waiting')), moved = !owner && tables!.size > 0 && await anyMoved(pool, db)
+    // 系統先收起來、還沒有人決定過的欄位（後來才加的、直接在資料庫建的表）：告訴能決定的人，不然沒有人知道。
+    if (owner || tables!.size) {
+      // 能決定的人打開時也看一次有沒有直接在資料庫建的新表，不必等群組的人先連進來。
+      if ((await pool.query(`select from tabloom.shares where database_id = $1 and access = 'view' limit 1`, [db])).rowCount) await databases.notice(db)
+      const { rows: closed } = await pool.query<{ table: string; fields: string[] }>(
+        `select t.key as table, array_agg(distinct c.key order by c.key) as fields from tabloom.shares s, jsonb_each(s.limits) t, jsonb_each(case when jsonb_typeof(t.value -> 'columns') = 'object' then t.value -> 'columns' else '{}' end) c
+          where s.database_id = $1 and s.access = 'view' group by 1 order by 1`, [db])
+      const mine = closed.filter((c) => owner || tables!.has(c.table))
+      if (mine.length) {
+        const all = await whole(db), known = all.cat.tables.filter((t) => !t.draft && mine.some((c) => c.table === t.name)), oids = await tableOids(all.pool, all.cat, known)
+        const { rows: done } = await pool.query<{ oid: string; field: string }>('select table_oid::text as oid, field_name as field from tabloom.graded where database_id = $1', [db])
+        const covered = known.flatMap((t) => {
+          const fields = mine.find((c) => c.table === t.name)!.fields.filter((f) => t.fields.some((x) => x.name === f) && !done.some((d) => d.oid === String(oids.get(t.name)) && d.field === f))
+          return fields.length ? [{ table: t.name, fields }] : []
+        })
+        if (covered.length) none.covered = covered
+      }
+    }
     if (!list.length && !moved) return none
     if (list.length) {
       const all = await whole(db), oids = new Map([...await tableOids(all.pool, all.cat, all.cat.tables)].map(([name, oid]) => [String(oid), name])), keepers = await tableKeepers(pool, db)
