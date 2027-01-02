@@ -14,6 +14,7 @@ import { decidingColumns } from '../access/deciding.ts'
 import { isPgError, NEEDS_YES, SHELVED, UserError } from '../errors.ts'
 import { covered } from '../access/masks.ts'
 import { Params } from './params.ts'
+import { full, half } from '../../shared/row/width.ts'
 import { checkCircle } from './circle.ts'
 
 export { Params }
@@ -21,12 +22,25 @@ export { Params }
 // SQL 只由系統目錄查到的名稱（加引號）和固定片段組成，使用者的值一律走參數。
 export const likePattern = (s: string) => `%${s.replace(/[\\%_]/g, '\\$&')}%`
 
-/** 文字裡有沒有這段字，不分大小寫。資料多時 ilike 很慢；中文與數字沒有大小寫，英文字母用 C 的規則轉成小寫就好。 */
-export function hasText(sql: string, value: string, params: Params) {
+/** 把內容裡的全形換成半形，只換這次要找的字。字少時一個一個換比較快（百萬筆實測，四個字以內）。 */
+function halfSql(sql: string, chars: string[], params: Params) {
+  const pairs = [...new Set(chars.flatMap((c) => [c.toLowerCase(), c.toUpperCase()]))].flatMap((c) => full(c) === null ? [] : [[full(c)!, c]] as const)
+  if (!pairs.length) return sql
+  if (pairs.length <= 4) return pairs.reduce((s, [from, to]) => `replace(${s}, ${params.add(from)}, ${params.add(to)})`, `(${sql}) collate "C"`)
+  return `translate(${sql}, ${params.add(pairs.map(([from]) => from).join(''))}, ${params.add(pairs.map(([, to]) => to).join(''))})`
+}
+
+/**
+ * 文字裡有沒有這段字，不分大小寫、全形半形。資料多時 ilike 很慢；中文與數字沒有大小寫，英文字母用 C 的規則轉成小寫就好。
+ * exact 時分全形半形：限制誰看得到的條件用這種，存好的權限才不會因為比對變寬而多看到資料。
+ */
+export function hasText(sql: string, value: string, params: Params, exact = false) {
+  if (!exact) { value = half(value); sql = halfSql(sql, [...value], params) }
   const cased = [...value].filter((c) => c.toLowerCase() !== c.toUpperCase())
   if (!cased.length) return `(${sql}) collate "C" like ${params.add(likePattern(value))}`
   if (cased.every((c) => /[a-z]/i.test(c))) return `lower((${sql}) collate "C") like ${params.add(likePattern(value.toLowerCase()))}`
-  return `(${sql}) ilike ${params.add(likePattern(value))}`
+  // 上面換全形時用了 C 的規則，它不認得 é 這類字的大小寫。
+  return `(${sql}) collate "default" ilike ${params.add(likePattern(value))}`
 }
 
 /** 代表名稱以外的代號，例如料號、工號。 */
@@ -202,16 +216,18 @@ export function textMatches(cat: Catalog, table: Table, f: Field, row: string, t
 }
 
 /** 搜尋的一段字在不在這個欄位；null 表示不可能在。 */
-export function searchSql(cat: Catalog, table: Table, f: Field, typed: string, params: Params, row = 'r') {
+export function searchSql(cat: Catalog, table: Table, f: Field, said: string, params: Params, row = 'r') {
+  const typed = half(said)
   // 畫面上的日期寫成 2026/11/04，資料庫裡是 2026-11-04；2026/1 也要找得到一月。
   const term = f.kind === 'date' || f.kind === 'datetime' ? typed.replace(/^(\d{4})[/-](\d{1,2})([/-]\d{1,2})?$/, (_, y: string, m: string, d?: string) => `${y}-${m.padStart(2, '0')}${d ? `-${d.slice(1).padStart(2, '0')}` : ''}`).replaceAll('/', '-') : typed
   if (f.kind === 'image') return null
   if (['number', 'date', 'datetime'].includes(f.kind) && !NUMERIC.test(term)) return null
-  return textMatches(cat, table, f, row, (sql) => hasText(sql, term, params))
+  // 數字與日期欄位裡不會有全形。
+  return textMatches(cat, table, f, row, (sql) => hasText(sql, term, params, ['number', 'date', 'datetime'].includes(f.kind)))
 }
 
 /** 誰在看、他的今天是哪一天。 */
-export interface Viewer { email: string; clock?: Clock }
+export interface Viewer { email: string; clock?: Clock; /** 「包含」分全形半形，見 hasText。 */ exact?: true }
 
 /** row 是這筆資料在 SQL 裡的名稱。 */
 export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params, viewer: Viewer, row = 'r'): string | null {
@@ -275,8 +291,8 @@ export function compareSql(f: Pick<Field, 'kind'>, col: string, filter: Filter, 
   }
 
   switch (filter.op) {
-    case 'contains': return matches((sql) => hasText(sql, value, params))
-    case 'notContains': return `not coalesce(${matches((sql) => hasText(sql, value, params))}, false)`
+    case 'contains': return matches((sql) => hasText(sql, value, params, viewer.exact))
+    case 'notContains': return `not coalesce(${matches((sql) => hasText(sql, value, params, viewer.exact))}, false)`
     case 'is': return f.kind === 'link' ? matches((sql) => `${sql} = ${param()}`) : `${typedCol} = ${param()}`
     case 'oneOf': {
       const listed = () => `any(regexp_split_to_array(${params.add(value.trim())}::text, '\\s*、\\s*'))`

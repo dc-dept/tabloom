@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { dateText, matches, numberText } from '../shared/row/look.ts'
+import { findsAny } from '../shared/row/width.ts'
 import { OPS, opNeedsValue, ANNUALS, PERIODS, periodRange, type ChartData, type Database, type DatabaseContents, type Field, type Filter, type RowPage } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
@@ -44,7 +45,7 @@ beforeAll(async () => {
     { 品名: 'Pen', 狀態: '完', 標籤: '急', 金額: 100, 交期: '2026-12-27', 時間: at('2026-12-27T23:59:59'), 結案: true, 負責人: 'owner@example.com', 客戶: a, 參與: `${a}\n${b}` },
     { 品名: 'pencil', 狀態: '新', 標籤: '急\n不急', 金額: 0.25, 交期: '2026-12-28', 時間: at('2026-12-28T00:00:00'), 結案: false, 客戶: b },
     { 品名: '100', 狀態: '做', 標籤: '不急', 金額: -5, 交期: '2027-01-04', 時間: at('2027-01-04T23:59:00'), 參與: b },
-    { 品名: '', 狀態: '新', 金額: 9, 交期: '2026-10-01', 時間: at('2027-01-05T00:00:00'), 客戶: a },
+    { 品名: 'Ｐｅｎ １００', 狀態: '新', 金額: 9, 交期: '2026-10-01', 時間: at('2027-01-05T00:00:00'), 客戶: a },
     {},
   ]) await ok('POST', '/tables/訂單/rows', { values })
 })
@@ -55,7 +56,7 @@ test('上色的條件和伺服器的篩選結果相同', async () => {
   const query = (filters: Filter[]) => ok<RowPage>('POST', '/tables/訂單/query', { match: 'all', filters, sorts: [], search: '', limit: 100, offset: 0, clock })
   const { rows } = await query([])
   const tries: Partial<Record<Field['kind'], string[]>> = {
-    text: ['pen', 'Pen', '100'], select: ['新', '新、完'], multi: ['急'], number: ['9', '0.25', '-5'], date: ['2026-12-28', '7'], datetime: [new Date('2026-12-28T00:00:00').toISOString(), '7'],
+    text: ['pen', 'Pen', '100', 'ｐＥn', '１００'], select: ['新', '新、完'], multi: ['急'], number: ['9', '0.25', '-5'], date: ['2026-12-28', '7'], datetime: [new Date('2026-12-28T00:00:00').toISOString(), '7'],
     person: ['owner@example.com'], link: ['ac', 'Acme'], links: ['acme', 'Acme、acme'],
   }
   // 照畫面上的寫法搜尋日期也找得到。
@@ -258,4 +259,11 @@ test('條件和同一筆的另一欄比：篩選與上色相同，欄位改名�
   await app.inject({ method: 'DELETE', url: encodeURI(`${base}/tables/耗材/fields/最低`), headers: { host: 'localhost:3000', cookie } })
   expect(await saved()).toEqual([[], []])
   expect((await table('耗材')).views.find((v) => v.id === id)!.config.remind).toBeUndefined()
+})
+
+test('標出找到的字時，不分大小寫、全形半形，符號照原樣找', () => {
+  const marked = (text: string, ...terms: string[]) => text.split(findsAny(terms)).filter((_, i) => i % 2)
+  expect(marked('Ａ４ 紙與 a4 紙', 'A4', '紙')).toEqual(['Ａ４', '紙', 'a4', '紙'])
+  expect(marked('1.5（盒）[x]', '1.5', '(', '[')).toEqual(['1.5', '（', '['])
+  expect(marked('105', '1.5')).toEqual([])
 })

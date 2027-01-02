@@ -11,27 +11,31 @@ afterAll(async () => { vi.useRealTimers(); await bank?.close() })
 const cautions = (r: { sources: { cautions: string[] }[] }) => r.sources[0]!.cautions
 const ask = async (field: string, op: string, value: string, more: object[] = [], rest: object = {}) => cautions(await bank.tool('query_table', { table: '領用', filters: [{ field, op, value }, ...more], limit: 1, ...rest })).filter((c) => c.includes('只差全形'))
 
-test('全形的沒有算進去時說出是哪一種、幾筆；一起查了就不再說', async () => {
-  expect(await ask('品名', 'contains', 'A4')).toEqual([expect.stringMatching(/「Ａ４紙」9 筆.*沒有算進去.*oneOf/)])
-  expect(await ask('品名', 'contains', 'Ａ４')).toEqual([expect.stringMatching(/「A4紙」\d+ 筆/)])
+test('「包含」不分全形半形；少了空格的沒有算進去時說出是哪一種、幾筆', async () => {
+  const count = async (value: string) => (await bank.tool('query_table', { table: '領用', filters: [{ field: '品名', op: 'contains', value }], limit: 1 }) as { total: number }).total
+  expect(await count('A4')).toBe(20)
+  expect(await count('ａ４')).toBe(20)
+  expect(await ask('品名', 'contains', 'A4')).toEqual([])
+  expect(await ask('品名', 'contains', 'A4紙')).toEqual([expect.stringMatching(/「A4 紙」\d+ 筆.*沒有算進去.*oneOf/)])
   expect(await ask('品名', 'is', 'A4紙')).toEqual([expect.stringMatching(/「(Ａ４紙|A4 紙)」\d+ 筆.*「(Ａ４紙|A4 紙)」\d+ 筆/)])
   expect(await ask('品名', 'oneOf', 'A4紙、A4 紙、Ａ４紙')).toEqual([])
   expect(await ask('品名', 'contains', '電池')).toEqual([])
 })
 
 test('排除的也一樣；別的條件不符合的不算', async () => {
-  expect(await ask('品名', 'notContains', 'A4')).toEqual([expect.stringMatching(/「Ａ４紙」9 筆.*沒有排除到/)])
-  expect(await ask('品名', 'contains', 'A4', [{ field: '日期', op: 'lt', value: '2020-01-01' }])).toEqual([])
-  expect(await ask('品名', 'notContains', 'A4', [{ field: '品名', op: 'notContains', value: 'Ａ４' }])).toEqual([])
+  expect(await ask('品名', 'notContains', 'A4')).toEqual([])
+  expect(await ask('品名', 'notContains', 'A4紙')).toEqual([expect.stringMatching(/「A4 紙」\d+ 筆.*沒有排除到/)])
+  expect(await ask('品名', 'contains', 'A4紙', [{ field: '日期', op: 'lt', value: '2020-01-01' }])).toEqual([])
+  expect(await ask('品名', 'notContains', 'A4紙', [{ field: '品名', op: 'notContains', value: 'A4 紙' }])).toEqual([])
 })
 
 test('核對回答時也要說', async () => {
-  const r = await bank.tool('check_answer', { question: 'A4 紙領過幾次？', answer: 'A4 紙領過 11 次。', numbers: [{ text: '11 次', table: '領用', filters: [{ field: '品名', op: 'contains', value: 'A4' }], op: 'count' }] })
-  expect(r.mustSay).toEqual(expect.arrayContaining([expect.stringContaining('「Ａ４紙」9 筆')]))
+  const r = await bank.tool('check_answer', { question: 'A4紙領過幾次？', answer: 'A4紙領過 13 次。', numbers: [{ text: '13 次', table: '領用', filters: [{ field: '品名', op: 'contains', value: 'A4紙' }], op: 'count' }] })
+  expect(r.mustSay).toEqual(expect.arrayContaining([expect.stringMatching(/「A4 紙」\d+ 筆/)]))
 })
 
 test('數量寫成「5包」的文字也能加；單位不同或沒寫的不能加在一起', async () => {
-  const { rows } = await bank.tool('query_table', { table: '領用', filters: [{ field: '品名', op: 'contains', value: 'Ａ４' }] }) as { rows: { id: string; values: Record<string, string> }[] }
+  const { rows } = await bank.tool('query_table', { table: '領用', filters: [{ field: '品名', op: 'contains', value: 'A4' }, { field: '品名', op: 'is', value: 'Ａ４紙' }] }) as { rows: { id: string; values: Record<string, string> }[] }
   const like = (shape: RegExp) => rows.filter((r) => shape.test(r.values['數量']!)), sum = (rows: { id: string; values: Record<string, string> }[], n: number) => bank.tool('check_answer', {
     question: '一共幾包？', answer: `${rows.map((r, i) => `第${'一二三四'[i]}筆 ${r.values['數量']}`).join('，')}，合計 ${n} 包。`,
     numbers: [...rows.map((r) => ({ text: r.values['數量'], table: '領用', id: r.id, field: '數量' })), { text: `合計 ${n} 包`, calc: 'sum', of: rows.map((_, i) => i + 1) }] })

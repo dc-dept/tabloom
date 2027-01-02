@@ -3,6 +3,7 @@
 改這個功能前先看。寫的是從程式看不出來的事：為什麼這樣做、哪裡容易弄錯。
 
 - 庫存的剩餘量（`names.ts` 的 `stockOf`）：分兩種寫法。一欄有正有負的，登記時要選進貨或領用；進貨、領用各一欄再相減的，照填就好，剩多少看相減的那一欄。
+- 搜尋與「包含」不分大小寫、全形半形（`rows.ts` 的 `hasText`、`shared/row/width.ts`），畫面上色與標出找到的字也一樣；「是」要一字不差。**限制誰看得到哪幾筆的條件分全形半形**（`exact`）：改比對方式不能讓人多看到資料。只換這次要找的字，百萬筆的表每個文字欄約多 0.1 到 0.3 秒，只有中文的不變慢。
 - 圖片（`shared/row/pictures.ts`、`server/row/pictures.ts`、`web/src/row/pictures.tsx`）：格子裡只存代號 `tabloom:image/<SHA-256>` 或網址（原圖加小圖一起算），PostgreSQL 裡是一般的 `text`；圖檔放在設定資料庫的 `tabloom.images`，不在使用者的資料庫裡加東西。代號不是鑰匙：每次打開都由 `server/access/seen.ts` 用讀取者自己的連線確認，他現在看得到的某一格（或修改紀錄）真的放著它才給，看不到和不存在的回答一樣。寫進來的代號也要是他現在看得到的、自己上傳過的（`tabloom.uploads`），或那一筆以前放過的，不然記得代號的人自己寫進一格就又打得開（`checkRefs`，在 `app.ts` 的 preHandler 與 `personal`；文字欄換成圖片時整欄再查一次（`checkColumn`），因為文字可能是伺服器接出來的；紀錄（`held`）與最近刪除（`refs`）記著當時是不是圖片或附件欄位，不是的就打不開、放不回來；新的寫入方式若不走 `/api/databases/:db/…`，要自己呼叫）。畫圖或列附件的新畫面，用 `<At table row>` 包起來說明在哪一筆，畫舊內容時加 `past`，不然換掉的打不開。瀏覽器只在這一頁記著小圖一分鐘。復原、回看與複製都不用另外處理。讀圖一律用 `Photo` 或 `Thumb`（平台上登入靠標頭，`<img src>` 帶不過去）。顯示一格的新畫面，記得代號要畫成圖，寫成文字時用 `withoutRefs`。
 - 附件（`shared/row/files.ts`、`server/row/files.ts`、`web/src/row/attachments.tsx`）：做法和圖片一樣，一行一個 `tabloom:file/<SHA-256>/<檔名>`，檔案放在 `tabloom.files`。檔案可能是網頁或帶著程式，所以一律用不明格式、只能存檔的方式送出，不要改成在瀏覽器裡直接打開。搜尋、篩選與下載用的是 `textExpr` 取出的檔名。
 - 修改紀錄（`server/row/history.ts`）：每筆資料一年內的修改，加密保存，用讀取者的權限過濾。編號可能先後給兩筆資料用：新增、改編號、復原時，以前那一筆的紀錄移到負的 `table_oid`，讀取時再用 `#starts` 只取現在這一筆開始之後的；新增讀取紀錄的地方也要這樣做。測試在 `test/reuse.test.ts`。

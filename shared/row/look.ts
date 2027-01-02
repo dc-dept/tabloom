@@ -1,4 +1,5 @@
 import type { Field, Filter, Look, Mark, Row } from '../types.ts'
+import { half } from './width.ts'
 import { annualMonth, markFilters, periodRange, splitMulti } from '../types.ts'
 
 /** 誰在看、他的今天是哪一天。 */
@@ -49,7 +50,7 @@ export function matches(f: Field, row: Row, { op, value: fixed = '', than }: Fil
       return (at !== null && at >= from && at < to) === (op === 'during')
     }
     case 'contains': case 'notContains': {
-      const has = f.kind === 'multi' ? splitMulti(v).includes(value) : (text ?? '').toLowerCase().includes(value.toLowerCase())
+      const has = f.kind === 'multi' ? splitMulti(v).includes(value) : half(text ?? '').toLowerCase().includes(half(value).toLowerCase())
       return has === (op === 'contains')
     }
     case 'oneOf': return text !== null && value.trim().split(/\s*、\s*/).includes(text)

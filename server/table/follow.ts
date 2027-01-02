@@ -73,14 +73,14 @@ async function sortOut(db: Db, cat: Catalog, table: Table, name: string, moved: 
   return { renames, merges }
 }
 
-/** 條件用名稱比對時，這個名稱符不符合；要和 rows.ts 的 filterSql 一樣。 */
+/** 條件用名稱比對時，這個名稱符不符合；要和 limits.ts 的 conditionOf 一樣。 */
 function nameFits({ op, value = '' }: Filter, name: string, params: Params) {
   switch (op) {
     case 'is': return `coalesce(${name} = ${params.add(value)}, false)`
     case 'isNot': return `not coalesce(${name} = ${params.add(value)}, false)`
     case 'oneOf': return `coalesce(${name} = any(regexp_split_to_array(${params.add(value.trim())}::text, '\\s*、\\s*')), false)`
-    case 'contains': return `coalesce(${hasText(name, value, params)}, false)`
-    case 'notContains': return `not coalesce(${hasText(name, value, params)}, false)`
+    case 'contains': return `coalesce(${hasText(name, value, params, true)}, false)`
+    case 'notContains': return `not coalesce(${hasText(name, value, params, true)}, false)`
     default: return 'true'
   }
 }
