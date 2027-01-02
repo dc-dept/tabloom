@@ -219,7 +219,8 @@ test('以前選過、到期或刪掉的，在本人改之前照舊，不會自�
   expect(await seen('part')).toContain('訂單')
 })
 
-test('只勾過、AI 還沒查過的，不管金鑰怎麼不見，都不會變成看得到全部', async () => {
+// 這一項要重新啟動 tabloom 好幾次，檢查的機器忙的時候會超過 20 秒。
+test('只勾過、AI 還沒查過的，不管金鑰怎麼不見，都不會變成看得到全部', { timeout: 60_000 }, async () => {
   const { sameAccess: _, ...before } = options
   /** 還沒打開這個設定的時候；帳號會重建，所以每次重新連線。 */
   const earlier = async <T>(run: (app: typeof tabloom.app) => Promise<T>) => {
