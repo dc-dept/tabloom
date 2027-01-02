@@ -119,6 +119,7 @@ export function MeasureDialog({ tables, item, scope, onClose, onDone }: { tables
   return (
     <Dialog wide title={item ? `改「${item.name}」的算法` : '新增算法'} onClose={onClose}>
       <form className="measure-form" onSubmit={(e) => { e.preventDefault(); run() }}>
+        <Hint>只算這個資料庫裡的資料，不是公司的正式數字。</Hint>
         {!item && <label>這個數字叫什麼<input autoFocus maxLength={60} value={name} placeholder="例如：準時完成率" onChange={(e) => setName(e.target.value)} /></label>}
         <PieceInputs label="怎麼算" tables={usable} piece={recipe.first} onChange={(first) => { setRecipe({ ...recipe, first }); const days = first.with?.op === 'since'; if (days !== (recipe.first.with?.op === 'since')) setUnit(days && !unit ? '天' : !days && unit === '天' ? '' : unit) }} />
         <label className="measure-then">還要再算一步嗎<select aria-label="再怎麼算" value={recipe.percent ? 'share' : then?.op ?? ''} onChange={(e) => second(e.target.value)}><option value="">不用再算</option><option value="share">算占百分之幾</option><option value="minus">減掉另一個數字</option><option value="over">除以另一個數字</option></select></label>

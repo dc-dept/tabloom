@@ -311,6 +311,17 @@ test('群組收起來的欄位只補回、不問；其他範圍勾了恢復，�
   await pool.query(`update tabloom.shares set limits = limits - '報名'`)
   await restore(limit({ columns }))
   expect([await said(), await look('dan')]).toEqual([[], ['dan', 'eve']])
+
+  // 備份那時只能看的群組看得到整張，之後改回草稿：恢復成正式時不經過畫面，敏感的欄位照樣先收。
+  const { groups } = await ok<Members>('GET', at('members')), share = String(groups[0]!.id)
+  await ok('PATCH', at('groups', share), { access: 'view' })
+  await ok('PUT', at('members', `group:${share}`, 'limits', '報名'), { match: 'all', filters: [] })
+  expect(await look('dan')).toEqual(['dan+', 'eve+'])
+  await restore((now) => { now.drafts.push({ database_id: Number(db), table_name: '報名', user_id: Number(ids.owner), guests: [], keys: [] }) })
+  expect([await said(), (await sees('dan') as string[]).includes('報名')]).toEqual([['draft 報名'], false])
+  await giveAll()
+  expect(await look('dan')).toEqual(['dan', 'eve'])
+  await ok('PATCH', at('groups', share), { access: 'edit' })
 })
 
 test('重要的表、代理人與換過的負責人照還原前的', async () => {

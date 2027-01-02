@@ -81,8 +81,11 @@ interface Aside { database: string; who: string; /** 哪一次離開記下的。
 /** 調部門之後，個別開的權限先留幾天等負責人確認；沒有人確認就停（使用者決定，2026-12-31）。 */
 export const GRACE = 14
 export const OVERDUE = `now() - interval '${GRACE} days'`
+/** 這個群組有哪張表是每個人只看自己的：同一個帳號，每個人看到的不一樣。 */
+export const EACH = (s: string) => `coalesce(jsonb_path_exists(${s}.limits, '$.*.filters[*] ? (@.op == "isMe")'), false)`
+
 /**
- * 每個人照哪一個群組的分享；$3 是正要停止的那一個。同時在兩個群組時照比較嚴的：只能看的先於能改的，整張看不到的表多的先，再來是有限制的表多的，
+ * 每個人照哪一個群組的分享；$3 是正要停止的那一個。同時在兩個群組時照比較嚴的：只能看的先於能改的，再來是有「每個人只看自己的」的（不然他會看到別人的那幾筆），整張看不到的表多的先，再來是有限制的表多的，
  * 所以擋住一個部門時，另外也在別的部門的人一樣擋得住（擋下優先，2027-01-01）。要讓某一位多看一點，個別邀請他。
  * 「全公司」排最後：它是大家的底線，另外在別的群組時照那個群組。
  */
@@ -90,16 +93,13 @@ export const BEST = `best as (select distinct on (s.database_id, p.user_id) s.da
     from tabloom.shares s join tabloom.group_people p on p.group_id = s.group_id join tabloom.databases d on d.id = s.database_id
    where ($1::bigint is null or s.database_id = $1) and ($2::bigint is null or p.user_id = $2) and ($3::bigint is null or s.id <> $3) and d.owner_id <> p.user_id
      and not exists (select from tabloom.blocked b where b.database_id = s.database_id and b.user_id = p.user_id)
-   order by s.database_id, p.user_id, exists (select from tabloom.groups g where g.id = s.group_id and g.claim = '*'), s.access = 'edit', (select count(*) from jsonb_each(s.limits) t where t.value ->> 'hidden' = 'true') desc, (select count(*) from jsonb_object_keys(s.limits)) desc, s.id)`
+   order by s.database_id, p.user_id, exists (select from tabloom.groups g where g.id = s.group_id and g.claim = '*'), s.access = 'edit', ${EACH('s')} desc, (select count(*) from jsonb_each(s.limits) t where t.value ->> 'hidden' = 'true') desc, (select count(*) from jsonb_object_keys(s.limits)) desc, s.id)`
 
 /** 人離開或不能再改時，他負責的表會跟著從 managers 消失。先留在 checks，才知道要請管理者找誰接手；g 是 managers。 */
 const keepDuties = (where: string) => `insert into tabloom.checks (database_id, table_name, every, user_id) select g.database_id, g.table_name, ${NEVER}, g.user_id from tabloom.managers g where ${where}
   on conflict (database_id, table_name) do update set user_id = excluded.user_id where checks.user_id is null returning 1`
 
 interface MemberRow extends Omit<Database, 'owner'> { owner: boolean; password_encrypted: Buffer | null; /** 透過群組進來的，用群組的帳號。 */ grouped: boolean; /** 群組設了「每個人只看自己的」：這個人是誰。 */ me: string | null }
-
-/** 這個群組有哪張表是每個人只看自己的：同一個帳號，每個人看到的不一樣。 */
-export const EACH = (s: string) => `coalesce(jsonb_path_exists(${s}.limits, '$.*.filters[*] ? (@.op == "isMe")'), false)`
 
 // 人員異動或期限到了，下一個請求就要擋下，所以每次都重新判斷，不靠事後的清理。
 const FROM = `
@@ -1501,11 +1501,26 @@ export class Databases {
   setShare(id: string, ownerId: string, shareId: string, access: 'view' | 'edit') { return this.#inLine(id, () => this.#setShare(id, ownerId, shareId, access)) }
   async #setShare(id: string, ownerId: string, shareId: string, access: 'view' | 'edit'): Promise<{ unshared: string[] }> {
     await this.#owned(id, ownerId)
-    const { username, claim } = await this.#share(id, shareId)
+    const { username, claim, access: was } = await this.#share(id, shareId)
     if (isEveryone({ claim }) && access !== 'view') throw new UserError(VIEW_ONLY)
     const { pool, schema } = await this.#admin(id, ownerId)
     const unshared = await this.#changeAccess(id, pool, schema, { username, user: GROUP + shareId }, access)
     await this.#db.query('update tabloom.shares set access = $2 where id = $1', [shareId, access])
+    // 從能改變成只能看：他們不再是一起填資料的人，沒有人決定過的敏感欄位和分享給只能看的群組時一樣先收起來。
+    if (was !== 'view' && access === 'view') {
+      const member = await this.memberOf(id, GROUP + shareId)
+      await transaction(this.#db, (settings) => transaction(pool, async (tx) => {
+        const meta = new Meta(settings, id, ownerId), cat = await Catalog.load(tx, schema, meta, null, true)
+        for (const [table, columns] of (await coveredIn(settings, tx, cat, id, true)).found) {
+          const next = cover((await meta.savedLimits(table)).find((l) => l.user === member.user)?.limit, columns)
+          if (!next) continue
+          await meta.saveLimit(table, member.user, next)
+          await applyLimit(tx, cat, cat.table(table), next, member)
+        }
+        await syncGates(tx, settings, id, schema)
+      }))
+      await this.sync({ database: id })
+    }
     await this.#handBack(this.#db, id)
     return { unshared }
   }

@@ -12,6 +12,7 @@ import type { DatabaseParams, DbRequest } from '../formats.ts'
 import { tableOid, tableOids } from '../row/trash.ts'
 import { Catalog } from '../table/catalog.ts'
 import { GROUP } from '../table/meta.ts'
+import { cover, coveredIn } from './grades.ts'
 import { unheard } from '../table/similar.ts'
 import { notForAll, reachedFrom } from './everyone.ts'
 import { syncGates, tableKeepers } from './gates.ts'
@@ -104,7 +105,14 @@ export const createSharing = ({ pool, databases, metaOf, load, mentionsUnseen, h
         const keeper = by && (await tableKeepers(settings, db)).get(name)
         if (by && (keeper?.oid !== oid || keeper.user !== req.me!.id)) throw new UserError(NOT_YOURS, 403)
         const was = (await cat.meta.savedLimits(name)).find((l) => l.user === to)?.limit
-        const next = by ? within(by.table, table, limit, was) : limit
+        let next = by ? within(by.table, table, limit, was) : limit
+        // 整個群組從看不到變成看得到（同意申請，或直接開放）：和分享的那一下一樣，負責人決定收起來的欄位照收；
+        // 只能看的群組，還沒有人決定過的敏感欄位也先收。之後要打開，在「誰看得到」決定。
+        if (to.startsWith(GROUP) && was?.hidden && !next.hidden) {
+          const { rows: [share] } = await settings.query<{ access: string }>('select access from tabloom.shares where id = $1 and database_id = $2', [to.slice(GROUP.length), db])
+          const columns = (await coveredIn(settings, tx, cat, db, share?.access === 'view')).found.get(name)
+          if (columns) next = cover(next, columns) ?? next
+        }
         await cat.meta.saveLimit(name, to, next)
         await applyLimit(tx, cat, table, next, member)
         // 只看得到一部分的人不能再同意別人的修改。
