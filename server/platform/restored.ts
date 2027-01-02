@@ -496,7 +496,7 @@ export class Restored {
         await databases.setStage(tx, cat, [item], null)
         const now = await Catalog.load(tx, cat.schema, cat.meta)
         await coverNew(tx, now, (to) => databases.memberOf(id, to), item, table.fields.map((f) => f.name))
-        await know(cat.meta.db, id, [...(await tableOids(tx, now, [now.table(item)])).values()])
+        await know(cat.meta.db, tx, id, [...(await tableOids(tx, now, [now.table(item)])).values()])
       })
       return void await databases.sync({ database: id })
     }

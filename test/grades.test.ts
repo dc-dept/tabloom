@@ -364,3 +364,44 @@ test('不經 tabloom、直接在資料庫建的表：照樣公開，但看起來
   expect(await seen('另一張')).toContain('備註')
   expect(await seen('外面建的')).toContain('身分證字號')
 })
+
+test('表用 SQL 刪掉再用同名重建：看不到、只看幾筆、收起來的欄位都還在，個別邀請與群組都一樣', async () => {
+  await group('總務部', 'cat')
+  const to = `group:${(await pool.query('select id from tabloom.shares')).rows[0].id}`
+  const make = (name: string) => pool.query(`drop table if exists ${SCHEMA}."${name}" cascade; create table ${SCHEMA}."${name}" (id bigint generated always as identity primary key, "項目" text, "部門" text, "備註" text);
+    insert into ${SCHEMA}."${name}" ("項目", "部門", "備註") values ('甲', '業務', '一'), ('乙', '研發', '二')`)
+  const rows = async (name: string, by: string) => { const r = await send('POST', url('tables', name, 'query'), { match: 'all', filters: [], sorts: [], search: '', limit: 50, offset: 0 }, who[by]); return r.status === 200 ? r.body.rows.map((x: { values: Record<string, unknown> }) => x.values) : r.status }
+  for (const name of ['整張', '幾筆', '欄位']) await make(name)
+  for (const who_ of [ids.ben!, to]) {
+    await ok('PUT', url('members', who_, 'limits', '整張'), { match: 'all', filters: [], hidden: true })
+    await ok('PUT', url('members', who_, 'limits', '幾筆'), { match: 'all', filters: [{ field: '部門', op: 'is', value: '業務' }] })
+    await ok('PUT', url('members', who_, 'limits', '欄位'), { match: 'all', filters: [], columns: { 備註: 'hide' } })
+  }
+  const check = async () => {
+    for (const by of ['ben', 'cat']) {
+      expect([by, await rows('整張', by)]).toEqual([by, 404])
+      expect([by, (await rows('幾筆', by)).map((v: { 項目: string }) => v.項目)]).toEqual([by, ['甲']])
+      expect([by, Object.keys((await rows('欄位', by))[0])]).toEqual([by, expect.not.arrayContaining(['備註'])])
+      expect((await rows('欄位', by)).length).toBe(2)
+    }
+  }
+  await check()
+  // 排程每晚整張換新：刪掉再用同名重建。
+  for (const name of ['整張', '幾筆', '欄位']) await make(name)
+  await check()
+})
+
+test('用 SQL 在看過的表加欄位：看起來敏感的在群組的人看到之前先收起來，其他的照常', async () => {
+  await group('總務部', 'cat')
+  const seen = async () => (await ok<DatabaseContents>('GET', url('tables'), undefined, who.cat)).tables.find((t) => t.name === T)!.fields.map((f) => f.name)
+  await ok('PUT', url('tables', T, 'grades'), { levels: { 客戶名稱: 'open', 電話: 'open', 身分證字號: 'open' } }, who.amy)
+  expect(await seen()).toEqual(expect.arrayContaining(ALL))
+  await pool.query(`alter table ${SCHEMA}."${T}" add column "手機" text, add column "護照號碼" text, add column "樓層" text`)
+  const now = await seen()
+  expect(now).toEqual(expect.arrayContaining([...ALL, '樓層']))
+  expect(now).not.toContain('護照號碼')
+  // 負責人決定過的不會被再收一次。
+  await ok('PUT', url('tables', T, 'grades'), { levels: { 護照號碼: 'open', 手機: 'open' } }, who.amy)
+  await pool.query(`alter table ${SCHEMA}."${T}" add column "樓別" text`)
+  expect(await seen()).toEqual(expect.arrayContaining([...ALL, '護照號碼', '手機', '樓別']))
+})
