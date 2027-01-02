@@ -74,6 +74,7 @@ import { Usage } from './platform/usage.ts'
 import { Sprouts } from './learn/sprout.ts'
 import { Restored } from './platform/restored.ts'
 import { Registrar } from './database/registry.ts'
+import type { Shared } from './notify/deliver.ts'
 import { Teams } from './notify/teams.ts'
 import { Channels, type Message, Sender, type MailOptions, type Post } from './notify/deliver.ts'
 import { Deliveries } from './notify/deliveries.ts'
@@ -217,11 +218,11 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
     if (u) await sender.email(u.email, message(`${url.replace(/\/+$/, '')}/#${db}`), [2_000, 10_000])
   } : null)
   const channels = new Channels(pool, secret)
-  /** shared 是要送到大家都看得到的地方，所以還是草稿的表都當作沒有。 */
-  const openAs = async (db: string, user: string, shared = false) => {
+  /** shared 是要送到大家都看得到的地方，所以還是草稿的表都當作沒有。whole 是管理者確定頻道裡都是該看的人，照他自己看得到的讀。 */
+  const openAs = async (db: string, user: string, shared: Shared = false) => {
     // 分享給全公司的資料庫，送到大家都看得到的地方時用全公司的帳號讀：收起來的表、遮住的欄位都不會出現。
-    const { pool: target, schema } = (shared ? await databases.connectEveryone(db) : null) ?? await databases.connect(db, user), meta = metaOf(pool, db, user)
-    meta.forEveryone = shared
+    const { pool: target, schema } = (shared === true ? await databases.connectEveryone(db) : null) ?? await databases.connect(db, user), meta = metaOf(pool, db, user)
+    meta.forEveryone = !!shared
     const { rows: [u] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [user])
     return { db: target, cat: forMe(await Catalog.load(target, schema, meta), user), email: u!.email }
   }
