@@ -100,6 +100,18 @@ test('留言挑得到的人，一個一個看他看不看得到這一筆', async
   expect(JSON.stringify(await people('小本'))).not.toContain('amy@')
 })
 
+test('同時在另一個限制比較多的群組：仍然照「只看自己的」那一組，不會因此看到別人的', async () => {
+  const { id } = await ok('POST', '/api/groups', { name: '活動組' })
+  await ok('POST', `/api/groups/${id}/people`, { emails: ['ben@example.com'] })
+  await ok('POST', url('groups'), { group: id, access: 'edit', hidden: ['攜伴'] })
+  try { expect(await names(ben)).toEqual(['小本']) } finally {
+    const { rows: [s] } = await pool.query('select id::text from tabloom.shares where group_id = $1', [id])
+    await ok('DELETE', url('groups', s.id))
+    await ok('DELETE', `/api/groups/${id}`)
+  }
+  expect(await names(ben)).toEqual(['小本'])
+})
+
 test('改回每個人都看得到全部，馬上就看得到', async () => {
   await ok('PUT', url('members', share, 'limits', '報名'), { match: 'all', filters: [] })
   expect(await names(ben)).toContain('小安')

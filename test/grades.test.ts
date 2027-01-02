@@ -173,6 +173,11 @@ test('為什麼他看不到：照實際的判斷說出是哪一條，負責人�
   // 不在這個資料庫：管理者看得到原因，負責人只知道要找管理者。
   expect((await ask('owner', 'nobody')).lines[0]).toContain('找不到 nobody@example.com 這個帳號')
   expect(await ask('amy', 'nobody')).toEqual({ who: 'nobody@example.com', sees: 'none', lines: ['他還不能用這個資料庫。'], fix: '請資料庫的管理者邀請他。' })
+  // 調了部門，過了期限沒有人確認：先進不來，要說是這一條。
+  await pool.query(`update tabloom.members set asked_at = now() - interval '60 days', asked_why = 'moved' where database_id = $1 and user_id = $2`, [db, ids.ben])
+  expect(await ask('owner', 'ben')).toMatchObject({ sees: 'none', fix: '在「邀請同事、設定權限」的權限檢查確認要留下他。' })
+  expect((await ask('amy', 'ben')).lines[0]).toContain('換過部門')
+  await pool.query('update tabloom.members set asked_at = null, asked_why = null where database_id = $1 and user_id = $2', [db, ids.ben])
   // 移除過的人。
   await ok('DELETE', url('members', ids.cat!))
   expect((await ask('owner', 'cat')).lines[0]).toContain('以前被移除過')
@@ -277,4 +282,57 @@ test('已經分享給只能看的群組之後才建的正式表：敏感的欄�
   // 還是草稿的表沒受邀的人本來就看不到，變成正式時會問。
   await ok('POST', url('tables'), { name: '準備中的名單', draft: true, fields: [{ name: '手機', kind: 'text' }] })
   expect(await seen('準備中的名單')).toBeUndefined()
+})
+
+test('不經過畫面就變成正式（直接呼叫 API、一起變正式的相連草稿）：伺服器也先收敏感欄位，負責人決定過的照他的', async () => {
+  await group('總務部', 'cat')
+  const seen = async (name: string) => (await ok<DatabaseContents>('GET', url('tables'), undefined, who.cat)).tables.find((x) => x.name === name)?.fields.map((f) => f.name)
+  await ok('POST', url('tables'), { name: '門禁名單', draft: true, fields: [{ name: '姓名', kind: 'text' }, { name: '手機', kind: 'text' }, { name: '身分證字號', kind: 'text' }, { name: '座位', kind: 'text' }] })
+  await ok('POST', url('tables'), { name: '門禁紀錄', draft: true, fields: [{ name: '時間', kind: 'text' }, { name: '手機', kind: 'text' }, { name: '誰', kind: 'link', linkTable: '門禁名單' }] })
+  expect(await seen('門禁名單')).toBeUndefined()
+  // 負責人先說手機大家看得到；身分證字號沒有人決定過。
+  await ok('PUT', url('tables', '門禁名單', 'grades'), { levels: { 手機: 'open' } })
+  const made = await app.inject({ method: 'PUT', url: url('tables', '門禁名單', 'stage'), payload: { draft: false, also: ['門禁紀錄'] }, headers: { host: 'localhost:3000', cookie: owner } })
+  expect(made.statusCode).toBe(200)
+  expect(JSON.parse(decodeURIComponent(String(made.headers['x-tabloom-covered']))).count).toBeGreaterThanOrEqual(2)
+  const list = await seen('門禁名單'), log = await seen('門禁紀錄')
+  expect(list).toEqual(expect.arrayContaining(['手機', '座位']))
+  expect(list).not.toContain('身分證字號')
+  // 一起變成正式的那一張也收。
+  expect(log).toContain('時間')
+  expect(log).not.toContain('手機')
+})
+
+test('整個群組從看不到變成看得到：和分享的那一下一樣，敏感欄位照樣先收起來', async () => {
+  await ok('DELETE', url('members', ids.cat!))
+  await pool.query('delete from tabloom.blocked')
+  const { id } = await ok('POST', '/api/groups', { name: '總務部' })
+  await ok('POST', `/api/groups/${id}/people`, { emails: ['cat@example.com'] })
+  await ok('POST', url('groups'), { group: id, access: 'view', hidden: [T] })
+  const to = `group:${(await pool.query('select id from tabloom.shares where group_id = $1', [id])).rows[0].id}`
+  const seen = async () => (await ok<DatabaseContents>('GET', url('tables'), undefined, who.cat)).tables.find((t) => t.name === T)?.fields.map((f) => f.name)
+  expect(await seen()).toBeUndefined()
+  // 整張開放（同意「想看這張表」走的也是這一條）：沒有人決定過的身分證字號不會跟著打開。
+  await ok('PUT', url('members', to, 'limits', T), { match: 'all', filters: [] }, who.amy)
+  const fields = await seen()
+  expect(fields).toContain('金額')
+  expect(fields).not.toContain('身分證字號')
+  // 負責人之後說大家看得到，才打開。
+  await ok('PUT', url('tables', T, 'grades'), { levels: { 身分證字號: 'open' } }, who.amy)
+  expect(await seen()).toContain('身分證字號')
+})
+
+test('群組從能改變成只能看：沒有人決定過的敏感欄位補收一次', async () => {
+  await ok('DELETE', url('members', ids.cat!))
+  await pool.query('delete from tabloom.blocked')
+  const { id } = await ok('POST', '/api/groups', { name: '業務部' })
+  await ok('POST', `/api/groups/${id}/people`, { emails: ['cat@example.com'] })
+  await ok('POST', url('groups'), { group: id, access: 'edit' })
+  const share = (await pool.query('select id::text from tabloom.shares where group_id = $1', [id])).rows[0].id
+  const seen = async () => (await ok<DatabaseContents>('GET', url('tables'), undefined, who.cat)).tables.find((t) => t.name === T)?.fields.map((f) => f.name)
+  // 能改的群組是一起填資料的人，不自動收。
+  expect(await seen()).toContain('身分證字號')
+  await ok('PATCH', url('groups', share), { access: 'view' })
+  expect(await seen()).toContain('金額')
+  expect(await seen()).not.toContain('身分證字號')
 })

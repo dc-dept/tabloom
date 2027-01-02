@@ -1,5 +1,5 @@
 import type { WhySees } from '../../shared/access/why.ts'
-import { BEST } from '../database/databases.ts'
+import { BEST, OVERDUE } from '../database/databases.ts'
 import type { Context } from '../editing.ts'
 import { UserError } from '../errors.ts'
 import type { DatabaseParams, DbRequest } from '../formats.ts'
@@ -23,8 +23,9 @@ export const createWhy = ({ pool, databases, load, sharing }: Context) => {
     if (!u.active) return outside('他的帳號停用了，不能登入。')
     const { rows: [blocked] } = await pool.query('select from tabloom.blocked where database_id = $1 and user_id = $2', [db, u.id])
     if (blocked) return { ...outside('他以前被移除過，所以就算在分享到的群組裡也看不到。'), ...(manager && { fix: '在「邀請同事、設定權限」的群組底下按「讓他也能用」，或重新個別邀請他。' }) }
-    const { rows: [m] } = await pool.query<{ own: boolean; late: boolean; personal: boolean }>(
-      `select m.share_id is null as personal, m.share_id is null and m.username is null as own, m.share_id is null and m.until is not null and m.until <= now() as late
+    const { rows: [m] } = await pool.query<{ own: boolean; late: boolean; moved: boolean; personal: boolean }>(
+      `select m.share_id is null as personal, m.share_id is null and m.username is null as own, m.share_id is null and m.until is not null and m.until <= now() as late,
+              m.share_id is null and m.asked_at is not null and m.asked_at <= ${OVERDUE} as moved
          from tabloom.members m where m.database_id = $1 and m.user_id = $2`, [db, u.id])
     // 他在哪幾個分享到的群組裡；照哪一個和實際授權用同一段 BEST。
     const { rows: groups } = await pool.query<{ share: string; name: string; everyone: boolean; best: boolean }>(
@@ -37,6 +38,8 @@ export const createWhy = ({ pool, databases, load, sharing }: Context) => {
       return outside(shared.length ? `沒有個別邀請他，他也不在分享到的群組（${shared.map((g) => g.name).join('、')}）裡。` : '沒有個別邀請他，這個資料庫也沒有分享給任何群組。')
     }
     if (m?.late) return { who: u.email, sees: 'none', lines: ['個別邀請他時設了期限，期限已經到了。'], fix: manager ? '在「邀請同事、設定權限」延長他的期限。' : '請資料庫的管理者延長期限。' }
+    // 調部門或回來之後要管理者確認還要不要留；過了期限沒有人確認，就先進不來（和 BEST 同一個條件）。
+    if (m?.moved) return { who: u.email, sees: 'none', lines: ['他換過部門（或離開後又回來），要確認還要不要讓他用；過了期限沒有人確認，所以先進不來。'], fix: manager ? '在「邀請同事、設定權限」的權限檢查確認要留下他。' : '請資料庫的管理者在權限檢查確認要留下他。' }
     if (m?.own) return { who: u.email, sees: 'unknown', lines: ['他用自己的資料庫帳號，看得到什麼由資料庫管理者在 PostgreSQL 決定，tabloom 不知道。'] }
     const target = via ? GROUP + via.share : u.id, called = via ? `群組「${via.name}」` : '他'
     const lines = [via ? `他是透過群組「${via.name}」進來的。` : '他是個別邀請進來的，照他自己的設定，不照群組。']
