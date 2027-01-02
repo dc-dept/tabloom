@@ -541,6 +541,9 @@ const graded = (formula: Formula) => ({ options: bandNames(formula), fixedOption
 /** 收下來、還沒寫入的修改。same 是改回現在內容的欄位：之前送出的不必再等。 */
 export interface Held { table: Table; action: Awaiting['action']; row?: string; values: Record<string, CellValue>; expect: Record<string, CellValue>; same?: string[]; number?: Numbering; /** 程式新增的：用這幾欄認出是不是同一筆。 */ key?: string[] }
 
+/** 同一個資料庫一次只讓一個人一起改結構與權限的鎖。 */
+const TURN = 7_140_232
+
 export class Catalog {
   readonly schema: string
   readonly tables: Table[]
@@ -574,7 +577,12 @@ export class Catalog {
   get gone() { return this.aside.filter((g) => !g.of) }
 
   /** only 是只能用這幾張表，以編號指定；whole 連刪除、還沒過 7 天的也列出來。 */
+  /**
+   * 設定與使用者的資料庫都開著交易，就是要一起改結構或權限：同一個資料庫一次一個，後面的等前面的連設定一起存好才開始讀。
+   * 不然兩邊各自讀了存著的限制再整份寫回，後存的會蓋掉先存的。
+   */
   static async load(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null = null, whole = false) {
+    if ('release' in db && 'release' in meta.db) await meta.db.query('select pg_advisory_xact_lock($1, hashtext($2))', [TURN, meta.database])
     return new Catalog(schema, await loadTables(db, schema, meta, only, whole), meta, only !== null)
   }
 
