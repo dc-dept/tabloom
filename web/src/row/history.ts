@@ -7,7 +7,7 @@ const LIMIT = 100
 /** split 是把拆開的表格整次改回去，link 是改回自己打字的欄位接回原本挑的（was 是當時一起改掉的名稱）；again 是回到範本原樣以後換回原本的；這三種不能重做。 */
 export type Step = Change & { split?: SplitBack; link?: LinkBack; again?: Back }
 interface Back extends Again { /** 原本在看哪一張、哪個畫面。 */ to: { table: string; view?: string }; /** 原本那幾張的修改紀錄，換回來以後還能接著復原。 */ kept: [string, Stacks][] }
-interface Stacks { undo: Step[]; redo: Step[]; /** 還在存的修改。 */ saving: Set<Promise<unknown>> }
+interface Stacks { undo: Step[]; redo: Step[]; /** 還在存的修改。 */ saving: Set<Promise<unknown>>; /** 正在復原或重做的那一步。 */ stepping?: Promise<unknown> | undefined }
 // 放在元件之外，切換檢視或表格再回來仍然可以復原。
 const stacks = new Map<string, Stacks>()
 
@@ -98,7 +98,13 @@ export function useHistory(db: string, table: string) {
   const apply = useCallback((change: Change) => track(api.change(table, change).then((result) => { record(result.undo); return result })), [api, table, record, track])
 
   /** 被規則擋下時，要說清楚是這一步沒有成功。 */
-  const step = (from: Step[], to: Step[]) => run(from, to).catch((e: Error) => { e.message = `${from === s.undo ? '沒有復原' : '沒有重做'}：${e.message}`; throw e })
+  const step = (from: Step[], to: Step[]) => {
+    const work = run(from, to).catch((e: Error) => { e.message = `${from === s.undo ? '沒有復原' : '沒有重做'}：${e.message}`; throw e })
+    const done = () => { if (s.stepping === work) s.stepping = undefined }
+    s.stepping = work
+    work.then(done, done)
+    return work
+  }
   const run = async (from: Step[], to: Step[]): Promise<Stepped | null> => {
     // 剛改完馬上按復原：等存好才知道最後一步是哪一個，不然會去還原更早的那一步。
     while (s.saving.size) await Promise.allSettled(s.saving)
@@ -128,6 +134,8 @@ export function useHistory(db: string, table: string) {
   }
   return {
     apply, record, track,
+    /** 等自己正在存、正在復原的都做完，回傳有沒有等到；要拿最新的資料比對前先等，才不會把自己改的當成別人改的。 */
+    settled: async () => { let any = false; while (s.saving.size || s.stepping) { any = true; await Promise.allSettled([...s.saving, s.stepping]) } return any },
     undo: s.undo.length ? () => step(s.undo, s.redo) : null,
     /** 修改還沒存好就按復原時，等存好再復原它；沒有正在存的就是 null。 */
     undoLater: () => (s.saving.size ? () => step(s.undo, s.redo) : null),
