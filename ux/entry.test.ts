@@ -452,6 +452,21 @@ test('手機：從一筆資料就能改算法；改選項的名字會先說資�
   } finally { await world.close() }
 })
 
+test('手機剛打開、表格還沒讀到時按「所有表格」的地方，讀到後還是同一個按鈕', { timeout: 60_000 }, async () => {
+  const world = await newWorld({ demo: false })
+  try {
+    for (const name of ['設備', '會議室', '預約']) await world.call('POST', '/tables', { name, fields: [{ name: '名稱', kind: 'text' }] })
+    const page = await world.open(browser, { home: true, phone: true }), list = page.getByRole('button', { name: '所有表格' })
+    let go!: () => void
+    const wait = new Promise<void>((done) => { go = done })
+    await page.route(/\/api\/databases\/\d+\/tables$/, async (route) => { await wait; await route.continue() })
+    await page.reload(); await list.waitFor()
+    const early = (await list.boundingBox())!
+    go(); await page.locator('.home').waitFor()
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('button')?.textContent, [early.x + early.width / 2, early.y + early.height / 2])).toBe('所有表格')
+  } finally { await world.close() }
+})
+
 test.each([100, 130])('手機：表名再長、字調到百分之 %s，上面的表名都看得完整，也不會蓋到別的', { timeout: 60_000 }, async (size) => {
   const world = await newWorld({ demo: false })
   try {

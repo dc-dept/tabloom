@@ -979,6 +979,8 @@ legend { padding: 0 0 5px; color: var(--muted); }
   .topbar { display: flex; align-items: center; gap: 10px; padding: 0 var(--edge); } .topbar .brand { padding: 0; } .app:has(main .table-head[data-short]) .topbar .brand { visibility: hidden; }
   /* 常去的地方一直在下面，拇指就按得到；右邊的圓鈕是新增一筆。 */
   .bottombar { grid-row: 4; z-index: 21; display: flex; justify-content: space-around; height: var(--bar); padding: 0 8px; border-top: 1px solid var(--line); background: var(--bg); }
+  /* 表格還沒讀到時，「所有表格」先站在之後的位置，才不會正要按就換成別的。 */
+  .bottombar[data-waiting] > button { flex: 0 0 25%; margin-left: auto; }
   .bottombar button { flex: 1; min-width: 0; display: grid; justify-items: center; align-content: center; gap: 1px; padding: 0 4px; background: none; color: var(--muted); font-size: 12px; } .bottombar button > .ellipsis { max-width: 100%; } .bottombar button[aria-current] { color: var(--accent); font-weight: 600; }
   .fab { order: 9; min-height: 36px; margin-left: 14px; padding: 4px 14px; border-radius: 99px; background: var(--accent) !important; color: var(--on-accent); font-size: 14px; font-weight: 600; }
   /* 所有表格：蓋住整個畫面再挑，下面那一排還在。 */

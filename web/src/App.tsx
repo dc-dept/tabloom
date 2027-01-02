@@ -681,7 +681,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           )}
           </Boundary>
         </main>
-        {(!!databases?.length || (me.admin && databases)) && <nav className="bottombar" aria-label="主要的地方">
+        {(!!databases?.length || (me.admin && databases)) && <nav className="bottombar" aria-label="主要的地方" data-waiting={(id && !current) || undefined}>
           {homely && <button aria-current={homing && !listOpen ? 'page' : undefined} onClick={startHome}><BarIcon kind="home" />首頁{!homing && !listOpen && <ReportCount duties={duties} />}</button>}
           {nearby.map((t) => <button key={t.name} aria-current={t === table && !together && !place.bom && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !linking && !measuring && !teaching && !overall && !listOpen ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}><BarIcon kind={barIconOf(t.name)} /><span className="ellipsis">{t.name}</span></button>)}
           <button aria-current={listOpen ? 'page' : undefined} onClick={() => { setListOpen(!listOpen); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelectorAll('.sidebar, .side-scroll').forEach((e) => e.scrollTo(0, 0))) }}><BarIcon kind="list" />{databases?.length ? '所有表格' : '選單'}</button>
