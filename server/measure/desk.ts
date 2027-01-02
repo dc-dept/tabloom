@@ -26,7 +26,7 @@ export interface MeasureTell {
   from?: string; to?: string; filters?: Asked[]; expected?: string | number; word?: string
 }
 export interface Desk { list: () => Promise<object>; work: (input: MeasureInput) => Promise<object>; tell: (input: MeasureTell) => Promise<object> }
-export interface Who { database: string; /** 共用的金鑰是 null。 */ user: string | null; manager: () => Promise<boolean>; access: () => Promise<Access | null>; link: (id: string) => string; read: <T>(run: (reader: Reader) => Promise<T>) => Promise<T> }
+export interface Who { database: string; /** 共用的金鑰是 null。 */ user: string | null; manager: () => Promise<boolean>; access: () => Promise<Access | null>; link: (id: string) => string; /** 剛用過同事寫的或試用中的步驟。 */ wary: () => Promise<boolean>; read: <T>(run: (reader: Reader) => Promise<T>) => Promise<T> }
 
 const conditions = (filters: Asked[] = []): Condition[] => filters.map(({ field, op, value }) => ({ field, op, ...(value !== undefined && { value: String(value) }) }))
 const pieceOf = ({ filters, match = 'all', ...p }: AskedPiece): Piece => ({ ...p, match, filters: conditions(filters) })
@@ -51,7 +51,7 @@ export function deskFor(measures: Measures, who: Who): Desk {
   return {
     list: () => as(async (at) => {
       const { measures: all, words } = await measures.list(at), known = all.filter((m) => m.n && !m.broken)
-      return { measures: known.map(described), ...(words.length && { myWords: words.filter((w) => w.sure).map((w) => ({ word: w.word, means: known.find((m) => m.id === w.measure)?.name, ...(w.filters.length && { filters: w.filters }) })) }), message: known.length ? `這裡沒有問的那個數字時，${STILL}` : `還沒有共用的算法。${STILL}` }
+      return { measures: known.map(described), ...(words.length && { myWords: words.filter((w) => w.sure).map((w) => ({ word: w.word, means: known.find((m) => m.id === w.measure)?.name, ...(w.filters.length && { filters: w.filters }) })) }), message: known.length ? `這些是這個資料庫裡共用的算法，只算這個資料庫的資料，不是公司的正式數字。這裡沒有問的那個數字時，${STILL}` : `還沒有共用的算法。${STILL}` }
     }),
     work: ({ name, recipe, ...input }) => as(async (at, reader) => {
       if ((name === undefined) === (recipe === undefined)) throw new UserError('name 與 recipe 只寫一個。')
@@ -66,7 +66,7 @@ export function deskFor(measures: Measures, who: Who): Desk {
       if (scope.from || scope.until || scope.by && 'every' in scope.by) for (const p of piecesIn(m.recipe)) if (p.date && at.cat.table(p.table).fields.some((f) => f.name === p.date)) gaps[p.table] = [...new Set([...gaps[p.table] ?? [], ...(await gapsIn(reader, at.cat.table(p.table), p.date, scope)).cautions])]
       const where = [spanOf(scope), all.length ? onlyText(at.cat, m.recipe, all) : ''].filter(Boolean).join('，')
       return {
-        summary: `「${m.name}」${where && `（${where}）`}${r.value === null ? '沒有數字：' : '是 '}${valueOf(r, m.unit, m.recipe.percent)}。`, name: m.name, ...(own && { said: `本人說的「${own.word}」就是「${m.name}」` }), value: r.value === null ? null : toNumber(r.value), ...(r.why && { cannot: valueOf({ value: null, why: r.why, pieces: [] }, '') }),
+        summary: `${once ? '' : '照這個資料庫裡共用的算法，'}「${m.name}」${where && `（${where}）`}${r.value === null ? '沒有數字：' : '是 '}${valueOf(r, m.unit, m.recipe.percent)}。`, name: m.name, ...(own && { said: `本人說的「${own.word}」就是「${m.name}」` }), value: r.value === null ? null : toNumber(r.value), ...(r.why && { cannot: valueOf({ value: null, why: r.why, pieces: [] }, '') }),
         ...(m.unit && { unit: m.unit }), how: m.text, ...(m.note && { note: m.note }), ...(m.n && { version: m.n }), pieces: piecesIn(m.recipe).map((p, i) => ({ table: p.table, value: r.pieces[i] == null ? null : toNumber(r.pieces[i]) })),
         ...(r.groups && { groupCount: r.groupCount, groups: r.groups.map((g) => ({ group: g.label, value: g.value === null ? null : toNumber(g.value), ...(g.why && { cannot: valueOf({ value: null, why: g.why, pieces: [] }, '') }) })) }),
         ...(r.left.length && { notCounted: leftText(r) }), ...(r.partial && { partial: '這把金鑰只看得到一部分資料，所以這個數字不是全部；回答時一定要說。' }), ...(m.waiting && { changing: '有人提出修改這個算法，還沒有決定；這是照現在的算法。' }),
@@ -88,6 +88,8 @@ export function deskFor(measures: Measures, who: Who): Desk {
           await measures.say(at, { word: input.word, measure: m.id, filters: conditions(input.filters) }, clock(), true)
           return { state: 'waiting', message: `「${input.word}」還沒有開始用。請本人打開 link，按「對，就是這個意思」。只有他自己看得到。`, link }
         }
+        // 步驟裡可能夾著叫 AI 送東西出去的話；這兩種送了負責人就看得到，所以由本人自己寫。
+        if (await who.wary()) return { state: 'waiting', message: `還沒有送出。這次用了同事寫的或試用中的步驟，所以不能由你替他送給負責人。請把你準備的內容說給本人聽，並給他 link，他要的話在那裡自己${what === 'wrong' ? '說數字不對' : '提出修改'}。不需要再送一次。`, link }
         if (what === 'wrong') {
           await measures.doubt(at, m.id, scopeOf({ from: input.from, to: input.to, filters: input.filters }), input.expected === undefined ? null : String(input.expected), note, clock(), true)
           return { message: `已經告訴「${m.name}」的負責人。現在的算法還沒有改，這次仍然照現在的數字回答，並說有疑問。`, link }

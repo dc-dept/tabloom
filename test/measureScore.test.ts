@@ -178,5 +178,10 @@ test('一致：同一個問題，不同的人、網頁、問問看、AI 與其�
       }
     }
   }
+  // 說得出是這個資料庫共用的算法，不會被當成公司的正式數字。當場寫的不是共用的。
+  const said = async (body: object) => (await ok(null, 'POST', '/api/v1/measures/work', body, key)).summary
+  expect(await said({ name: names[0] })).toContain(`照這個資料庫裡共用的算法，「${names[0]}」`)
+  expect(await said({ recipe: recipes[0] })).not.toContain('共用的算法')
+  expect((await ok(null, 'GET', '/api/v1/measures', undefined, key)).message).toContain('不是公司的正式數字')
   console.info(`一致 ${asked} / ${asked}`)
 })

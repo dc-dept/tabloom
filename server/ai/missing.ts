@@ -72,13 +72,19 @@ export class MissingData {
     this.#today.set(user, n)
   }
 
-  /** table 要是問的人看得到的表。 */
-  async add(target: pg.Pool, cat: Catalog, owner: { database: string; user: string }, table: Table | null, text: string, /** 他自己寫的，不是 AI 替他寫的。 */ person = false) {
+  /** 寫得對不對；回傳整理過的內容。 */
+  checked(text: string, person = false) {
     const note = text.replace(/\s+/g, ' ').trim()
     if (!note) throw new UserError(person ? '請寫少了什麼。' : '請在 note 寫缺哪一類資料，例如「廠商的傳真號碼」。')
     if (note.length > MISSING_LENGTH) throw new UserError(person ? `最多 ${MISSING_LENGTH} 字。` : `note 最多 ${MISSING_LENGTH} 字，只寫缺哪一類資料。`)
     // 自己寫的，送出前就看得到內容，看得到的也只有維護整張表的人；不寫是哪一筆，他不知道要補什麼。
     if (!person && pointsAtOne(note)) throw new UserError('note 不要寫 email、電話、編號，也不要寫人名，只寫缺哪一類資料，例如「2025 年以前的維修紀錄」。')
+    return note
+  }
+
+  /** table 要是問的人看得到的表。 */
+  async add(target: pg.Pool, cat: Catalog, owner: { database: string; user: string }, table: Table | null, text: string, /** 他自己寫的，不是 AI 替他寫的。 */ person = false) {
+    const note = this.checked(text, person)
     this.#count(owner.user)
     const oid = table && await tableOid(target, cat, table)
     // 已經記過的只更新日期；看過的不再列出來。

@@ -717,7 +717,7 @@ export async function tablesFor(c: Caller): Promise<object> {
 
 /** 只給 AI，其他系統的回應不變。每個人都看到同一句：說得比較仔細，就會知道有沒有看不到的。 */
 const UNLISTED = '這裡只有開放給他看的表格與欄位。沒有列出的，可能是沒有記錄，也可能是沒有開放，這裡分不出來；他問到時兩種可能都要說，不要說成沒有這張表或沒有這個欄位。'
-const WAITS = '每次都先請本人在 tabloom 確認才寫入：state 是 waiting 表示還沒寫入，請把 link 給他，按一下「對」就會寫入。'
+const WAITS = '照回傳的 state 告訴本人：waiting 是還沒寫入，請把 link 給他，按一下「對」就會寫入；done 是已經寫入（他自己開了直接寫入），把 link 給他，不對可以改回去。'
 /** 對話前面說過的狀態可能已經改了，所以把剛改好的現況附在結果最後。 */
 const withLately = async (c: Caller, result: object) => {
   const rows = await c.lately?.() ?? []
@@ -835,7 +835,7 @@ export function openApi(url: string, can: Caller['can'] = { write: false, create
       '/doubts': { get: { ...about(doubts), parameters: [{ name: 'table', in: 'query', required: false, schema: table }], responses: responses({ summary: { type: 'string' }, items: { type: 'array', items: { type: 'object' } } }) } },
       '/tables/{table}/suggestions': { post: { ...about(advise), parameters: [...which, at('table', table)], requestBody: { required: true, content: json(adviceInput()) }, responses: responses({ message: { type: 'string' }, link: { type: 'string', description: '給本人打開' } }) } } }),
       '/tables/{table}/rows/{id}': { get: { ...about(row), parameters: [...which, at('table', table), at('id', id)], responses: responses({ ...rowProperties, sources }) } },
-      ...(can.tell && { '/tell': { post: { ...about(tell), ...(spans && { parameters: which }), requestBody: { required: true, content: json(tellInput()) }, responses: responses({ message: { type: 'string' }, link: { type: 'string', description: '有錯的那一筆' } }) } } }),
+      ...(can.tell && { '/tell': { post: { ...about(tell), ...(spans && { parameters: which }), requestBody: { required: true, content: json(tellInput()) }, responses: responses({ state: { type: 'string', enum: ['waiting'], description: '有寫的還沒有送出，要本人打開 link 按了才送' }, message: { type: 'string' }, link: { type: 'string', description: '有錯的那一筆' } }) } } }),
       ...(can.files && { '/files/find': { post: { ...connect('find_files'), ...(spans && { parameters: which }), requestBody: { required: true, content: json(inputOf('find_files')) }, responses: responses({ files: { type: 'array', items: { type: 'object' } }, found: { type: 'array', description: '找到的段落', items: { type: 'object' } }, upload: { type: 'string', description: '給本人上傳的連結' }, note: { type: 'string' }, message: { type: 'string' } }) } },
         '/files/open': { post: { ...connect('open_file'), ...(spans && { parameters: which }), requestBody: { required: true, content: json(inputOf('open_file')) }, responses: responses({ name: { type: 'string' }, text: { type: 'string' }, next: { type: 'integer', description: '還沒有完時，從這裡接著看' }, pictures: { type: 'array', description: '圖片，data 是 base64', items: { type: 'object', properties: { data: { type: 'string' }, mimeType: { type: 'string' } } } }, link: { type: 'string' }, message: { type: 'string' } }) } } }),
       '/measures': { get: { ...about(measures), responses: responses({ measures: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, alsoCalled: { type: 'array', items: { type: 'string' } }, how: { type: 'string', description: '用一句話說怎麼算' }, recipe: { type: 'object' }, version: { type: 'integer' }, link: { type: 'string' } } } } }) } },
