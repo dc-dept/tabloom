@@ -28,9 +28,11 @@ async function web(name: string) {
     await expect.poll(async () => { const d = compare(before, await snapshot(world.pool), step, scene.steps.slice(0, n).map((s) => `${s.say}${s.answer ?? ''}`).join('\n')); return [...d.missing, ...d.wrong] }, { message: `第 ${n} 步` }).toEqual([])
     before = await snapshot(world.pool)
   }
-  /** 第 n 步的答案要在畫面上看得到。 */
-  const ask = async (n: number, run: () => Promise<string>) => {
-    const seen = await run().catch(async (e: unknown) => { await shot('failed'); throw e })
+  /** 第 n 步的答案要在畫面上看得到。剛選的合計晚一點才算好，所以回傳怎麼讀畫面的，會再讀幾次。 */
+  const ask = async (n: number, run: () => Promise<string | (() => Promise<string>)>) => {
+    const got = await run().catch(async (e: unknown) => { await shot('failed'); throw e })
+    let seen = typeof got === 'string' ? got : await got()
+    for (let i = 0; typeof got !== 'string' && i < 20 && judge(scene.steps[n - 1]!, seen) !== 'right'; i++) { await page.waitForTimeout(250); seen = await got() }
     await shot(String(n))
     expect([n, judge(scene.steps[n - 1]!, seen), seen]).toEqual([n, 'right', seen])
   }
@@ -74,7 +76,7 @@ test('客戶訂單：建表、貼上、修改、新增與每一題，只用網�
     await make(2, paste('客戶'))
     await make(3, paste('訂單'))
     const chip = (option: string) => p.click(page.getByRole('button', { name: new RegExp(`^${option}\\s*\\d*$`) }))
-    await ask(4, async () => { await chip('未出貨'); await p.choose(page.getByLabel('「金額」的合計').first(), '加總'); await page.getByText('共 21 筆').waitFor(); return page.locator('main').innerText() })
+    await ask(4, async () => { await chip('未出貨'); await p.choose(page.getByLabel('「金額」的合計').first(), '加總'); await page.getByText('共 21 筆').waitFor(); return () => page.locator('main').innerText() })
     await open('客戶')
     await make(5, () => change('宏宇電子', '電話', '02-5550-2299'))
     await open('訂單')
@@ -150,7 +152,7 @@ test('零件管理：建表、貼上、修改、新增與每一題，只用網�
       await open('料件結構'); await add({ 上層: 'A-12', 下層: 'S-031', 用量: '2' })
     })
     await open('料件')
-    await ask(12, async () => { await search('群力橡膠'); await p.choose(page.getByLabel('「庫存」的合計').first(), '加總'); await page.waitForTimeout(600); return page.locator('main').innerText() })
+    await ask(12, async () => { await search('群力橡膠'); await p.choose(page.getByLabel('「庫存」的合計').first(), '加總'); return () => page.locator('main').innerText() })
     await ask(13, async () => { await search('軸封組'); return grid() })
     await ask(14, async () => { await search('S-099'); return page.locator('main').innerText() })
   } finally { await close() }
