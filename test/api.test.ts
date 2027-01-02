@@ -563,6 +563,10 @@ test('替同事設定看得到哪些資料，由 PostgreSQL 執行', async () =>
   const secured = async () => (await pool.query(`select relrowsecurity as on, (select count(*)::int from pg_policy where polrelid = c.oid) as n from pg_class c where oid = '${SCHEMA}."名冊"'::regclass`)).rows[0]
 
   expect(await ok('POST', limits('amy@example.com') + '/preview', sales)).toEqual({ total: 3, visible: 1 })
+  // 限制誰看得到的「包含」分全形半形，不會因為比對變寬而多看到。
+  const wide = [{ field: '名稱', op: 'contains', value: 'Ａ' }]
+  expect(await ok('POST', limits('amy@example.com') + '/preview', { match: 'all', filters: wide })).toEqual({ total: 3, visible: 0 })
+  expect(await ok('POST', url('tables', '名冊', 'query'), { ...all, filters: wide })).toMatchObject({ total: 1 })
   expect(await secured()).toEqual({ on: false, n: 0 })
   await ok('PUT', limits('amy@example.com'), sales)
   expect(await seen(amy)).toEqual(['a'])
@@ -2003,14 +2007,14 @@ test('人員欄位只能挑成員；提醒依每個人與他的今天計算', as
   expect((await query('t')).rows[0]!.values['承辦']).toBe('owner@example.com')
 })
 
-test('搜尋與「包含」不分大小寫，連結與帶出來的內容也一樣；空白的不算包含，也算不包含', async () => {
+test('搜尋與「包含」不分大小寫、全形半形，連結與帶出來的內容也一樣；空白的不算包含，也算不包含', async () => {
   await table('人', { name: '分機', kind: 'number' })
   const amy = await add('人', { 名稱: 'Amy 陳Ä', 分機: '305' })
   await table('t', { name: '保管人', kind: 'link', linkTable: '人' }, { name: '單價', kind: 'number' }, { name: '日期', kind: 'date' })
   await ok('PUT', url('tables', 't', 'fields', '保管人', 'lookups'), { fields: ['分機'] })
   await add('t', { 名稱: 'Ａb 100%', 保管人: amy.id, 單價: '1200.5', 日期: '2026-03-09' })
   await add('t', { 名稱: 'x' })
-  for (const search of ['aMY', '陳ä', '陳', 'ａB', '0%', '305', '1200.5', '03-09']) expect([search, names(await query('t', { search }))]).toEqual([search, ['Ａb 100%']])
+  for (const search of ['aMY', '陳ä', '陳', 'ａB', 'ab', 'AB　１００％', 'ＡＭＹ 陳ä', '0%', '305', '３０５', '１２００', '1200.5', '03-09']) expect([search, names(await query('t', { search }))]).toEqual([search, ['Ａb 100%']])
   for (const search of ['1200x', 'amy2', '\\', '_']) expect([search, names(await query('t', { search }))]).toEqual([search, []])
   const by = async (op: string, value: string) => names(await query('t', { filters: [{ field: '保管人', op, value }] }))
   expect([await by('contains', 'AMY'), await by('notContains', 'amy'), await by('is', 'Amy 陳Ä'), await by('isNot', 'Amy 陳Ä'), await by('notContains', 'z')])

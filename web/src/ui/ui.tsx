@@ -3,6 +3,7 @@ import { Charm } from '../learn/Festive.tsx'
 import { brandName, useLook } from '../account/theme.ts'
 import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type MouseEvent as Clicked, type ReactNode } from 'react'
 import type { CellValue, Field, ViewKind } from '../../../shared/types.ts'
+import { findsAny } from '../../../shared/row/width.ts'
 import { linkOf, namedLink, optionHue, personName } from './format.ts'
 import { useDoing } from '../platform/usage.ts'
 
@@ -222,8 +223,7 @@ export function SideMenu({ name, label, use, face, mark, children }: { name: str
 /** 把搜尋到的字標出來。 */
 export function Found({ text, terms }: { text: string; terms: string[] }) {
   if (!terms.length) return text
-  const pattern = new RegExp(`(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi')
-  return text.split(pattern).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))
+  return text.split(findsAny(terms)).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))
 }
 
 /** 選過的顏色畫成實心，才會和預設的淡色分得出來。 */
