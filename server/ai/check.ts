@@ -15,6 +15,13 @@ import { answerCode, dayOf, numberText, type Source } from './source.ts'
 
 type Op = Total | 'count' | 'groups'
 const CALC = { sum: '全部加起來', difference: '第一個減掉後面每一個', change: '第一個比第二個增加或減少百分之幾', share: '第一個占第二個的百分之幾' }
+/** 數字，或「5包」這種寫在一起的數字與單位；數字欄位沒有單位。 */
+const amountOf = (value: unknown) => {
+  if (typeof value === 'number') return { n: value, unit: '' }
+  const [, n, unit] = typeof value === 'string' && /^(-?\d[\d,]*(?:\.\d+)?)\s*([^\d\s]{0,6})$/.exec(value.normalize('NFKC').trim()) || []
+  return n === undefined ? null : { n: Number(n.replaceAll(',', '')), unit: unit! }
+}
+
 export interface Claim extends Pick<DataQuery, 'filters' | 'match' | 'related' | 'search' | 'days' | 'groupBy'> {
   text: string
   given?: boolean
@@ -54,7 +61,7 @@ export const checkInput = (lenient = false) => {
       filters, match, related, search, days, groupBy, structure: bomClaim(lenient),
       group: { type: 'string', maxLength: 1000, description: '用 groupBy 時，是哪一組，照 query_table 回傳的 group 寫；空白的那一組寫空字串' },
       calc: { type: 'string', enum: Object.keys(CALC), description: `由另外幾項算出來的：${Object.entries(CALC).map(([k, v]) => `${k} 是${v}`).join('；')}。由 tabloom 計算，不必寫 table。text 連同方向一起抄，例如「少 1,200 元」「增加 8%」` },
-      of: { type: 'array', maxItems: 10, items: { type: 'integer', minimum: 1, maximum: MAX }, description: '用 calc 時，是 numbers 裡的第幾項，從 1 開始，照順序寫。sum 與 difference 可以寫兩項以上，例如剩下的名額是 [名額, 報名的人, 同行的人]；change 與 share 剛好兩項。每一項都要是直接查到的' },
+      of: { type: 'array', maxItems: 10, items: { type: 'integer', minimum: 1, maximum: MAX }, description: '用 calc 時，是 numbers 裡的第幾項，從 1 開始，照順序寫。sum 與 difference 可以寫兩項以上，例如剩下的名額是 [名額, 報名的人, 同行的人]；change 與 share 剛好兩項。每一項都要是直接查到的。文字欄位寫成「5包」的，單位都相同時也能加' },
       given: { type: 'boolean', description: 'true 表示這是使用者說的條件，例如「超過 30 天」的 30 天，不是查到的結果。要在 question 或別項的條件裡找得到；會另外列出，不算核對過' },
     } } },
   } }
@@ -269,8 +276,9 @@ export async function checkAnswer(caller: Caller, { answer: written, question = 
     if (new Set(claim.of ?? []).size !== parts.length) return fail('of 裡同一項寫了兩次。')
     const a = parts[0]!
     if (!claim.of!.every((n) => good[n - 1])) return fail('它用到的數字還沒對上，請先改好那些。')
-    const all = parts.map((p) => Number(p.value)), [x, y] = all as [number, number]
+    const read = parts.map((p) => amountOf(p.value)), all = read.map((v) => v?.n ?? NaN), [x, y] = all as [number, number], units = [...new Set(read.map((v) => v?.unit ?? ''))]
     if (parts.some((p, n) => p.value === null || Array.isArray(p.value) || !Number.isFinite(all[n]!))) return fail('它用到的不是數字，不能這樣算。')
+    if (units.length > 1) return fail(`單位不一樣（${units.map((u) => u || '沒寫單位').join('、')}），不能算在一起。同一種單位的分開算，並說出來。`)
     if (!many && y === 0) return fail('要除的數字是 0，算不出百分比。')
     const where = locate(i, true)
     if (typeof where === 'string') return fail(where)

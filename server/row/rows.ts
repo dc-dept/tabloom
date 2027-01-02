@@ -612,7 +612,7 @@ export async function chart(db: Db, cat: Catalog, table: Table, q: ChartQuery, v
 
 /** 不看大小寫、空白與標點時，這一欄有哪些內容含有這段字。 */
 export async function similarValues(db: Db, cat: Catalog, table: Table, name: string, value: string): Promise<string[]> {
-  const plain = (sql: string) => `regexp_replace(lower(${sql}), '[[:space:][:punct:]]+', '', 'g')`
+  const plain = (sql: string) => `regexp_replace(lower(normalize(${sql}, NFKC)), '[[:space:][:punct:]]+', '', 'g')`
   const { rows } = await db.query<{ v: string }>(
     `select distinct v from (select ${textExpr(cat, table, cat.field(table, name))} as v from ${cat.ref(table)} r) x where ${plain('$1::text')} <> '' and strpos(${plain('v')}, ${plain('$1::text')}) > 0 order by v limit 5`, [value])
   return rows.map((r) => r.v)

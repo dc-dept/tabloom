@@ -12,6 +12,7 @@ import type { RowInput } from './assistant.ts'
 import type { Sent } from './programs.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { guideInput, prepareInput, type GuideInput, type PrepareInput } from './connecting.ts'
+import { spellingsMissed } from './spellings.ts'
 import { gapsFor } from './covers.ts'
 import { bomInput, bomNote, expandBom, type BomInput } from './structure.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
@@ -500,7 +501,8 @@ export async function queryTable(reader: Reader, name: string, asked: DataQuery,
   const behind = tablesBehind(reader, table, [...(q.groupBy ? [] : fields), ...(grouping ? [grouping] : []), ...[...filters, ...totals].map((x) => field(table, x.field))])
   const to = link(name, undefined, answerCode(q)), sent = await reader.sent?.(name)
   const gaps = coded ? await gapsFor(reader, whole, q) : undefined
-  const sources = (await sourcesOf(reader, [whole, ...related.map((r) => r.source), ...behind], notices, gaps && { [name]: gaps.cautions })).map((s) => (s.table === name ? { ...s, link: to, ...(sent && { sent }) } : s))
+  const spelled = coded ? await spellingsMissed(reader, table, filters, q) : []
+  const sources = (await sourcesOf(reader, [whole, ...related.map((r) => r.source), ...behind], notices, gaps && { [name]: [...gaps.cautions, ...spelled] })).map((s) => (s.table === name ? { ...s, link: to, ...(sent && { sent }) } : s))
   await reader.used?.([whole, ...related.map((r) => r.source)])
   const { offset = 0 } = q
   const condition = { match: q.match ?? 'all', filters, search: q.search ?? '', related, also: (params: Params) => related.map((r) => relatedSql(cat, whole, r, params)) }
