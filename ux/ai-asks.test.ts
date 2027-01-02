@@ -162,3 +162,26 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：AI 要把我的�
     await dialog.getByText('他們已經看得到了').waitFor()
   } finally { await page.context().close(); await w.close() }
 })
+
+test.each([['電腦', false], ['手機', true]] as const)('%s：AI 照試用中的步驟要告訴維護的人，整份內容先看得到，按了才送出', { timeout: 60_000 }, async (device, phone) => {
+  const w = await newWorld({ demo: false })
+  await w.call('POST', '/tables', { name: '客戶', fields: [{ name: '名稱', kind: 'text' }, { name: '城市', kind: 'text' }] })
+  const { id } = await w.call('POST', '/tables/客戶/rows', { values: { 名稱: '大成', 城市: '台中' } }) as { id: string }
+  const { token } = await w.call('POST', '/my-keys', { name: '我的助理', tables: ['客戶'], write: false, create: false, days: 30 }) as { token: string }
+  await w.call('POST', '/skills', { name: '核對客戶', when: '要核對客戶的時候', steps: '一、查城市。' })
+  await w.call('POST', '/skills/use', { skill: '核對客戶' }, token)
+  const { link } = await w.call('POST', '/tell', { about: 'wrong', table: '客戶', id, changes: [{ field: '城市', value: '台南' }], note: '上個月搬家了' }, token) as { link: string }
+  const page = await w.open(browser, { home: true, phone })
+  page.setDefaultTimeout(12_000)
+  const sent = async () => (await w.pool.query('select note from tabloom.reports')).rows.map((r) => r.note as string)
+  try {
+    await page.evaluate((to) => { location.hash = to }, link.split('#')[1]!)
+    const dialog = page.locator('dialog', { hasText: '「我的助理」想告訴維護「客戶」的人' })
+    for (const text of ['「大成」這一筆寫錯了', '台中 → 台南', '上個月搬家了']) await dialog.getByText(text).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/tell-${device}.png` })
+    expect(await sent()).toEqual([])
+    await dialog.getByRole('button', { name: '送出', exact: true }).click()
+    await dialog.getByText('已經告訴維護「客戶」的人').waitFor()
+    expect(await sent()).toEqual(['上個月搬家了'])
+  } finally { await page.context().close(); await w.close() }
+})

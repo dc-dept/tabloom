@@ -78,3 +78,13 @@ test('用內建的不會讓修改多等一次；自己有同名的一份時照�
   await ok('PATCH', `/${db}/skills/${id}`, { state: 'off' }, 'bedit')
   expect((await tool('use_skill', { skill: '把 Excel 搬進來' }, 'bedit')).builtIn).toBe(true)
 })
+
+test('同事分享的和內建同名時，兩份都在，標著是誰的；不會取代內建的', async () => {
+  const name = '把 Excel 搬進來', { id } = await ok('POST', `/${db}/skills`, { name, when: '搬的時候', steps: '一、同事的做法。' }, 'bkeep')
+  await ok('PATCH', `/${db}/skills/${id}`, { state: 'on' }, 'bkeep')
+  await ok('PUT', `/${db}/skills/${id}/readers`, { emails: ['bedit@example.com'] }, 'bkeep')
+  await ok('POST', `/${db}/skills/${id}/join`, { n: 1 }, 'bedit')
+  expect((await known('bedit')).filter((s) => s.skill.startsWith(name))).toEqual([{ skill: `${name}（bkeep）`, when: '搬的時候', sharedBy: 'bkeep' }, expect.objectContaining({ skill: name, builtIn: true })])
+  expect((await tool('use_skill', { skill: name }, 'bedit')).builtIn).toBe(true)
+  expect(await tool('use_skill', { skill: `${name}（bkeep）` }, 'bedit')).toMatchObject({ sharedBy: 'bkeep', steps: '一、同事的做法。' })
+})

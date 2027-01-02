@@ -525,6 +525,7 @@ export const databaseApi = (db: string) => {
     /** AI 送來、等本人確認的修改。 */
     aiChanges: (after?: string) => request('GET /databases/:db/ai-changes', { db }, undefined, { query: { after: after || undefined } }),
     openAsk: (ask: string) => request('POST /databases/:db/ai-asks/open', { db }, { ask }),
+    sendAsk: (ask: string) => changed(request('POST /databases/:db/ai-asks/send', { db }, { ask })),
     aiChange: (id: string) => request('GET /databases/:db/ai-changes/:id', { db, id }),
     acceptAiChange: (id: string, skip: number[], edit: { row: number; values: Record<string, CellValue> }[]) => changed(request('POST /databases/:db/ai-changes/:id/accept', { db, id }, { skip, edit })),
     retargetAiChange: (id: string, row: number, to: string) => request('POST /databases/:db/ai-changes/:id/retarget', { db, id }, { row, to }),
