@@ -717,7 +717,7 @@ export async function tablesFor(c: Caller): Promise<object> {
 
 /** 只給 AI，其他系統的回應不變。每個人都看到同一句：說得比較仔細，就會知道有沒有看不到的。 */
 const UNLISTED = '這裡只有開放給他看的表格與欄位。沒有列出的，可能是沒有記錄，也可能是沒有開放，這裡分不出來；他問到時兩種可能都要說，不要說成沒有這張表或沒有這個欄位。'
-const WAITS = '每次都先請本人在 tabloom 確認才寫入：state 是 waiting 表示還沒寫入，請把 link 給他，按一下「對」就會寫入。'
+const WAITS = '照回傳的 state 告訴本人：waiting 是還沒寫入，請把 link 給他，按一下「對」就會寫入；done 是已經寫入（他自己開了直接寫入），把 link 給他，不對可以改回去。'
 /** 對話前面說過的狀態可能已經改了，所以把剛改好的現況附在結果最後。 */
 const withLately = async (c: Caller, result: object) => {
   const rows = await c.lately?.() ?? []
