@@ -36,7 +36,19 @@ export const GRADES = `
     at timestamptz not null default now(),
     primary key (database_id, table_oid, field_name)
   );
+  -- tabloom 看過、已經照建議收過敏感欄位的正式表。不在這裡的就是沒看過的：不經 tabloom 建的（SQL、排程匯入），發現時先收一次（databases.ts 的 notice）。
+  create table if not exists tabloom.graded_tables (
+    database_id bigint not null references tabloom.databases on delete cascade,
+    table_oid bigint not null,
+    at timestamptz not null default now(),
+    primary key (database_id, table_oid)
+  );
 `
+
+/** 記下這幾張表已經看過，之後不再當成新發現的。 */
+export async function know(settings: Db, database: string, oids: (string | number)[]) {
+  if (oids.length) await settings.query('insert into tabloom.graded_tables (database_id, table_oid) select $1, unnest($2::bigint[]) on conflict do nothing', [database, oids.map(String)])
+}
 
 /** 抽幾筆來看內容的樣子。 */
 const SAMPLES = 30
@@ -140,8 +152,11 @@ export async function coverNew(tx: pg.PoolClient, cat: Catalog, memberOf: (to: s
 /** 這次調整多出來的欄位，每張表各自判斷；before 是調整前、now 是調整後管理者看到的。 */
 export async function coverAdded(tx: pg.PoolClient, before: Catalog, reload: () => Promise<Catalog>, memberOf: (to: string) => Promise<Managed>): Promise<Record<string, Record<string, ColumnLimit>>> {
   const { rowCount } = await before.meta.db.query(`select from tabloom.shares where database_id = $1 and access = 'view' limit 1`, [before.meta.database])
-  if (!rowCount) return {}
   const now = await reload(), found: Record<string, Record<string, ColumnLimit>> = {}
+  // 經過 tabloom 建立或變成正式的表都記下來，之後不會被當成在外面建的再收一次（那會蓋掉管理者後來打開的欄位）。
+  const made = now.tables.filter((t) => { const was = before.tables.find((x) => x.name === t.name); return !t.draft && (!was || was.draft) })
+  if (made.length) await know(before.meta.db, before.meta.database, [...(await tableOids(tx, now, made)).values()])
+  if (!rowCount) return {}
   for (const t of now.tables) {
     const was = before.tables.find((x) => x.name === t.name)
     // 調整前沒有的表（新建、匯入、範本、從刪掉的放回來、改了名稱）：不是草稿的話整張都算新增的，還是草稿的 coverNew 會跳過。

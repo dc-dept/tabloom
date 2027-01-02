@@ -52,7 +52,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
   const [asked, setAsked] = useState<AskedOf[]>([])
   const [fixes, setFixes] = useState<{ table: string; count: number }[]>([])
   const filled = useReady(), [checking, setChecking] = useState<{ table: string; id: string } | null>(null)
-  const lacking = useMissing(), said = toFix(useReports()), approving = toApprove(useWaiting().list).length, sees = useSees(), seeing = sees.asked.length + sees.still.length
+  const lacking = useMissing(), said = toFix(useReports()), approving = toApprove(useWaiting().list).length, sees = useSees(), seeing = sees.asked.length + sees.still.length + (sees.covered?.length ?? 0)
   const [news, setNews] = useState<News | null>(null)
   const [found, setFound] = useState<{ table: string; suspects: Suspect[] }[]>([])
   const [looked, setLooked] = useState(0)
@@ -200,7 +200,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
             {sprout && done.size > 0 && gained.all > 0 && <p className="joy-sun">陽光 +{gained.all}</p>}
             <Hint>{tables.some((t) => t.views.some((v) => v.config.remind)) ? '目前都沒問題。' : '想在快到期時看到提醒：打開那張表，按「提醒」。'}</Hint></div>
         )}
-        <SeesList db={db} tables={tables} />
+        <SeesList db={db} tables={tables} onOpen={onOpen} />
         <ApproveList db={db} tables={tables} />
         <SentList db={db} tables={tables} />
         {work > approving + seeing + duties.filter((d) => d.seen).length && (

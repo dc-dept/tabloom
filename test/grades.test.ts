@@ -336,3 +336,26 @@ test('群組從能改變成只能看：沒有人決定過的敏感欄位補收�
   expect(await seen()).toContain('金額')
   expect(await seen()).not.toContain('身分證字號')
 })
+
+test('不經 tabloom、直接在資料庫建的表：照樣公開，但看起來敏感的欄位在群組的人看到之前就先收起來', async () => {
+  await group('總務部', 'cat')
+  const seen = async (name: string) => (await ok<DatabaseContents>('GET', url('tables'), undefined, who.cat)).tables.find((x) => x.name === name)?.fields.map((f) => f.name)
+  await pool.query(`create table ${SCHEMA}."外面建的" (id bigint generated always as identity primary key, "姓名" text, "身分證字號" text, "座位" text);
+    insert into ${SCHEMA}."外面建的" ("姓名", "身分證字號", "座位") values ('王小明', 'A123456789', '3F-12')`)
+  // 第一次看到就已經收好了，沒有先露出來的那一下；其他欄位照樣公開。
+  const first = await seen('外面建的')
+  expect(first).toEqual(expect.arrayContaining(['姓名', '座位']))
+  expect(first).not.toContain('身分證字號')
+  // 管理者看得到全部，「為什麼他看不到」說得出來。
+  expect((await ok<DatabaseContents>('GET', url('tables'))).tables.find((x) => x.name === '外面建的')!.fields.map((f) => f.name)).toContain('身分證字號')
+  // 能決定的人在「要處理的」看得到有欄位等他決定；決定之後就不再列。
+  expect((await ok('GET', url('sees'))).covered).toContainEqual({ table: '外面建的', fields: ['身分證字號'] })
+  expect((await ok('GET', url('sees'), undefined, who.ben)).covered).toBeUndefined()
+  // 負責的人打開之後就一直開著，不會被當成新發現的再收一次。
+  await ok('PUT', url('tables', '外面建的', 'grades'), { levels: { 身分證字號: 'open' } })
+  expect(await seen('外面建的')).toContain('身分證字號')
+  expect(((await ok('GET', url('sees'))).covered ?? []).map((c: { table: string }) => c.table)).not.toContain('外面建的')
+  await pool.query(`create table ${SCHEMA}."另一張" (id bigint generated always as identity primary key, "備註" text)`)
+  expect(await seen('另一張')).toContain('備註')
+  expect(await seen('外面建的')).toContain('身分證字號')
+})
