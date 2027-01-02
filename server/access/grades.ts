@@ -43,12 +43,19 @@ export const GRADES = `
     at timestamptz not null default now(),
     primary key (database_id, table_oid)
   );
+  -- 看過到第幾個欄位（pg_attribute 的編號只會往上加）。之後在外面加的欄位比它大，發現時再看一次。
+  alter table tabloom.graded_tables add column if not exists fields int not null default 0;
 `
 
 /** 記下這幾張表已經看過，之後不再當成新發現的。 */
-export async function know(settings: Db, database: string, oids: (string | number)[]) {
-  if (oids.length) await settings.query('insert into tabloom.graded_tables (database_id, table_oid) select $1, unnest($2::bigint[]) on conflict do nothing', [database, oids.map(String)])
+export async function know(settings: Db, tx: Db, database: string, oids: (string | number)[]) {
+  if (!oids.length) return
+  const { rows } = await tx.query<{ oid: string; fields: number }>(`select c.oid::text as oid, ${SEEN_TO} as fields from pg_class c where c.oid = any($1::oid[])`, [oids.map(String)])
+  await settings.query(`insert into tabloom.graded_tables (database_id, table_oid, fields) select $1, * from unnest($2::bigint[], $3::int[])
+    on conflict (database_id, table_oid) do update set fields = greatest(graded_tables.fields, excluded.fields), at = now()`, [database, rows.map((r) => r.oid), rows.map((r) => r.fields)])
 }
+/** 一張表現在到第幾個欄位；c 是 pg_class。 */
+export const SEEN_TO = '(select coalesce(max(a.attnum), 0)::int from pg_attribute a where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped)'
 
 /** 抽幾筆來看內容的樣子。 */
 const SAMPLES = 30
@@ -154,8 +161,9 @@ export async function coverAdded(tx: pg.PoolClient, before: Catalog, reload: () 
   const { rowCount } = await before.meta.db.query(`select from tabloom.shares where database_id = $1 and access = 'view' limit 1`, [before.meta.database])
   const now = await reload(), found: Record<string, Record<string, ColumnLimit>> = {}
   // 經過 tabloom 建立或變成正式的表都記下來，之後不會被當成在外面建的再收一次（那會蓋掉管理者後來打開的欄位）。
-  const made = now.tables.filter((t) => { const was = before.tables.find((x) => x.name === t.name); return !t.draft && (!was || was.draft) })
-  if (made.length) await know(before.meta.db, before.meta.database, [...(await tableOids(tx, now, made)).values()])
+  // 經過 tabloom 加的欄位也記：之後在外面加的才分得出來。
+  const made = now.tables.filter((t) => { const was = before.tables.find((x) => x.name === t.name); return !t.draft && (!was || was.draft || t.fields.some((f) => !was.fields.some((x) => x.name === f.name))) })
+  if (made.length) await know(before.meta.db, tx, before.meta.database, [...(await tableOids(tx, now, made)).values()])
   if (!rowCount) return {}
   for (const t of now.tables) {
     const was = before.tables.find((x) => x.name === t.name)

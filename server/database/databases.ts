@@ -13,7 +13,7 @@ import { alwaysAsked, createPool, prepare, quote, restructure, transaction, type
 import { syncGates, TEAM } from '../access/gates.ts'
 import { explainConnectError, UserError } from '../errors.ts'
 import { settle } from '../access/drafts.ts'
-import { cover, coveredIn, coverNew, know } from '../access/grades.ts'
+import { cover, coveredIn, coverNew, know, SEEN_TO } from '../access/grades.ts'
 import { tableOids } from '../row/trash.ts'
 import { applyLimit, detached, dropLimits, hiddenTables, limitedTables, openColumns, type Managed } from '../access/limits.ts'
 import { sealAccounts } from '../access/sealing.ts'
@@ -261,7 +261,8 @@ export class Databases {
     if (row.state === 'archived') throw new UserError(`「${row.name}」已經封存，現在打不開；資料都還在。需要的話，請負責人（${row.manager}）取回。`, 409)
     const frozen = row.state !== 'active'
     await this.#check(id)
-    if (row.grouped && row.access === 'view') await this.notice(id)
+    // 管理者自己不用看；其他人連線前都看一次有沒有人在外面動過結構。
+    if (!row.owner) await this.notice(id)
     return { pool: this.#pool(row, userId, frozen), schema: row.schema, access: row.access, frozen }
   }
 
@@ -279,32 +280,46 @@ export class Databases {
   readonly #noticed = new Map<string, Set<string>>()
   readonly #noticing = new Map<string, Promise<void>>()
   /**
-   * 不經 tabloom 建的表（SQL、排程匯入）照樣公開，但沒有經過「變成正式」那一關：透過只能看的群組進來的人連線之前先看一次，
-   * 有沒看過的正式表，就把看起來敏感、沒有人決定過的欄位先對只能看的群組收起來，等負責人在「誰看得到」決定（使用者 2027-01-02 決定）。
-   * 每次只多一個查詢；看過的記在 tabloom.graded_tables。草稿不管，變成正式時會收。
+   * 有人不經 tabloom 動了結構（SQL、排程匯入）：成員連線之前先看一次，有沒看過的表或欄位就先處理好再讓他連，所以沒有先露出來的那一下。
+   * - 沒看過的表：同名的表刪掉重建之後，資料庫裡的權限與列規則都不在了，所以先把存著的限制（看不到、只看幾筆、收起來的欄位、草稿）全部重新套用；
+   *   再把看起來敏感、沒有人決定過的欄位對只能看的群組收起來，等負責人在「誰看得到」決定（使用者 2027-01-02 決定：照樣公開，只收敏感欄位）。
+   * - 看過的表多了欄位：只看多出來的那幾欄。
+   * 每次只多一個查詢；看過的記在 tabloom.graded_tables（表的編號與看到第幾個欄位）。
    */
   async notice(id: string) {
     const { pool, schema, user } = await this.manager(id)
-    const { rows } = await pool.query<{ oid: string }>(
-      `select c.oid::text as oid from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relkind in ('r', 'p') and not c.relispartition`, [schema])
-    const seen = this.#noticed.get(id)
-    if (seen && rows.every((r) => seen.has(r.oid))) return
+    const { rows } = await pool.query<{ oid: string; fields: number }>(
+      `select c.oid::text as oid, ${SEEN_TO} as fields from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relkind in ('r', 'p') and not c.relispartition`, [schema])
+    const key = (r: { oid: string; fields: number }) => `${r.oid}:${r.fields}`, seen = this.#noticed.get(id)
+    if (seen && rows.every((r) => seen.has(key(r)))) return
     const going = this.#noticing.get(id) ?? (async () => {
-      const known = new Set((await this.#db.query<{ oid: string }>('select table_oid::text as oid from tabloom.graded_tables where database_id = $1', [id])).rows.map((r) => r.oid))
-      const fresh = new Set(rows.filter((r) => !known.has(r.oid)).map((r) => r.oid))
+      const known = new Map((await this.#db.query<{ oid: string; fields: number }>('select table_oid::text as oid, fields from tabloom.graded_tables where database_id = $1', [id])).rows.map((r) => [r.oid, r.fields]))
+      const fresh = new Map(rows.filter((r) => (known.get(r.oid) ?? -1) < r.fields).map((r) => [r.oid, r]))
       let covered = false
-      if (fresh.size) await transaction(this.#db, (settings) => transaction(pool, async (tx) => {
-        const cat = await Catalog.load(tx, schema, new Meta(settings, id, user), null, true), oids = await tableOids(tx, cat, cat.tables), done: string[] = []
+      if (fresh.size) await transaction(this.#db, (settings) => restructure(pool, async (tx) => {
+        const meta = new Meta(settings, id, user), cat = await Catalog.load(tx, schema, meta, null, true), oids = await tableOids(tx, cat, cat.tables), done: number[] = []
         for (const t of cat.tables) {
-          const oid = String(oids.get(t.name))
-          // 還是草稿的沒受邀的人看不到，變成正式時會收；這裡只先記在記憶裡，不用每次都再看。
-          if (!fresh.has(oid) || t.draft) continue
-          if (Object.keys(await coverNew(tx, cat, (to) => this.memberOf(id, to), t.name, t.fields.map((f) => f.name))).length) covered = true
-          done.push(oid)
+          const oid = String(oids.get(t.name)), was = known.get(oid)
+          if (!fresh.has(oid)) continue
+          // 沒看過的表：存著的限制重新套用一次（還是草稿的，沒受邀的人照樣看不到）。
+          if (was === undefined) for (const { limit, ...member } of await meta.limits(t.name)) {
+            // 重建的表少了限制用到的欄位時套不上：整張先收起來，等負責的人重新設定。
+            if (await attempt(tx, () => applyLimit(tx, cat, t, limit, member))) continue
+            const closed: RowLimit = { match: 'all', filters: [], hidden: true }
+            if (!t.draft) await meta.saveLimit(t.name, member.user, closed)
+            await applyLimit(tx, cat, t, closed, member)
+          }
+          // 還是草稿的變成正式時會收；只先記在記憶裡。
+          if (t.draft) continue
+          const added = was === undefined ? t.fields.map((f) => f.name)
+            : (await tx.query<{ name: string }>('select attname as name from pg_attribute where attrelid = $1 and attnum > $2 and not attisdropped', [oid, was])).rows.map((r) => r.name)
+          if (Object.keys(await coverNew(tx, cat, (to) => this.memberOf(id, to), t.name, added)).length) covered = true
+          done.push(Number(oid))
         }
-        await know(settings, id, done)
+        await know(settings, tx, id, done)
+        await syncGates(tx, settings, id, schema)
       }))
-      this.#noticed.set(id, new Set([...known, ...fresh]))
+      this.#noticed.set(id, new Set(rows.map(key)))
       // 群組多了限制，同時在別組的人要重新看照哪一組。
       if (covered) await this.sync({ database: id })
     })().finally(() => this.#noticing.delete(id))
@@ -1077,7 +1092,7 @@ export class Databases {
       const past = [...all.filter((p) => !hidden.includes(p.table)), ...hidden.map((name) => ({ table: cat.table(name).name, limit: { match: 'all', filters: [], hidden: true } as RowLimit }))]
       const sensitive = graded ? await coveredIn(settings, tx, cat, id, member.access === 'view') : null
       // 這一下每張正式的表都看過了。
-      if (graded && member.access === 'view') await know(settings, id, [...(await tableOids(tx, cat, cat.tables.filter((t) => !t.draft))).values()])
+      if (graded && member.access === 'view') await know(settings, tx, id, [...(await tableOids(tx, cat, cat.tables.filter((t) => !t.draft))).values()])
       for (const [table, columns] of sensitive?.found ?? []) {
         const at = past.findIndex((p) => p.table === table), next = cover(past[at]?.limit, columns)
         if (next) past.splice(at < 0 ? past.length : at, at < 0 ? 0 : 1, { table, limit: next })
