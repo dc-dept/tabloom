@@ -32,7 +32,7 @@ export interface AccessApi {
   'DELETE /databases/:db/members/:user': { gives: { leftover: string[] } }
   'POST /databases/:db/members/:user/follow': { gives: { leftover: string[] } }
   'POST /databases/:db/groups': { sends: { group: string; access: 'view' | 'edit'; hidden?: string[] }; gives: Omit<Shared, 'token'> }
-  'PATCH /databases/:db/groups/:id': { sends: { access: 'view' | 'edit' }; gives: { unshared: string[] } }
+  'PATCH /databases/:db/groups/:id': { sends: { access: 'view' | 'edit' }; gives: { unshared: string[]; /** 改成只能看時，先收起來了幾欄看起來敏感的。 */ covered?: number } }
   'DELETE /databases/:db/groups/:id': { gives: { leftover: string[] } }
   'GET /databases/:db/requests/mine': { gives: MyRequest }
   'POST /databases/:db/requests': { sends: { access: 'view' | 'edit'; note: string } }

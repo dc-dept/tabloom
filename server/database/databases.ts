@@ -1540,7 +1540,7 @@ export class Databases {
   }
 
   setShare(id: string, ownerId: string, shareId: string, access: 'view' | 'edit') { return this.#inLine(id, () => this.#setShare(id, ownerId, shareId, access)) }
-  async #setShare(id: string, ownerId: string, shareId: string, access: 'view' | 'edit'): Promise<{ unshared: string[] }> {
+  async #setShare(id: string, ownerId: string, shareId: string, access: 'view' | 'edit'): Promise<{ unshared: string[]; covered?: number }> {
     await this.#owned(id, ownerId)
     const { username, claim, access: was } = await this.#share(id, shareId)
     if (isEveryone({ claim }) && access !== 'view') throw new UserError(VIEW_ONLY)
@@ -1548,6 +1548,7 @@ export class Databases {
     const unshared = await this.#changeAccess(id, pool, schema, { username, user: GROUP + shareId }, access)
     await this.#db.query('update tabloom.shares set access = $2 where id = $1', [shareId, access])
     // 從能改變成只能看：他們不再是一起填資料的人，沒有人決定過的敏感欄位和分享給只能看的群組時一樣先收起來。
+    let covered = 0
     if (was !== 'view' && access === 'view') {
       const member = await this.memberOf(id, GROUP + shareId)
       await transaction(this.#db, (settings) => transaction(pool, async (tx) => {
@@ -1555,6 +1556,7 @@ export class Databases {
         for (const [table, columns] of (await coveredIn(settings, tx, cat, id, true)).found) {
           const next = cover((await meta.savedLimits(table)).find((l) => l.user === member.user)?.limit, columns)
           if (!next) continue
+          covered += Object.keys(next.columns ?? {}).length - Object.keys((await meta.savedLimits(table)).find((l) => l.user === member.user)?.limit.columns ?? {}).length
           await meta.saveLimit(table, member.user, next)
           await applyLimit(tx, cat, cat.table(table), next, member)
         }
@@ -1563,7 +1565,7 @@ export class Databases {
       await this.sync({ database: id })
     }
     await this.#handBack(this.#db, id)
-    return { unshared }
+    return { unshared, ...(covered > 0 && { covered }) }
   }
 
   async removeShare(id: string, ownerId: string, shareId: string): Promise<string[]> {
