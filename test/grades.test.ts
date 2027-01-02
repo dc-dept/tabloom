@@ -405,3 +405,20 @@ test('用 SQL 在看過的表加欄位：看起來敏感的在群組的人看到
   await pool.query(`alter table ${SCHEMA}."${T}" add column "樓別" text`)
   expect(await seen()).toEqual(expect.arrayContaining([...ALL, '護照號碼', '手機', '樓別']))
 })
+
+test('成員正好打開剛用 SQL 建好的表，管理者同時設成整張看不到：兩邊排隊，設好的不會不見', async () => {
+  await group('總務部', 'cat')
+  const to = `group:${(await pool.query('select id from tabloom.shares')).rows[0].id}`
+  const query = { match: 'all', filters: [], sorts: [], search: '', limit: 50, offset: 0 }
+  for (const [who_, by] of [[to, 'cat'], [ids.ben!, 'ben']] as const) for (const wait of [0, 15, 40]) {
+    const name = `門禁${by}${wait}`
+    await pool.query(`create table ${SCHEMA}."${name}" (id bigint generated always as identity primary key, "姓名" text, "手機" text, "身分證字號" text);
+      insert into ${SCHEMA}."${name}" ("姓名", "手機", "身分證字號") values ('王小明', '0933-123-456', 'A123456789')`)
+    const early = send('POST', url('tables', name, 'query'), query, who[by])
+    await new Promise((r) => setTimeout(r, wait))
+    const put = await send('PUT', url('members', who_, 'limits', name), { match: 'all', filters: [], hidden: true })
+    await early
+    expect([name, put.status]).toEqual([name, 200])
+    expect([name, (await send('POST', url('tables', name, 'query'), query, who[by])).status]).toEqual([name, 404])
+  }
+})
